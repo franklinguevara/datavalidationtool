@@ -28,7 +28,7 @@ Optional SQL Server fixture: `docker compose --profile mssql up -d`.
 |---------|---------|
 | `npm run dev` | Next.js dev server (worker included) |
 | `npm test` | Vitest unit tests |
-| `npm run test:integration` | Tests against docker-compose fixtures (Snowflake suite skips without `SNOWFLAKE_TEST_*`) |
+| `npm run test:integration` | Tests against docker-compose fixtures (SQL Server tests skip unless the `mssql` profile is up; Snowflake suite skips without `SNOWFLAKE_TEST_*` — load `fixtures/snowflake/setup.sql` first) |
 | `npm run lint` | ESLint + `tsc --noEmit` |
 | `npm run build` | Production build |
 | `npm run dvt:seed-demo` | Create a demo project pointing at the fixtures |

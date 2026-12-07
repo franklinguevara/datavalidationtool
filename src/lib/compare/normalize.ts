@@ -62,7 +62,7 @@ export function parseTimestamp(s: string): string | null {
   return new Date(dt.getTime() - offsetMin * 60_000).toISOString();
 }
 
-function canonicalJson(v: unknown): string {
+export function canonicalJson(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(canonicalJson).join(',')}]`;
   if (v && typeof v === 'object') {
     const o = v as Record<string, unknown>;

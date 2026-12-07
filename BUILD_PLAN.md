@@ -39,15 +39,15 @@ Time boxes assume ~21 hours of build time with ~3 hours of buffer before Wednesd
 **Checkpoint:** `npm test` green; coverage for `lib/compare` and `lib/sql-parser` ≥ 90 % lines.
 
 ## Phase 2 — Connectors (SPEC §6)
-- [ ] `DbConnector` interface + `createConnector`.
-- [ ] Postgres, MySQL, MSSQL implementations with read-only transaction, timeout, maxRows + truncation detection, value conversion (decimals → string, dates → ISO UTC…).
-- [ ] Snowflake implementation (SPEC §6.5): `snowflake-sdk`, KEY_PAIR + PAT auth, session setup, `fetchAsString`, streaming with cancel at `maxRows + 1`, driver logging configured. Unit tests with a mocked driver.
-- [ ] `fixtures/snowflake/setup.sql` for the data team to load target fixture data into a Snowflake scratch schema.
-- [ ] Oracle: stub that throws "not enabled" unless `DVT_ENABLE_ORACLE=true`.
-- [ ] `withSshTunnel` using `ssh2`.
-- [ ] `testConnection` with friendly error mapping (incl. Snowflake errors) and secret sanitizing.
-- [ ] `POST /api/connections/test`.
-- [ ] Integration tests (`npm run test:integration`) against compose fixtures, incl. SSH; Snowflake suite auto-skips unless `SNOWFLAKE_TEST_*` env is set.
+- [x] `DbConnector` interface + `createConnector`.
+- [x] Postgres, MySQL, MSSQL implementations with read-only transaction, timeout, maxRows + truncation detection, value conversion (decimals → string, dates → ISO UTC…).
+- [x] Snowflake implementation (SPEC §6.5): `snowflake-sdk`, KEY_PAIR + PAT auth, session setup, `fetchAsString`, streaming with cancel at `maxRows + 1`, driver logging configured. Unit tests with a mocked driver.
+- [x] `fixtures/snowflake/setup.sql` for the data team to load target fixture data into a Snowflake scratch schema.
+- [x] Oracle: stub that throws "not enabled" unless `DVT_ENABLE_ORACLE=true`.
+- [x] `withSshTunnel` using `ssh2`.
+- [x] `testConnection` with friendly error mapping (incl. Snowflake errors) and secret sanitizing.
+- [x] `POST /api/connections/test`.
+- [x] Integration tests (`npm run test:integration`) against compose fixtures, incl. SSH; Snowflake suite auto-skips unless `SNOWFLAKE_TEST_*` env is set.
 
 **Checkpoint:** integration tests green for PG, MySQL (and MSSQL if the profile is up), and SSH tunnel; Snowflake mocked-driver unit tests green. If Snowflake test credentials are available, the PG↔Snowflake suite is green too.
 

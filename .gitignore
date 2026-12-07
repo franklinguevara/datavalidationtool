@@ -45,3 +45,6 @@ next-env.d.ts
 
 # test coverage
 /coverage
+
+# snowflake-sdk default log file (DVT routes driver logs to pino; see docs/decisions.md D-022)
+snowflake.log
