@@ -7,6 +7,8 @@ import { PATCH as patchCheckRoute } from '@/app/api/projects/[id]/checks/[checkI
 import { GET as listRunsRoute, POST as runNowRoute } from '@/app/api/projects/[id]/runs/route';
 import { GET as getRunRoute } from '@/app/api/runs/[runId]/route';
 import { GET as defectsRoute } from '@/app/api/runs/[runId]/checks/[checkResultId]/defects/route';
+import { GET as csvRoute } from '@/app/api/runs/[runId]/defects.csv/route';
+import { GET as jsonRoute } from '@/app/api/runs/[runId]/report.json/route';
 import { POST as parseRoute } from '@/app/api/sql/parse/route';
 import { POST as previewRoute } from '@/app/api/schedule/preview/route';
 import { decrypt } from '@/lib/crypto';
@@ -227,6 +229,16 @@ describe('projects API (SPEC §12)', () => {
     expect((await defectsRoute(get(url('type=NOPE')), ctx({ runId, checkResultId: failing.id }))).status).toBe(400);
     expect((await defectsRoute(get(), ctx({ runId, checkResultId: 'missing' }))).status).toBe(404);
     expect((await getRunRoute(get(), ctx({ runId: 'missing' }))).status).toBe(404);
+
+    // NULL vs empty string stays a visible defect in both exports (D-035): empty cell vs "" in CSV, null vs "" in JSON.
+    const csv = await (await csvRoute(get(), ctx({ runId }))).text();
+    expect(csv).toContain('products_by_sku,VALUE_MISMATCH,"{""sku"":""P-005""}",description,,"",1,\r\n');
+    expect(csv.trim().split('\r\n')).toHaveLength(1 + report.defectsTotal);
+    const exported = await (await jsonRoute(get(), ctx({ runId }))).json();
+    const p005 = exported.checks
+      .find((c: { checkName: string }) => c.checkName === 'products_by_sku')
+      .defects.find((d: { type: string }) => d.type === 'VALUE_MISMATCH');
+    expect(p005).toMatchObject({ key: { sku: 'P-005' }, column: 'description', sourceValue: null, targetValue: '' });
   });
 
   it('parse and schedule preview endpoints work without saving anything', async () => {
