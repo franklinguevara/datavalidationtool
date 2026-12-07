@@ -463,7 +463,7 @@ export const DEFECTS_PAGE_SIZE = 50;
 export async function listDefects(
   runId: string,
   checkResultId: string,
-  filter: { type?: string; column?: string; page?: number },
+  filter: { type?: string; column?: string; page?: number; pageSize?: number },
 ) {
   const cr = await prisma.checkResult.findFirst({ where: { id: checkResultId, runId }, select: { id: true } });
   if (!cr) throw notFound('Check result');
@@ -473,15 +473,16 @@ export async function listDefects(
     ...(filter.column ? { column: { contains: filter.column, mode: 'insensitive' } } : {}),
   };
   const page = Math.max(1, filter.page ?? 1);
+  const pageSize = Math.min(500, Math.max(1, filter.pageSize ?? DEFECTS_PAGE_SIZE));
   const [total, defects] = await Promise.all([
     prisma.defect.count({ where }),
     prisma.defect.findMany({
       where,
       orderBy: { id: 'asc' },
-      skip: (page - 1) * DEFECTS_PAGE_SIZE,
-      take: DEFECTS_PAGE_SIZE,
+      skip: (page - 1) * pageSize,
+      take: pageSize,
       select: { id: true, type: true, key: true, column: true, sourceValue: true, targetValue: true, count: true, row: true },
     }),
   ]);
-  return { page, pageSize: DEFECTS_PAGE_SIZE, total, defects };
+  return { page, pageSize, total, defects };
 }

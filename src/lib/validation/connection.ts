@@ -7,8 +7,17 @@ export const MAX_CA_CERT_BYTES = 64 * 1024;
 export const DB_ENGINES = ['POSTGRES', 'MYSQL', 'MSSQL', 'SNOWFLAKE', 'ORACLE'] as const;
 export const DB_ROLES = ['SOURCE', 'TARGET'] as const;
 
+/** UTF-8 size in bytes (SPEC §9.3 limits are bytes, not characters). Works in the browser too. */
+export const byteLength = (s: string) => new TextEncoder().encode(s).length;
+
+const kb = (n: number) => `${Math.round(n / 1024)} KB`;
+
 /** Secrets may be blank: on a saved connection, blank means "keep the stored value". */
-const secret = (max = 4096) => z.string().max(max, `must be at most ${max} characters`).nullish();
+const secret = (max = 4096) =>
+  z
+    .string()
+    .refine((v) => byteLength(v) <= max, max >= 1024 ? `must be at most ${kb(max)}` : `must be at most ${max} bytes`)
+    .nullish();
 const text = (max = 255) => z.string().trim().max(max).nullish();
 const port = z.coerce.number().int().min(1).max(65535);
 

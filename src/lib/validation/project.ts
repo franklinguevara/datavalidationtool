@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { DEFECT_TYPES } from '@/lib/compare/types';
-import { connectionInputSchema, DB_ROLES } from './connection';
+import { byteLength, connectionInputSchema, DB_ROLES } from './connection';
 import { scheduleConfigSchema } from './schedule';
 
 /** SPEC §9.3: `.sql` files only, max 2 MB. */
@@ -24,7 +24,7 @@ export const sqlFileSchema = z.object({
     .min(1)
     .max(255)
     .refine((n) => n.toLowerCase().endsWith('.sql'), 'Only .sql files are accepted'),
-  content: z.string().max(MAX_SQL_FILE_BYTES, 'The .sql file must be at most 2 MB'),
+  content: z.string().refine((c) => byteLength(c) <= MAX_SQL_FILE_BYTES, 'The .sql file must be at most 2 MB'),
 });
 export type SqlFileInput = z.infer<typeof sqlFileSchema>;
 

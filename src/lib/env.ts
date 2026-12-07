@@ -1,5 +1,6 @@
 import 'server-only';
 import { z } from 'zod';
+import { authConfigProblem } from './auth';
 
 const bool = (def: boolean) =>
   z
@@ -56,7 +57,16 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     const lines = result.error.issues.map((i) => `  - ${i.path.join('.') || '(root)'}: ${i.message}`);
     throw new Error(`Invalid DVT environment configuration:\n${lines.join('\n')}`);
   }
-  return result.data;
+  // SPEC §9.1 startup guard: production never runs unauthenticated by accident.
+  const e = result.data;
+  const authProblem = authConfigProblem({
+    user: e.DVT_AUTH_USER || undefined,
+    password: e.DVT_AUTH_PASSWORD || undefined,
+    disabled: e.DVT_AUTH_DISABLED,
+    production: e.NODE_ENV === 'production',
+  });
+  if (authProblem) throw new Error(`Invalid DVT environment configuration:\n  - ${authProblem}`);
+  return e;
 }
 
 let cached: Env | undefined;

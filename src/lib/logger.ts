@@ -25,10 +25,24 @@ function redactPaths(keys: string[]): string[] {
   return paths;
 }
 
+const listeners = new Set<(line: string) => void>();
+
+/** Observe every final (already redacted) log line; used by the no-secrets test. Returns an unsubscribe. */
+export function onLogLine(fn: (line: string) => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
 export const logger = pino({
   level: process.env.LOG_LEVEL ?? 'info',
   base: { app: 'dvt' },
   redact: { paths: redactPaths(REDACT_KEYS), censor: '[REDACTED]' },
+  hooks: {
+    streamWrite(line) {
+      for (const fn of listeners) fn(line);
+      return line;
+    },
+  },
 });
 
 export type Logger = typeof logger;

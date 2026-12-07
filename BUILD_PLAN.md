@@ -71,10 +71,10 @@ Time boxes assume ~21 hours of build time with ~3 hours of buffer before Wednesd
 **Checkpoint:** manual smoke steps 1–3 from SPEC §15 pass in the browser.
 
 ## Phase 5 — Exports, auth, hardening (SPEC §9, §11.4)
-- [ ] CSV (streamed) and JSON exports; print view.
-- [ ] Basic auth middleware + prod startup guard.
-- [ ] Upload size limits; error sanitizer; confirm no secret appears in any API response or log (add a test that scans responses for the seeded passwords).
-- [ ] Empty/loading/error states across pages.
+- [x] CSV (streamed) and JSON exports; print view.
+- [x] Basic auth middleware + prod startup guard.
+- [x] Upload size limits; error sanitizer; confirm no secret appears in any API response or log (add a test that scans responses for the seeded passwords).
+- [x] Empty/loading/error states across pages.
 
 **Checkpoint:** `npm test && npm run test:integration && npm run lint && npm run build` all pass.
 

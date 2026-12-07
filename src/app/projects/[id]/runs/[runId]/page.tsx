@@ -3,9 +3,10 @@ import { notFound } from 'next/navigation';
 import { AutoRefresh } from '@/components/AutoRefresh';
 import { DefectTable, defectTypeLabel } from '@/components/DefectTable';
 import { NativeSelect } from '@/components/NativeSelect';
+import { PrintButton } from '@/components/PrintButton';
 import { Pager } from '@/components/RunsTable';
 import { StatusBadge } from '@/components/StatusBadge';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { DEFECT_TYPES } from '@/lib/compare/types';
@@ -16,6 +17,8 @@ import { defectQuerySchema } from '@/lib/validation/project';
 
 export const dynamic = 'force-dynamic';
 
+const PRINT_DEFECTS = 100;
+
 const str = (v: string | string[] | undefined) => (typeof v === 'string' ? v : undefined);
 
 export default async function RunReportPage({ params, searchParams }: PageProps<'/projects/[id]/runs/[runId]'>) {
@@ -24,12 +27,21 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
   const run = await getRun(runId);
   if (!run || run.project.id !== id) notFound();
   const tz = run.project.timezone;
+  const print = str(sp.print) === '1';
 
   // Selected check: ?check=… or the first failing/erroring one (results are sorted failing first).
   const selected = run.results.find((r) => r.id === str(sp.check)) ?? run.results.find((r) => r.status !== 'PASS') ?? null;
   const q = defectQuerySchema.safeParse({ type: str(sp.type), column: str(sp.column), page: str(sp.page) });
   const filter = q.success ? q.data : { page: 1 };
-  const defects = selected && selected.status === 'FAIL' ? await listDefects(run.id, selected.id, filter) : null;
+  const defects = !print && selected && selected.status === 'FAIL' ? await listDefects(run.id, selected.id, filter) : null;
+  // Print view: every failing/erroring check with its first PRINT_DEFECTS defects.
+  const printDetails = print
+    ? await Promise.all(
+        run.results
+          .filter((r) => r.status !== 'PASS')
+          .map(async (r) => ({ r, defects: r.status === 'FAIL' ? (await listDefects(run.id, r.id, { pageSize: PRINT_DEFECTS })).defects : [] })),
+      )
+    : [];
 
   const base = `/projects/${id}/runs/${run.id}`;
   const checkHref = (checkId: string) => `${base}?check=${checkId}#check-detail`;
@@ -44,8 +56,8 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
 
   return (
     <section className="space-y-8">
-      <AutoRefresh active={run.status === 'RUNNING'} />
-      <nav className="text-sm text-muted-foreground">
+      <AutoRefresh active={!print && run.status === 'RUNNING'} />
+      <nav className="text-sm text-muted-foreground print:hidden">
         <Link href="/" className="underline-offset-4 hover:underline">
           Projects
         </Link>{' '}
@@ -89,6 +101,29 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
           <Stat label="Errored" value={run.checksErrored} />
           <Stat label="Defects" value={run.defectsTotal} />
         </div>
+        <div className="flex flex-wrap gap-2 print:hidden">
+          {print ? (
+            <>
+              <PrintButton />
+              <Link href={base} className={buttonVariants({ variant: 'outline' })}>
+                Back to the interactive report
+              </Link>
+            </>
+          ) : (
+            <>
+              <a href={`/api/runs/${run.id}/defects.csv`} className={buttonVariants({ variant: 'outline' })} download>
+                Download CSV (all defects)
+              </a>
+              <a href={`/api/runs/${run.id}/report.json`} className={buttonVariants({ variant: 'outline' })} download>
+                Download JSON report
+              </a>
+              <Link href={`${base}?print=1`} className={buttonVariants({ variant: 'outline' })}>
+                Print view
+              </Link>
+            </>
+          )}
+        </div>
+        {print && <p className="text-xs text-muted-foreground">Printed {formatDateTime(new Date(), tz)}. Defect lists show the first {PRINT_DEFECTS} per check; the CSV export has all of them.</p>}
       </header>
 
       <section className="space-y-3">
@@ -109,11 +144,15 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
             </TableHeader>
             <TableBody>
               {run.results.map((r) => (
-                <TableRow key={r.id} className={r.id === selected?.id ? 'bg-muted/60' : undefined}>
+                <TableRow key={r.id} className={!print && r.id === selected?.id ? 'bg-muted/60' : undefined}>
                   <TableCell>
-                    <Link href={checkHref(r.id)} className="font-mono text-sm underline-offset-4 hover:underline" aria-current={r.id === selected?.id || undefined}>
-                      {r.checkName}
-                    </Link>
+                    {print ? (
+                      <span className="font-mono text-sm">{r.checkName}</span>
+                    ) : (
+                      <Link href={checkHref(r.id)} className="font-mono text-sm underline-offset-4 hover:underline" aria-current={r.id === selected?.id || undefined}>
+                        {r.checkName}
+                      </Link>
+                    )}
                   </TableCell>
                   <TableCell>
                     <StatusBadge status={r.status} />
@@ -137,7 +176,27 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
         )}
       </section>
 
-      {selected && (
+      {printDetails.map(({ r, defects: list }) => (
+        <section key={r.id} className="space-y-2 break-inside-avoid-page">
+          <h2 className="flex items-center gap-3 text-base font-semibold">
+            <span className="font-mono">{r.checkName}</span> <StatusBadge status={r.status} />
+          </h2>
+          {r.status === 'ERROR' ? (
+            <p className="text-sm whitespace-pre-wrap">{r.errorMessage ?? 'Unknown error'}</p>
+          ) : (
+            <>
+              <p className="text-xs text-muted-foreground">
+                {list.length < r.defectCount
+                  ? `Showing first ${formatCount(list.length)} of ${formatCount(r.defectCount)} defects.`
+                  : `${formatCount(r.defectCount)} defects.`}
+              </p>
+              <DefectTable defects={list} />
+            </>
+          )}
+        </section>
+      ))}
+
+      {!print && selected && (
         <section id="check-detail" className="scroll-mt-4 space-y-3">
           <h2 className="flex items-center gap-3 text-lg font-semibold">
             <span className="font-mono">{selected.checkName}</span> <StatusBadge status={selected.status} />

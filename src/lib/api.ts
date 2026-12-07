@@ -18,11 +18,43 @@ export function validationError(error: z.ZodError) {
   return apiError(400, 'VALIDATION_ERROR', 'The request is invalid', details);
 }
 
+/**
+ * Largest accepted JSON body: two 2 MB queries files plus keys/certs, with room for JSON escaping.
+ * Field-level limits (SPEC §9.3) are enforced by the zod schemas.
+ */
+export const MAX_JSON_BODY_BYTES = 10 * 1024 * 1024;
+
+/** Reads at most `limit` bytes; never buffers an oversized body. */
+async function readCapped(req: Request, limit: number): Promise<string | null> {
+  const declared = Number(req.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > limit) return null;
+  if (!req.body) return '';
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
 export async function readJson(
   req: Request,
+  limit = MAX_JSON_BODY_BYTES,
 ): Promise<{ ok: true; body: unknown } | { ok: false; response: NextResponse }> {
+  const text = await readCapped(req, limit).catch(() => ''); // a broken stream → INVALID_JSON below
+  if (text === null) {
+    return { ok: false, response: apiError(413, 'PAYLOAD_TOO_LARGE', `The request body must be at most ${Math.round(limit / 1024 / 1024)} MB`) };
+  }
   try {
-    return { ok: true, body: await req.json() };
+    return { ok: true, body: JSON.parse(text) };
   } catch {
     return { ok: false, response: apiError(400, 'INVALID_JSON', 'The request body must be valid JSON') };
   }

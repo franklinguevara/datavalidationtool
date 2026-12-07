@@ -35,4 +35,15 @@ describe('parseEnv', () => {
     const env = parseEnv({ DATABASE_URL: 'x', DVT_ENCRYPTION_KEY: KEY, DVT_WORKER_ENABLED: 'false' });
     expect(env.DVT_WORKER_ENABLED).toBe(false);
   });
+
+  it('refuses to start in production without auth unless explicitly disabled (SPEC §9.1)', () => {
+    const base = { DATABASE_URL: 'postgresql://x', DVT_ENCRYPTION_KEY: KEY, NODE_ENV: 'production' };
+    expect(() => parseEnv(base)).toThrow(/DVT_AUTH_DISABLED=true/);
+    expect(parseEnv({ ...base, DVT_AUTH_DISABLED: 'true' }).DVT_AUTH_DISABLED).toBe(true);
+    expect(parseEnv({ ...base, DVT_AUTH_USER: 'admin', DVT_AUTH_PASSWORD: 'pw-123' }).DVT_AUTH_USER).toBe('admin');
+    expect(() => parseEnv({ ...base, DVT_AUTH_USER: 'admin' })).toThrow(/both/);
+    expect(() => parseEnv({ ...base, DVT_AUTH_PASSWORD: 'pw-123' })).toThrow(/both/);
+    expect(() => parseEnv({ ...base, DVT_AUTH_PASSWORD: 'pw-123' })).not.toThrow(/pw-123/);
+    expect(parseEnv({ ...base, NODE_ENV: 'development' }).NODE_ENV).toBe('development');
+  });
 });

@@ -38,3 +38,14 @@ export async function bootServer(): Promise<void> {
   process.once('SIGTERM', () => shutdown('SIGTERM'));
   process.once('SIGINT', () => shutdown('SIGINT'));
 }
+
+/** Instrumentation entry: a configuration error ends the process (exit 1) instead of serving 500s. */
+export async function bootServerOrExit(): Promise<void> {
+  try {
+    await bootServer();
+  } catch (err) {
+    // parseEnv messages list problems only, never values.
+    console.error(`DVT cannot start: ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+}
