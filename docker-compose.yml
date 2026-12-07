@@ -1,0 +1,108 @@
+# Local development + integration fixtures (SPEC §13.2).
+# Host ports are offset from defaults to avoid clashing with local databases.
+name: dvt
+
+services:
+  app-db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: dvt
+      POSTGRES_PASSWORD: dvt_app_pw
+      POSTGRES_DB: dvt
+    ports: ["5433:5432"]
+    volumes: [app-db-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dvt -d dvt"]
+      interval: 3s
+      retries: 30
+
+  fixture-source-pg:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: fixture_admin
+      POSTGRES_PASSWORD: fixture_admin_pw
+      POSTGRES_DB: dvt_source
+    ports: ["5434:5432"]
+    volumes: ["./fixtures/source:/docker-entrypoint-initdb.d:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fixture_admin -d dvt_source"]
+      interval: 3s
+      retries: 30
+
+  fixture-target-pg:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: fixture_admin
+      POSTGRES_PASSWORD: fixture_admin_pw
+      POSTGRES_DB: dvt_target
+    ports: ["5435:5432"]
+    volumes: ["./fixtures/target:/docker-entrypoint-initdb.d:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fixture_admin -d dvt_target"]
+      interval: 3s
+      retries: 30
+
+  fixture-target-mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: fixture_root_pw
+      MYSQL_DATABASE: dvt_target
+    ports: ["3307:3306"]
+    volumes: ["./fixtures/target-mysql:/docker-entrypoint-initdb.d:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -pfixture_root_pw --silent"]
+      interval: 3s
+      retries: 40
+
+  fixture-mssql:
+    profiles: ["mssql"]
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: "Fixture-Sa-pw-2026!"
+    ports: ["14330:1433"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Fixture-Sa-pw-2026!' -Q 'SELECT 1' || exit 1"]
+      interval: 5s
+      retries: 40
+
+  fixture-mssql-seed:
+    profiles: ["mssql"]
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    depends_on:
+      fixture-mssql: { condition: service_healthy }
+    volumes: ["./fixtures/target-mssql:/seed:ro"]
+    entrypoint: ["/opt/mssql-tools18/bin/sqlcmd", "-C", "-S", "fixture-mssql", "-U", "sa", "-P", "Fixture-Sa-pw-2026!", "-i", "/seed/01_schema_and_data.sql"]
+    restart: "no"
+
+  # SSH bastion on the same network as fixture-source-pg (SPEC §13.2).
+  fixture-ssh:
+    image: linuxserver/openssh-server:latest
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      USER_NAME: dvt
+      PUBLIC_KEY_FILE: /keys/id_ed25519.pub
+      PASSWORD_ACCESS: "false"
+    ports: ["2222:2222"]
+    volumes:
+      - ./fixtures/ssh/id_ed25519.pub:/keys/id_ed25519.pub:ro
+      - ./fixtures/ssh/enable-forwarding.sh:/custom-cont-init.d/10-enable-forwarding.sh:ro
+
+  dvt:
+    profiles: ["app"]
+    image: dvt:latest
+    depends_on:
+      app-db: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgresql://dvt:dvt_app_pw@app-db:5432/dvt
+      DVT_ENCRYPTION_KEY: ${DVT_ENCRYPTION_KEY:?set DVT_ENCRYPTION_KEY in .env}
+      DVT_AUTH_USER: ${DVT_AUTH_USER:-admin}
+      DVT_AUTH_PASSWORD: ${DVT_AUTH_PASSWORD:-change-me-locally}
+      DVT_DEFAULT_TIMEZONE: ${DVT_DEFAULT_TIMEZONE:-UTC}
+    ports: ["3000:3000"]
+
+volumes:
+  app-db-data:

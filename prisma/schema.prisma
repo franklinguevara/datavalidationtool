@@ -1,0 +1,209 @@
+// DVT app database schema — SPEC §10.
+// Deviations from the spec are recorded in docs/decisions.md.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum DbRole {
+  SOURCE
+  TARGET
+}
+
+enum DbEngine {
+  POSTGRES
+  MYSQL
+  MSSQL
+  SNOWFLAKE
+  ORACLE
+}
+
+enum ConnectionType {
+  DIRECT
+  SSH_TUNNEL
+}
+
+enum DbAuthMethod {
+  PASSWORD
+  KEY_PAIR
+  PAT
+}
+
+enum SslMode {
+  DISABLE
+  REQUIRE
+  VERIFY_FULL
+}
+
+enum SshAuthMethod {
+  PASSWORD
+  PRIVATE_KEY
+}
+
+enum ScheduleType {
+  MANUAL
+  DAILY
+  TWICE_DAILY
+  EVERY_N_HOURS
+  CUSTOM
+}
+
+enum RunTrigger {
+  MANUAL
+  SCHEDULED
+}
+
+enum RunStatus {
+  RUNNING
+  PASSED
+  FAILED
+  ERROR
+  SKIPPED
+}
+
+enum CheckStatus {
+  PASS
+  FAIL
+  ERROR
+}
+
+model Project {
+  id              String       @id @default(cuid())
+  name            String       @unique
+  description     String?
+  enabled         Boolean      @default(true)
+  scheduleType    ScheduleType @default(MANUAL)
+  scheduleConfig  Json? // UI inputs, e.g. { times: ["06:00","18:00"] } or { everyHours: 4, minute: 0 }
+  cronExpressions String[] // derived from scheduleConfig
+  timezone        String       @default("UTC")
+  connections     Connection[]
+  checks          Check[]
+  runs            Run[]
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+}
+
+model Connection {
+  id                      String         @id @default(cuid())
+  projectId               String
+  project                 Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  role                    DbRole
+  label                   String
+  engine                  DbEngine
+  connectionType          ConnectionType @default(DIRECT)
+  host                    String? // null for Snowflake
+  port                    Int? // null for Snowflake
+  database                String
+  username                String
+  authMethod              DbAuthMethod   @default(PASSWORD)
+  passwordEnc             String?
+  privateKeyEnc           String? // Snowflake KEY_PAIR
+  privateKeyPassphraseEnc String?
+  tokenEnc                String? // Snowflake PAT
+  sfAccount               String? // Snowflake account identifier
+  sfWarehouse             String?
+  sfSchema                String?
+  sfRole                  String?
+  sslMode                 SslMode        @default(REQUIRE)
+  caCertEnc               String?
+  options                 Json?
+  queryTimeoutSec         Int            @default(300)
+  sshHost                 String?
+  sshPort                 Int?           @default(22)
+  sshUsername             String?
+  sshAuthMethod           SshAuthMethod?
+  sshPasswordEnc          String?
+  sshPrivateKeyEnc        String?
+  sshPassphraseEnc        String?
+  sqlFileName             String?
+  sqlFileContent          String? // raw uploaded file
+  sqlUploadedAt           DateTime?
+  // Not in SPEC §10: backs "last test result" on the DB cards (SPEC §11.3). See docs/decisions.md.
+  lastTestedAt            DateTime?
+  lastTestOk              Boolean?
+  lastTestMessage         String? // sanitized
+  createdAt               DateTime       @default(now())
+  updatedAt               DateTime       @updatedAt
+
+  @@unique([projectId, role])
+}
+
+model Check {
+  id              String   @id @default(cuid())
+  projectId       String
+  project         Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name            String
+  description     String?
+  sourceSql       String
+  targetSql       String
+  keyColumns      String[]
+  ignoreColumns   String[]
+  tolerance       Decimal  @default(0)
+  caseInsensitive Boolean  @default(false)
+  trim            Boolean  @default(false)
+  disabled        Boolean  @default(false)
+  sortOrder       Int
+
+  @@unique([projectId, name])
+}
+
+model Run {
+  id            String        @id @default(cuid())
+  projectId     String
+  project       Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  trigger       RunTrigger
+  status        RunStatus
+  statusReason  String?
+  startedAt     DateTime      @default(now())
+  finishedAt    DateTime?
+  durationMs    Int?
+  checksTotal   Int           @default(0)
+  checksPassed  Int           @default(0)
+  checksFailed  Int           @default(0)
+  checksErrored Int           @default(0)
+  defectsTotal  Int           @default(0)
+  snapshot      Json // connection labels/engines/hosts (no secrets) + checks as executed
+  results       CheckResult[]
+
+  @@index([projectId, startedAt])
+}
+
+model CheckResult {
+  id               String      @id @default(cuid())
+  runId            String
+  run              Run         @relation(fields: [runId], references: [id], onDelete: Cascade)
+  checkName        String
+  status           CheckStatus
+  errorSide        DbRole?
+  errorMessage     String?
+  sourceRowCount   Int?
+  targetRowCount   Int?
+  sourceDurationMs Int?
+  targetDurationMs Int?
+  defectCount      Int         @default(0) // true total
+  defectsStored    Int         @default(0) // <= DVT_MAX_DEFECTS_STORED_PER_CHECK
+  defectSummary    Json? // counts by DefectType
+  defects          Defect[]
+
+  @@index([runId])
+}
+
+model Defect {
+  id            String      @id @default(cuid())
+  checkResultId String
+  checkResult   CheckResult @relation(fields: [checkResultId], references: [id], onDelete: Cascade)
+  type          String
+  key           Json?
+  column        String?
+  sourceValue   String?
+  targetValue   String?
+  count         Int         @default(1)
+  row           Json?
+
+  @@index([checkResultId, type])
+}

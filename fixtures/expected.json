@@ -1,0 +1,39 @@
+{
+  "$comment": "Expected outcome of a run of fixtures/checks/source_checks.sql (source PG) against any fixture target (PG, MySQL, MSSQL, Snowflake). Derivations are in fixtures/README.md.",
+  "runStatus": "FAILED",
+  "checksTotal": 7,
+  "checksPassed": 0,
+  "checksFailed": 7,
+  "checksErrored": 0,
+  "defectsTotal": 21,
+  "checks": {
+    "customers_row_count": {
+      "status": "FAIL", "sourceRowCount": 1, "targetRowCount": 1, "defectCount": 1,
+      "byType": { "VALUE_MISMATCH": 1 }
+    },
+    "customers_full_compare": {
+      "status": "FAIL", "sourceRowCount": 10, "targetRowCount": 9, "defectCount": 6,
+      "byType": { "MISSING_IN_TARGET": 2, "MISSING_IN_SOURCE": 1, "VALUE_MISMATCH": 2, "ROW_COUNT_MISMATCH": 1 }
+    },
+    "customer_contacts": {
+      "status": "FAIL", "sourceRowCount": 2, "targetRowCount": 2, "defectCount": 2,
+      "byType": { "SCHEMA_MISMATCH": 2 }
+    },
+    "orders_by_month": {
+      "status": "FAIL", "sourceRowCount": 3, "targetRowCount": 3, "defectCount": 2,
+      "byType": { "VALUE_MISMATCH": 2 }
+    },
+    "order_status_distribution": {
+      "status": "FAIL", "sourceRowCount": 3, "targetRowCount": 3, "defectCount": 6,
+      "byType": { "MISSING_IN_TARGET": 3, "MISSING_IN_SOURCE": 3 }
+    },
+    "revenue_total": {
+      "status": "FAIL", "sourceRowCount": 1, "targetRowCount": 1, "defectCount": 1,
+      "byType": { "VALUE_MISMATCH": 1 }
+    },
+    "products_by_sku": {
+      "status": "FAIL", "sourceRowCount": 5, "targetRowCount": 6, "defectCount": 3,
+      "byType": { "DUPLICATE_KEY": 1, "VALUE_MISMATCH": 1, "ROW_COUNT_MISMATCH": 1 }
+    }
+  }
+}
