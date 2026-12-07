@@ -138,6 +138,42 @@ describe('overlap guard (SPEC §7.2)', () => {
   });
 });
 
+describe('connections (team decision D-026)', () => {
+  it('opens exactly one connection per database and reuses it for every check', async () => {
+    const p = await cloneProject(ids['Demo: Postgres → Postgres'], 'one-conn');
+    // Each check counts one database's open DVT sessions and compares it with a literal 1, so PASS
+    // means exactly one connection. Checks alternate sides to prove both connections are reused.
+    const count = `SELECT COUNT(*) AS dvt_sessions FROM pg_stat_activity WHERE application_name = 'DVT' AND datname = current_database()`;
+    const one = 'SELECT 1 AS dvt_sessions';
+    await prisma.check.deleteMany({ where: { projectId: p.id } });
+    await prisma.check.createMany({
+      data: [0, 1, 2, 3].map((i) => ({
+        projectId: p.id,
+        name: `sessions_${i}`,
+        sourceSql: i % 2 === 0 ? count : one,
+        targetSql: i % 2 === 0 ? one : count,
+        keyColumns: [],
+        ignoreColumns: [],
+        sortOrder: i,
+      })),
+    });
+    const created = await createRun(p.id, 'MANUAL', 'reject');
+    if (created.status !== 'RUNNING') throw new Error('expected RUNNING');
+    await executeRun(created.runId);
+    const run = await prisma.run.findUniqueOrThrow({
+      where: { id: created.runId },
+      include: { results: true },
+    });
+    expect(run.results.map((r) => [r.checkName, r.status]).sort()).toEqual([
+      ['sessions_0', 'PASS'],
+      ['sessions_1', 'PASS'],
+      ['sessions_2', 'PASS'],
+      ['sessions_3', 'PASS'],
+    ]);
+    expect(run.status).toBe('PASSED');
+  });
+});
+
 describe('failures end as results, not crashes', () => {
   it('a connection failure marks the run ERROR and every check ERROR with the side', async () => {
     const p = await cloneProject(ids['Demo: Postgres → Postgres'], 'conn-fail', { targetPort: 1 });

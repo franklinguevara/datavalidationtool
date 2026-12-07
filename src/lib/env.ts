@@ -43,7 +43,6 @@ export const envSchema = z.object({
   DVT_MAX_ROWS_PER_CHECK: int(500_000),
   DVT_MAX_DEFECTS_STORED_PER_CHECK: int(10_000),
   DVT_QUERY_TIMEOUT_SEC: int(300),
-  DVT_CHECK_CONCURRENCY: int(1),
   DVT_RUN_STALE_MINUTES: int(120),
   DVT_RUN_RETENTION_DAYS: int(90),
 });

@@ -11,6 +11,7 @@ import { runStatusFrom } from './status';
 
 const DEFECT_BATCH = 1000;
 
+/** The run's only two connections: one to each database (see docs/decisions.md D-026). */
 interface Lane {
   source: OpenConnector;
   target: OpenConnector;
@@ -18,7 +19,7 @@ interface Lane {
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Opens SOURCE and TARGET in parallel; on failure closes whatever opened (SPEC §8.1). */
+/** Opens the SOURCE and TARGET connections in parallel; on failure closes whatever opened (SPEC §8.1). */
 async function openLane(
   source: ConnectionConfig,
   target: ConnectionConfig,
@@ -123,7 +124,7 @@ export async function executeRun(runId: string): Promise<void> {
   const snapshot = run.snapshot as unknown as RunSnapshot;
   const checks: SnapshotCheck[] = snapshot.checks ?? [];
   const e = env();
-  const lanes: Lane[] = [];
+  let lane: Lane | null = null;
   let statusReason: string | null = null;
   projectLog.info({ trigger: run.trigger, checks: checks.length }, 'run started');
 
@@ -147,6 +148,7 @@ export async function executeRun(runId: string): Promise<void> {
       return;
     }
 
+    // Exactly one connection (and at most one tunnel) per database for the whole run.
     const first = await openLane(srcCfg, tgtCfg);
     if (!first.ok) {
       statusReason = `Connection failed (${first.message})`;
@@ -167,20 +169,7 @@ export async function executeRun(runId: string): Promise<void> {
       }
       return;
     }
-    lanes.push(first.lane);
-    // DVT_CHECK_CONCURRENCY > 1: one extra connection pair per lane (fewer if they cannot be opened).
-    const wanted = Math.min(e.DVT_CHECK_CONCURRENCY, checks.length);
-    while (lanes.length < wanted) {
-      const extra = await openLane(srcCfg, tgtCfg);
-      if (!extra.ok) {
-        projectLog.warn(
-          { lanes: lanes.length },
-          'could not open an extra connection lane; continuing with fewer',
-        );
-        break;
-      }
-      lanes.push(extra.lane);
-    }
+    lane = first.lane;
 
     const opts = {
       sourceTimeoutMs: srcRec.queryTimeoutSec * 1000,
@@ -188,35 +177,30 @@ export async function executeRun(runId: string): Promise<void> {
       maxRows: e.DVT_MAX_ROWS_PER_CHECK,
       maxDefects: e.DVT_MAX_DEFECTS_STORED_PER_CHECK,
     };
-    let next = 0;
-    await Promise.all(
-      lanes.map(async (lane) => {
-        while (next < checks.length) {
-          const check = checks[next++];
-          const outcome = await runCheck(check, lane.source.connector, lane.target.connector, opts);
-          projectLog.debug(
-            {
-              checkName: check.name,
-              status: outcome.status,
-              defects: outcome.defectCount,
-              sourceMs: outcome.sourceDurationMs,
-              targetMs: outcome.targetDurationMs,
-            },
-            'check finished',
-          );
-          try {
-            await persistOutcome(run.id, outcome);
-          } catch (err) {
-            projectLog.error({ checkName: check.name, err: msg(err) }, 'could not persist check result');
-          }
-        }
-      }),
-    );
+    // Checks run one after another; within a check, the source and target queries run in parallel.
+    for (const check of checks) {
+      const outcome = await runCheck(check, lane.source.connector, lane.target.connector, opts);
+      projectLog.debug(
+        {
+          checkName: check.name,
+          status: outcome.status,
+          defects: outcome.defectCount,
+          sourceMs: outcome.sourceDurationMs,
+          targetMs: outcome.targetDurationMs,
+        },
+        'check finished',
+      );
+      try {
+        await persistOutcome(run.id, outcome);
+      } catch (err) {
+        projectLog.error({ checkName: check.name, err: msg(err) }, 'could not persist check result');
+      }
+    }
   } catch (err) {
     statusReason = `Run failed: ${msg(err)}`;
     projectLog.error({ err: msg(err) }, 'run failed');
   } finally {
-    await Promise.all(lanes.flatMap((l) => [l.source.release(), l.target.release()]));
+    if (lane) await Promise.all([lane.source.release(), lane.target.release()]);
     try {
       await finalize(run.id, run.startedAt, statusReason);
     } catch (err) {
