@@ -30,11 +30,11 @@ Time boxes assume ~21 hours of build time with ~3 hours of buffer before Wednesd
 **Checkpoint:** `docker compose up -d` → `npm run dev` → `/api/health` returns ok; `npx prisma migrate dev` clean; `npm run lint` passes.
 
 ## Phase 1 — Core engine (SPEC §5, §8.2–8.3, §9.2)
-- [ ] `src/lib/sql-parser/` — parse, validate, blocked-keyword tokenizer (ignores strings/comments), pairing of source/target files.
-- [ ] `src/lib/compare/` — normalization, column alignment, keyed, keyless, aggregate single-row, row-count, defect cap. Pure functions.
-- [ ] `src/lib/crypto.ts` — AES-256-GCM `encrypt`/`decrypt` with `v1:` format.
-- [ ] `src/lib/schedule.ts` — UI config → cron[]; next N run times by timezone.
-- [ ] Unit tests for all of the above (SPEC §15 list is the minimum).
+- [x] `src/lib/sql-parser/` — parse, validate, blocked-keyword tokenizer (ignores strings/comments), pairing of source/target files.
+- [x] `src/lib/compare/` — normalization, column alignment, keyed, keyless, aggregate single-row, row-count, defect cap. Pure functions.
+- [x] `src/lib/crypto.ts` — AES-256-GCM `encrypt`/`decrypt` with `v1:` format.
+- [x] `src/lib/schedule.ts` — UI config → cron[]; next N run times by timezone.
+- [x] Unit tests for all of the above (SPEC §15 list is the minimum).
 
 **Checkpoint:** `npm test` green; coverage for `lib/compare` and `lib/sql-parser` ≥ 90 % lines.
 
