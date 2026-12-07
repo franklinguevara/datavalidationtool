@@ -91,9 +91,15 @@ services:
       - ./fixtures/ssh/id_ed25519.pub:/keys/id_ed25519.pub:ro
       - ./fixtures/ssh/enable-forwarding.sh:/custom-cont-init.d/10-enable-forwarding.sh:ro
 
+  # The DVT app image (SPEC §13.2). `docker compose up dvt` builds it if needed, runs migrations, starts on :3000.
+  # It reaches the fixtures by service name (fixture-source-pg:5432, fixture-target-mysql:3306, fixture-ssh:2222).
   dvt:
     profiles: ["app"]
     image: dvt:latest
+    build:
+      context: .
+      platforms: ["linux/amd64"]
+    platform: linux/amd64
     depends_on:
       app-db: { condition: service_healthy }
     environment:
@@ -102,7 +108,8 @@ services:
       DVT_AUTH_USER: ${DVT_AUTH_USER:-admin}
       DVT_AUTH_PASSWORD: ${DVT_AUTH_PASSWORD:-change-me-locally}
       DVT_DEFAULT_TIMEZONE: ${DVT_DEFAULT_TIMEZONE:-UTC}
-    ports: ["3000:3000"]
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports: ["${DVT_PORT:-3000}:3000"]
 
 volumes:
   app-db-data:

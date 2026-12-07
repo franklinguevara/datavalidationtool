@@ -51,6 +51,15 @@ Fixture passwords are in the seed files under `fixtures/`; they are test-only.
 
 ```bash
 docker build --platform linux/amd64 -t dvt .   # --platform matters on Apple Silicon (Fargate is amd64)
+docker compose up dvt                          # app DB + DVT container on http://localhost:3000
 ```
 
-See `docs/deploy-aws.md` for ECS Fargate deployment.
+- Behind a TLS-inspecting proxy (Zscaler), copy its root CA into `docker/certs/` first (`docker/certs/README.md`).
+- The container runs `prisma migrate deploy`, then the server, as non-root user `nextjs`; health check `/api/health`.
+- Compose credentials: Basic Auth `admin` / `change-me-locally` unless `DVT_AUTH_USER` / `DVT_AUTH_PASSWORD` are set
+  in `.env`. Inside the container the fixtures are reached by service name (`fixture-source-pg:5432`,
+  `fixture-target-pg:5432`, `fixture-target-mysql:3306`, SSH `fixture-ssh:2222`), not `localhost`.
+- Stop `npm run dev` first (both use port 3000 and the same app DB), or set `DVT_PORT`.
+
+Deployment: `docs/deploy-aws.md` (ECS Fargate, RDS, Secrets Manager, ALB) and `docs/snowflake-setup.md`
+(service user, read-only role, warehouse).

@@ -1,0 +1,21 @@
+# Keep the build context small and secret-free.
+.git
+.github
+.next
+node_modules
+src/generated
+coverage
+*.log
+.env
+.env.*
+!.env.example
+docs
+infra
+fixtures
+test
+examples
+**/*.test.ts
+snowflake.log
+Dockerfile
+docker-compose.yml
+.dockerignore

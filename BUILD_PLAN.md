@@ -79,10 +79,10 @@ Time boxes assume ~21 hours of build time with ~3 hours of buffer before Wednesd
 **Checkpoint:** `npm test && npm run test:integration && npm run lint && npm run build` all pass.
 
 ## Phase 6 — Docker & AWS (SPEC §13)
-- [ ] Multi-stage `Dockerfile`, `docker/entrypoint.sh`, `.dockerignore`.
-- [ ] `infra/ecs-task-definition.json` (placeholders), `docs/deploy-aws.md` (ECR push, RDS, Secrets Manager, ALB, SG rules, Snowflake egress / network policy, scaling note).
-- [ ] `docs/snowflake-setup.md`: SQL for the data team to create a `TYPE=SERVICE` user with an RSA public key, a read-only role, and a small auto-suspend warehouse for DVT.
-- [ ] Add `dvt` service to compose using the built image.
+- [x] Multi-stage `Dockerfile`, `docker/entrypoint.sh`, `.dockerignore`.
+- [x] `infra/ecs-task-definition.json` (placeholders), `docs/deploy-aws.md` (ECR push, RDS, Secrets Manager, ALB, SG rules, Snowflake egress / network policy, scaling note).
+- [x] `docs/snowflake-setup.md`: SQL for the data team to create a `TYPE=SERVICE` user with an RSA public key, a read-only role, and a small auto-suspend warehouse for DVT.
+- [x] Add `dvt` service to compose using the built image.
 
 **Checkpoint:** `docker build --platform linux/amd64 -t dvt .` succeeds; `docker compose up dvt` → migrations run → `/api/health` ok → smoke step 2 passes against the container.
 

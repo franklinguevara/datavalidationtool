@@ -1,0 +1,99 @@
+{
+  "family": "dvt",
+  "requiresCompatibilities": [
+    "FARGATE"
+  ],
+  "networkMode": "awsvpc",
+  "cpu": "512",
+  "memory": "1024",
+  "runtimePlatform": {
+    "operatingSystemFamily": "LINUX",
+    "cpuArchitecture": "X86_64"
+  },
+  "executionRoleArn": "arn:aws:iam::<ACCOUNT_ID>:role/dvt-ecs-execution-role",
+  "taskRoleArn": "arn:aws:iam::<ACCOUNT_ID>:role/dvt-ecs-task-role",
+  "volumes": [
+    {
+      "name": "tmp"
+    }
+  ],
+  "containerDefinitions": [
+    {
+      "name": "dvt",
+      "image": "<ACCOUNT_ID>.dkr.ecr.<REGION>.amazonaws.com/dvt:<GIT_SHA>",
+      "essential": true,
+      "portMappings": [
+        {
+          "containerPort": 3000,
+          "protocol": "tcp",
+          "name": "http"
+        }
+      ],
+      "readonlyRootFilesystem": true,
+      "mountPoints": [
+        {
+          "sourceVolume": "tmp",
+          "containerPath": "/tmp",
+          "readOnly": false
+        }
+      ],
+      "stopTimeout": 120,
+      "environment": [
+        {
+          "name": "DVT_AUTH_USER",
+          "value": "dvt-admin"
+        },
+        {
+          "name": "DVT_DEFAULT_TIMEZONE",
+          "value": "America/Guatemala"
+        },
+        {
+          "name": "DVT_WORKER_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "DVT_PUBLIC_URL",
+          "value": "https://<DVT_HOSTNAME>"
+        },
+        {
+          "name": "LOG_LEVEL",
+          "value": "info"
+        }
+      ],
+      "secrets": [
+        {
+          "name": "DATABASE_URL",
+          "valueFrom": "arn:aws:secretsmanager:<REGION>:<ACCOUNT_ID>:secret:dvt/database-url-<SUFFIX>"
+        },
+        {
+          "name": "DVT_ENCRYPTION_KEY",
+          "valueFrom": "arn:aws:secretsmanager:<REGION>:<ACCOUNT_ID>:secret:dvt/encryption-key-<SUFFIX>"
+        },
+        {
+          "name": "DVT_AUTH_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:<REGION>:<ACCOUNT_ID>:secret:dvt/auth-password-<SUFFIX>"
+        }
+      ],
+      "healthCheck": {
+        "command": [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+        ],
+        "interval": 30,
+        "timeout": 5,
+        "retries": 3,
+        "startPeriod": 90
+      },
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/dvt",
+          "awslogs-region": "<REGION>",
+          "awslogs-stream-prefix": "dvt"
+        }
+      }
+    }
+  ]
+}

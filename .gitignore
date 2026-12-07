@@ -48,3 +48,6 @@ next-env.d.ts
 
 # snowflake-sdk default log file (DVT routes driver logs to pino; see docs/decisions.md D-022)
 snowflake.log
+
+# corporate CA for local image builds (docker/certs/README.md)
+/docker/certs/*.crt
