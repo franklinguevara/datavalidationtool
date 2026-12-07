@@ -51,3 +51,6 @@ snowflake.log
 
 # corporate CA for local image builds (docker/certs/README.md)
 /docker/certs/*.crt
+
+# exported images (docker save)
+/dist/
