@@ -5,12 +5,16 @@ import { createRun } from '@/lib/runs/create-run';
 import { getBoss, RUN_QUEUE, type RunJobData } from './boss';
 
 export type RunNowResult =
-  { status: 'QUEUED'; runId: string } | { status: 'BUSY'; runningRunId: string } | { status: 'NOT_FOUND' };
+  | { status: 'QUEUED'; runId: string }
+  | { status: 'BUSY'; runningRunId: string }
+  | { status: 'NOT_FOUND' }
+  | { status: 'INVALID'; message: string };
 
 /** "Run now" (SPEC §7.2): blocked while a run is in progress; otherwise creates the run and enqueues it. */
 export async function requestManualRun(projectId: string): Promise<RunNowResult> {
   const created = await createRun(projectId, 'MANUAL', 'reject');
   if (created.status === 'NOT_FOUND' || created.status === 'BUSY') return created;
+  if (created.status === 'INVALID') return { status: 'INVALID', message: created.message };
   const runId = created.runId;
   try {
     const boss = await getBoss();

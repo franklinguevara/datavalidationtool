@@ -61,12 +61,12 @@ Time boxes assume ~21 hours of build time with ~3 hours of buffer before Wednesd
 **Checkpoint:** seed demo project → trigger run from a script → run in DB matches `fixtures/expected.json` for PG↔PG and PG↔MySQL (and PG↔Snowflake when test credentials are set). Custom cron `*/1 * * * *` produces runs every minute; a long run causes `SKIPPED` entries.
 
 ## Phase 4 — UI (SPEC §11, §12)
-- [ ] API routes from SPEC §12 (zod-validated, secrets masked).
-- [ ] `/` projects list.
-- [ ] `/projects/new` — full form: project, two DB cards (engine-specific fields incl. Snowflake, SSH, advanced, `.sql` upload + live parse preview, test connection), schedule with next-runs preview and Snowflake cost note.
-- [ ] `/projects/[id]` — header actions, two clickable DB cards opening edit sheet, checks table with SQL viewer, runs history with auto-refresh.
-- [ ] `/projects/[id]/runs/[runId]` — report with summary, per-check details, defect filters + pagination.
-- [ ] Reuse one `ConnectionForm` component for create and edit.
+- [x] API routes from SPEC §12 (zod-validated, secrets masked).
+- [x] `/` projects list.
+- [x] `/projects/new` — full form: project, two DB cards (engine-specific fields incl. Snowflake, SSH, advanced, `.sql` upload + live parse preview, test connection), schedule with next-runs preview and Snowflake cost note.
+- [x] `/projects/[id]` — header actions, two clickable DB cards opening edit sheet, checks table with SQL viewer, runs history with auto-refresh.
+- [x] `/projects/[id]/runs/[runId]` — report with summary, per-check details, defect filters + pagination.
+- [x] Reuse one `ConnectionForm` component for create and edit.
 
 **Checkpoint:** manual smoke steps 1–3 from SPEC §15 pass in the browser.
 

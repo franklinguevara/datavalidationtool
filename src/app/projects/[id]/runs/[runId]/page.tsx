@@ -1,0 +1,217 @@
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { AutoRefresh } from '@/components/AutoRefresh';
+import { DefectTable, defectTypeLabel } from '@/components/DefectTable';
+import { NativeSelect } from '@/components/NativeSelect';
+import { Pager } from '@/components/RunsTable';
+import { StatusBadge } from '@/components/StatusBadge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { DEFECT_TYPES } from '@/lib/compare/types';
+import { connectionTarget, ENGINE_LABELS, formatCount, formatDateTime, formatDuration } from '@/lib/format';
+import { getRun, listDefects } from '@/lib/projects/service';
+import type { SnapshotConnection } from '@/lib/runs/snapshot';
+import { defectQuerySchema } from '@/lib/validation/project';
+
+export const dynamic = 'force-dynamic';
+
+const str = (v: string | string[] | undefined) => (typeof v === 'string' ? v : undefined);
+
+export default async function RunReportPage({ params, searchParams }: PageProps<'/projects/[id]/runs/[runId]'>) {
+  const { id, runId } = await params;
+  const sp = await searchParams;
+  const run = await getRun(runId);
+  if (!run || run.project.id !== id) notFound();
+  const tz = run.project.timezone;
+
+  // Selected check: ?check=… or the first failing/erroring one (results are sorted failing first).
+  const selected = run.results.find((r) => r.id === str(sp.check)) ?? run.results.find((r) => r.status !== 'PASS') ?? null;
+  const q = defectQuerySchema.safeParse({ type: str(sp.type), column: str(sp.column), page: str(sp.page) });
+  const filter = q.success ? q.data : { page: 1 };
+  const defects = selected && selected.status === 'FAIL' ? await listDefects(run.id, selected.id, filter) : null;
+
+  const base = `/projects/${id}/runs/${run.id}`;
+  const checkHref = (checkId: string) => `${base}?check=${checkId}#check-detail`;
+  const pageHref = (page: number) => {
+    const u = new URLSearchParams();
+    if (selected) u.set('check', selected.id);
+    if (filter.type) u.set('type', filter.type);
+    if (filter.column) u.set('column', filter.column);
+    u.set('page', String(page));
+    return `${base}?${u}#check-detail`;
+  };
+
+  return (
+    <section className="space-y-8">
+      <AutoRefresh active={run.status === 'RUNNING'} />
+      <nav className="text-sm text-muted-foreground">
+        <Link href="/" className="underline-offset-4 hover:underline">
+          Projects
+        </Link>{' '}
+        /{' '}
+        <Link href={`/projects/${id}`} className="underline-offset-4 hover:underline">
+          {run.project.name}
+        </Link>{' '}
+        / Run report
+      </nav>
+
+      <header className="space-y-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-2xl font-semibold">Run report</h1>
+          <StatusBadge status={run.status} className="text-sm" />
+        </div>
+        {run.statusReason && <p className="text-sm text-muted-foreground">{run.statusReason}</p>}
+        <dl className="grid max-w-3xl grid-cols-[8rem_1fr] gap-x-3 gap-y-1 text-sm">
+          <dt className="text-muted-foreground">Project</dt>
+          <dd>{run.project.name}</dd>
+          <dt className="text-muted-foreground">Trigger</dt>
+          <dd>{run.trigger === 'MANUAL' ? 'Manual' : 'Scheduled'}</dd>
+          <dt className="text-muted-foreground">Started</dt>
+          <dd>{formatDateTime(run.startedAt, tz)}</dd>
+          <dt className="text-muted-foreground">Finished</dt>
+          <dd>{run.status === 'RUNNING' ? 'In progress (refreshing every 5 s)' : formatDateTime(run.finishedAt, tz)}</dd>
+          <dt className="text-muted-foreground">Duration</dt>
+          <dd>{formatDuration(run.durationMs)}</dd>
+          <dt className="text-muted-foreground">Source</dt>
+          <dd>
+            <SnapshotConn c={run.snapshot?.source ?? null} />
+          </dd>
+          <dt className="text-muted-foreground">Target</dt>
+          <dd>
+            <SnapshotConn c={run.snapshot?.target ?? null} />
+          </dd>
+        </dl>
+        <div className="flex flex-wrap gap-3">
+          <Stat label="Checks" value={run.checksTotal} />
+          <Stat label="Passed" value={run.checksPassed} />
+          <Stat label="Failed" value={run.checksFailed} />
+          <Stat label="Errored" value={run.checksErrored} />
+          <Stat label="Defects" value={run.defectsTotal} />
+        </div>
+      </header>
+
+      <section className="space-y-3">
+        <h2 className="text-lg font-semibold">Checks</h2>
+        {run.results.length === 0 ? (
+          <p className="text-sm text-muted-foreground">{run.status === 'RUNNING' ? 'No checks have finished yet.' : 'No checks ran.'}</p>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Check</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="text-right">Source rows</TableHead>
+                <TableHead className="text-right">Target rows</TableHead>
+                <TableHead>Defects</TableHead>
+                <TableHead>Durations (source / target)</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {run.results.map((r) => (
+                <TableRow key={r.id} className={r.id === selected?.id ? 'bg-muted/60' : undefined}>
+                  <TableCell>
+                    <Link href={checkHref(r.id)} className="font-mono text-sm underline-offset-4 hover:underline" aria-current={r.id === selected?.id || undefined}>
+                      {r.checkName}
+                    </Link>
+                  </TableCell>
+                  <TableCell>
+                    <StatusBadge status={r.status} />
+                  </TableCell>
+                  <TableCell className="text-right text-sm">{formatCount(r.sourceRowCount)}</TableCell>
+                  <TableCell className="text-right text-sm">{formatCount(r.targetRowCount)}</TableCell>
+                  <TableCell className="text-xs">
+                    {r.defectCount === 0
+                      ? '—'
+                      : DEFECT_TYPES.filter((t) => r.defectSummary[t])
+                          .map((t) => `${defectTypeLabel(t)}: ${formatCount(r.defectSummary[t])}`)
+                          .join(' · ')}
+                  </TableCell>
+                  <TableCell className="text-xs whitespace-nowrap">
+                    {formatDuration(r.sourceDurationMs)} / {formatDuration(r.targetDurationMs)}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </section>
+
+      {selected && (
+        <section id="check-detail" className="scroll-mt-4 space-y-3">
+          <h2 className="flex items-center gap-3 text-lg font-semibold">
+            <span className="font-mono">{selected.checkName}</span> <StatusBadge status={selected.status} />
+          </h2>
+          {selected.status === 'ERROR' && (
+            <div role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+              {selected.errorSide && <p className="font-medium">Error on the {selected.errorSide === 'SOURCE' ? 'source' : selected.errorSide === 'TARGET' ? 'target' : 'comparison'} side</p>}
+              <p className="whitespace-pre-wrap">{selected.errorMessage ?? 'Unknown error'}</p>
+            </div>
+          )}
+          {selected.status === 'PASS' && <p className="text-sm text-green-700">✓ Source and target results match.</p>}
+          {defects && (
+            <>
+              {selected.defectsStored < selected.defectCount && (
+                <p role="status" className="rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">
+                  Showing first {formatCount(selected.defectsStored)} of {formatCount(selected.defectCount)} defects.
+                </p>
+              )}
+              <form method="get" action={`${base}#check-detail`} className="flex flex-wrap items-end gap-3">
+                <input type="hidden" name="check" value={selected.id} />
+                <div className="space-y-1">
+                  <label htmlFor="defect-type" className="text-xs font-medium">
+                    Type
+                  </label>
+                  <NativeSelect id="defect-type" name="type" defaultValue={filter.type ?? ''} className="w-52">
+                    <option value="">All types</option>
+                    {DEFECT_TYPES.filter((t) => selected.defectSummary[t]).map((t) => (
+                      <option key={t} value={t}>
+                        {defectTypeLabel(t)} ({formatCount(selected.defectSummary[t])})
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="defect-column" className="text-xs font-medium">
+                    Column
+                  </label>
+                  <Input id="defect-column" name="column" defaultValue={filter.column ?? ''} placeholder="Column name contains…" className="w-56" />
+                </div>
+                <Button type="submit" variant="outline">
+                  Filter
+                </Button>
+                {(filter.type || filter.column) && (
+                  <Link href={checkHref(selected.id)} className="pb-1.5 text-sm underline">
+                    Clear filters
+                  </Link>
+                )}
+              </form>
+              <p className="text-xs text-muted-foreground">{formatCount(defects.total)} matching defects</p>
+              <DefectTable defects={defects.defects} />
+              <Pager page={defects.page} pageSize={defects.pageSize} total={defects.total} href={pageHref} />
+            </>
+          )}
+        </section>
+      )}
+    </section>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: number | null }) {
+  return (
+    <div className="min-w-24 rounded-lg border px-3 py-2">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="text-xl font-semibold">{formatCount(value)}</p>
+    </div>
+  );
+}
+
+function SnapshotConn({ c }: { c: SnapshotConnection | null }) {
+  if (!c) return <>—</>;
+  return (
+    <>
+      {c.label} · {ENGINE_LABELS[c.engine] ?? c.engine} · <span className="font-mono text-xs">{connectionTarget(c)}</span>
+      {c.connectionType === 'SSH_TUNNEL' && <> · via SSH {c.sshHost}</>}
+    </>
+  );
+}

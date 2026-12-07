@@ -2,6 +2,7 @@ import 'server-only';
 import { prisma } from '@/lib/db';
 import { env } from '@/lib/env';
 import type { Prisma } from '@/generated/prisma/client';
+import { blockingPairingProblem, pairStoredFiles } from '@/lib/projects/pairing';
 import { buildSnapshot } from './snapshot';
 
 export const OVERLAP_REASON = 'previous run still in progress';
@@ -10,6 +11,8 @@ export type CreateRunResult =
   | { status: 'RUNNING'; runId: string }
   | { status: 'SKIPPED'; runId: string }
   | { status: 'BUSY'; runningRunId: string }
+  /** The stored queries files have errors or do not pair: the project cannot run (SPEC §5.3). */
+  | { status: 'INVALID'; message: string; runId?: string }
   | { status: 'NOT_FOUND' };
 
 /**
@@ -35,11 +38,36 @@ export async function createRun(
     const running = await tx.run.findFirst({ where: { projectId, status: 'RUNNING' }, select: { id: true } });
     if (running && onBusy === 'reject') return { status: 'BUSY', runningRunId: running.id } as const;
 
+    const problem = blockingPairingProblem(
+      pairStoredFiles(
+        project.connections.find((c) => c.role === 'SOURCE')?.sqlFileContent,
+        project.connections.find((c) => c.role === 'TARGET')?.sqlFileContent,
+      ),
+    );
     const snapshot = buildSnapshot(project, {
       maxRowsPerCheck: e.DVT_MAX_ROWS_PER_CHECK,
       maxDefectsStoredPerCheck: e.DVT_MAX_DEFECTS_STORED_PER_CHECK,
     });
     const now = new Date();
+    if (problem && !running) {
+      const message = `Checks cannot run until the queries files are fixed: ${problem}`;
+      if (onBusy === 'reject') return { status: 'INVALID', message } as const;
+      // Scheduled: record it so the history shows why nothing ran.
+      const run = await tx.run.create({
+        data: {
+          projectId,
+          trigger,
+          status: 'ERROR',
+          statusReason: message,
+          startedAt: now,
+          finishedAt: now,
+          durationMs: 0,
+          snapshot: snapshot as unknown as Prisma.InputJsonValue,
+        },
+        select: { id: true },
+      });
+      return { status: 'INVALID', message, runId: run.id } as const;
+    }
     if (running) {
       const run = await tx.run.create({
         data: {

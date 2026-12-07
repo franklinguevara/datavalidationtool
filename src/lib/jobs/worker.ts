@@ -36,6 +36,8 @@ export async function handleRunJob(data: unknown): Promise<void> {
       logger.warn({ projectId }, 'scheduled job for a deleted project ignored');
     } else if (created.status === 'SKIPPED') {
       logger.info({ projectId, runId: created.runId }, 'run skipped: previous run still in progress');
+    } else if (created.status === 'INVALID') {
+      logger.warn({ projectId, runId: created.runId }, created.message);
     } else if (created.status === 'RUNNING') {
       await executeRun(created.runId);
     }

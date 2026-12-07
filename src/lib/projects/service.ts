@@ -1,0 +1,487 @@
+import 'server-only';
+import type { Prisma } from '@/generated/prisma/client';
+import { decrypt, encrypt } from '@/lib/crypto';
+import { sanitize } from '@/lib/connectors/errors';
+import { oracleEnabled } from '@/lib/connectors/oracle';
+import { DEFAULT_PORTS } from '@/lib/connectors/types';
+import { prisma } from '@/lib/db';
+import { syncProjectSchedules } from '@/lib/jobs/schedules';
+import { logger } from '@/lib/logger';
+import { describeSchedule, nextRunTimes, toCronExpressions, type ScheduleConfig } from '@/lib/schedule';
+import type { PairedCheck } from '@/lib/sql-parser';
+import type { ConnectionInput } from '@/lib/validation/connection';
+import type { ProjectCreateInput, ProjectPatchInput, SqlFileInput } from '@/lib/validation/project';
+import type { ParseSummary } from '@/lib/api-types';
+import { toConnectionDto } from './dto';
+import { notFound, ServiceError } from './errors';
+import { pairStoredFiles, type StoredPairing } from './pairing';
+
+type Role = 'SOURCE' | 'TARGET';
+type LastTest = { ok: boolean; message: string } | null | undefined;
+
+const blank = (v: string | null | undefined) => v === undefined || v === null || v === '';
+
+/** Encrypted value for a secret field: typed → encrypt; blank on update → keep; not applicable → null. */
+function secretField(applies: boolean, provided: string | null | undefined, existing: string | null | undefined): string | null {
+  if (!applies) return null;
+  if (!blank(provided)) return encrypt(provided!);
+  return existing ?? null;
+}
+
+type ExistingSecrets = Partial<
+  Record<
+    | 'passwordEnc'
+    | 'privateKeyEnc'
+    | 'privateKeyPassphraseEnc'
+    | 'tokenEnc'
+    | 'caCertEnc'
+    | 'sshPasswordEnc'
+    | 'sshPrivateKeyEnc'
+    | 'sshPassphraseEnc',
+    string | null
+  >
+>;
+
+/** Connection fields for Prisma (never stores plaintext secrets). */
+function connectionData(input: ConnectionInput, role: Role, lastTest: LastTest, existing: ExistingSecrets = {}) {
+  const knownSecrets = [...secretsOfInput(input), ...storedSecrets(existing)];
+  if (input.engine === 'ORACLE' && !oracleEnabled()) {
+    throw new ServiceError(400, 'ENGINE_DISABLED', 'The Oracle connector is not enabled (set DVT_ENABLE_ORACLE=true)');
+  }
+  const sf = input.engine === 'SNOWFLAKE';
+  const ssh = !sf && input.connectionType === 'SSH_TUNNEL' ? input.ssh : null;
+  return {
+    label: input.label?.trim() || (role === 'SOURCE' ? 'Source database' : 'Target database'),
+    engine: input.engine,
+    connectionType: ssh ? ('SSH_TUNNEL' as const) : ('DIRECT' as const),
+    host: sf ? null : (input.host ?? null),
+    port: sf ? null : (input.port ?? DEFAULT_PORTS[input.engine]),
+    database: input.database,
+    username: input.username,
+    authMethod: input.authMethod,
+    passwordEnc: secretField(input.authMethod === 'PASSWORD', input.password, existing.passwordEnc),
+    privateKeyEnc: secretField(input.authMethod === 'KEY_PAIR', input.privateKey, existing.privateKeyEnc),
+    // A passphrase belongs to its key: a newly uploaded key never inherits the stored passphrase.
+    privateKeyPassphraseEnc: secretField(
+      input.authMethod === 'KEY_PAIR',
+      input.privateKeyPassphrase,
+      blank(input.privateKey) ? existing.privateKeyPassphraseEnc : null,
+    ),
+    tokenEnc: secretField(input.authMethod === 'PAT', input.token, existing.tokenEnc),
+    sfAccount: sf ? (input.sfAccount ?? null) : null,
+    sfWarehouse: sf ? (input.sfWarehouse ?? null) : null,
+    sfSchema: sf ? input.sfSchema || null : null,
+    sfRole: sf ? (input.sfRole ?? null) : null,
+    sslMode: sf ? ('REQUIRE' as const) : input.sslMode,
+    caCertEnc: secretField(!sf && input.sslMode === 'VERIFY_FULL', input.caCert, existing.caCertEnc),
+    options: (input.options ?? undefined) as Prisma.InputJsonValue | undefined,
+    queryTimeoutSec: input.queryTimeoutSec,
+    sshHost: ssh?.host ?? null,
+    sshPort: ssh ? ssh.port : null,
+    sshUsername: ssh?.username ?? null,
+    sshAuthMethod: ssh?.authMethod ?? null,
+    sshPasswordEnc: secretField(ssh?.authMethod === 'PASSWORD', ssh?.password, existing.sshPasswordEnc),
+    sshPrivateKeyEnc: secretField(ssh?.authMethod === 'PRIVATE_KEY', ssh?.privateKey, existing.sshPrivateKeyEnc),
+    sshPassphraseEnc: secretField(
+      ssh?.authMethod === 'PRIVATE_KEY',
+      ssh?.passphrase,
+      blank(ssh?.privateKey) ? existing.sshPassphraseEnc : null,
+    ),
+    lastTestedAt: lastTest ? new Date() : null,
+    lastTestOk: lastTest ? lastTest.ok : null,
+    // Client-supplied text: scrub every secret this connection knows, typed now or stored (SPEC §9).
+    lastTestMessage: lastTest ? sanitize(lastTest.message, knownSecrets).slice(0, 500) : null,
+  };
+}
+
+const secretsOfInput = (c: ConnectionInput) =>
+  [c.password, c.privateKey, c.privateKeyPassphrase, c.token, c.caCert, c.ssh?.password, c.ssh?.privateKey, c.ssh?.passphrase].filter(
+    (s): s is string => typeof s === 'string' && s.length > 0,
+  );
+
+/** Decrypted stored secrets, only to scrub them from text; unreadable values are skipped. */
+function storedSecrets(existing: ExistingSecrets): string[] {
+  return Object.values(existing).flatMap((enc) => {
+    if (!enc) return [];
+    try {
+      return [decrypt(enc)];
+    } catch {
+      return [];
+    }
+  });
+}
+
+function checkRows(projectId: string, checks: PairedCheck[], previouslyDisabled: Map<string, boolean> = new Map()) {
+  return checks.map((c) => ({
+    projectId,
+    name: c.name,
+    description: c.description,
+    sourceSql: c.sourceSql,
+    targetSql: c.targetSql,
+    keyColumns: c.keyColumns,
+    ignoreColumns: c.ignoreColumns,
+    tolerance: c.tolerance,
+    caseInsensitive: c.caseInsensitive,
+    trim: c.trim,
+    // A check toggled in the UI keeps its state across re-uploads (docs/decisions.md D-031).
+    disabled: previouslyDisabled.get(c.name) ?? c.disabled,
+    sortOrder: c.sortOrder,
+  }));
+}
+
+/** Raises 400 with line-numbered details when a file does not parse. */
+function assertParses(p: StoredPairing, sides: Role[] = ['SOURCE', 'TARGET']): void {
+  const details = [
+    ...(sides.includes('SOURCE') ? p.source.errors.map((e) => ({ side: 'SOURCE', ...e })) : []),
+    ...(sides.includes('TARGET') && p.target ? p.target.errors.map((e) => ({ side: 'TARGET', ...e })) : []),
+  ];
+  if (details.length) throw new ServiceError(400, 'SQL_PARSE_ERRORS', 'The queries file has errors', details);
+}
+
+const isUniqueViolation = (e: unknown) => (e as { code?: string })?.code === 'P2002';
+
+async function syncSchedulesSafely(projectId: string): Promise<void> {
+  try {
+    await syncProjectSchedules(projectId);
+  } catch (err) {
+    // The worker reconciles schedules at boot; the save itself must not fail because of this.
+    logger.error({ projectId, err: err instanceof Error ? err.message : String(err) }, 'schedule sync failed');
+  }
+}
+
+function scheduleColumns(schedule: ScheduleConfig) {
+  return {
+    scheduleType: schedule.type,
+    scheduleConfig: schedule as unknown as Prisma.InputJsonValue,
+    cronExpressions: toCronExpressions(schedule),
+  };
+}
+
+// ── Commands ────────────────────────────────────────────────────────────────
+
+export async function createProject(input: ProjectCreateInput): Promise<{ id: string }> {
+  const pairing = pairStoredFiles(input.source.sqlFile?.content, input.target.sqlFile?.content);
+  assertParses(pairing);
+  if (pairing.pairing.errors.length) {
+    throw new ServiceError(400, 'PAIRING_ERRORS', 'Source and target checks do not pair', pairing.pairing.errors);
+  }
+  const now = new Date();
+  try {
+    const project = await prisma.$transaction(async (tx) => {
+      const p = await tx.project.create({
+        data: {
+          name: input.name,
+          description: input.description || null,
+          timezone: input.timezone,
+          ...scheduleColumns(input.schedule),
+        },
+        select: { id: true },
+      });
+      for (const [role, side] of [
+        ['SOURCE', input.source],
+        ['TARGET', input.target],
+      ] as const) {
+        await tx.connection.create({
+          data: {
+            projectId: p.id,
+            role,
+            ...connectionData(side.connection, role, side.lastTest),
+            sqlFileName: side.sqlFile?.fileName ?? null,
+            sqlFileContent: side.sqlFile?.content ?? null,
+            sqlUploadedAt: side.sqlFile ? now : null,
+          },
+        });
+      }
+      await tx.check.createMany({ data: checkRows(p.id, pairing.pairing.checks) });
+      return p;
+    });
+    await syncSchedulesSafely(project.id);
+    return project;
+  } catch (e) {
+    if (isUniqueViolation(e)) throw new ServiceError(409, 'NAME_TAKEN', `A project named "${input.name}" already exists`);
+    throw e;
+  }
+}
+
+export async function updateProject(id: string, input: ProjectPatchInput): Promise<void> {
+  const existing = await prisma.project.findUnique({ where: { id }, select: { id: true } });
+  if (!existing) throw notFound();
+  try {
+    await prisma.project.update({
+      where: { id },
+      data: {
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.description !== undefined ? { description: input.description || null } : {}),
+        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
+        ...(input.schedule ? scheduleColumns(input.schedule) : {}),
+      },
+    });
+  } catch (e) {
+    if (isUniqueViolation(e)) throw new ServiceError(409, 'NAME_TAKEN', `A project named "${input.name}" already exists`);
+    throw e;
+  }
+  await syncSchedulesSafely(id);
+}
+
+export async function deleteProject(id: string): Promise<void> {
+  const { count } = await prisma.project.deleteMany({ where: { id } });
+  if (!count) throw notFound();
+  await syncSchedulesSafely(id); // no project → its schedules are removed
+}
+
+/** PUT /api/projects/:id/connections/:role — blank secrets keep the stored values. */
+export async function updateConnection(projectId: string, role: Role, input: ConnectionInput, lastTest: LastTest): Promise<void> {
+  const existing = await prisma.connection.findUnique({ where: { projectId_role: { projectId, role } } });
+  if (!existing) throw notFound('Connection');
+  await prisma.connection.update({ where: { id: existing.id }, data: connectionData(input, role, lastTest, existing) });
+}
+
+/**
+ * Upload (or, for the target, clear) a queries file → parse → re-pair → replace the checks.
+ * A file that does not parse is rejected; pairing errors are saved and shown (the project cannot
+ * run until they are fixed, SPEC §5.3), so files can be updated one side at a time.
+ */
+export async function uploadSql(projectId: string, role: Role, file: SqlFileInput | null) {
+  if (role === 'SOURCE' && !file) throw new ServiceError(400, 'VALIDATION_ERROR', 'The source queries file is required');
+  const conns = await prisma.connection.findMany({ where: { projectId } });
+  const me = conns.find((c) => c.role === role);
+  const other = conns.find((c) => c.role !== role);
+  if (!me || !other) throw notFound('Connection');
+
+  const sourceContent = role === 'SOURCE' ? file!.content : other.sqlFileContent;
+  const targetContent = role === 'TARGET' ? (file?.content ?? null) : other.sqlFileContent;
+  const p = pairStoredFiles(sourceContent, targetContent);
+  assertParses(p, [role]);
+
+  const saveFile = prisma.connection.update({
+    where: { id: me.id },
+    data: { sqlFileName: file?.fileName ?? null, sqlFileContent: file?.content ?? null, sqlUploadedAt: new Date() },
+  });
+  if (p.pairing.errors.length) {
+    // Runs are blocked until the files pair; keep the last good checks (and their toggles) meanwhile (D-031).
+    await saveFile;
+    return parseSummary(p);
+  }
+  const previous = await prisma.check.findMany({ where: { projectId }, select: { name: true, disabled: true } });
+  const previouslyDisabled = new Map(previous.map((c) => [c.name, c.disabled]));
+  await prisma.$transaction([
+    saveFile,
+    prisma.check.deleteMany({ where: { projectId } }),
+    prisma.check.createMany({ data: checkRows(projectId, p.pairing.checks, previouslyDisabled) }),
+  ]);
+  return parseSummary(p);
+}
+
+export async function setCheckDisabled(projectId: string, checkId: string, disabled: boolean): Promise<void> {
+  const { count } = await prisma.check.updateMany({ where: { id: checkId, projectId }, data: { disabled } });
+  if (!count) throw notFound('Check');
+}
+
+// ── Queries ─────────────────────────────────────────────────────────────────
+
+export function parseSummary(p: StoredPairing): ParseSummary {
+  return {
+    source: { checks: p.source.checks.length, errors: p.source.errors, warnings: p.source.warnings },
+    target: p.target ? { checks: p.target.checks.length, errors: p.target.errors, warnings: p.target.warnings } : null,
+    pairing: { errors: p.pairing.errors, warnings: p.pairing.warnings, reusedSourceForTarget: p.pairing.reusedSourceForTarget },
+  };
+}
+
+function scheduleInfo(p: { enabled: boolean; scheduleConfig: unknown; scheduleType: string; cronExpressions: string[]; timezone: string }, count: number) {
+  const config = (p.scheduleConfig as ScheduleConfig | null) ?? { type: 'MANUAL' };
+  const summary = describeSchedule(config, p.timezone);
+  let next: string[] = [];
+  if (p.enabled && p.cronExpressions.length) {
+    try {
+      next = nextRunTimes(p.cronExpressions, p.timezone, count).map((d) => d.toISOString());
+    } catch {
+      next = [];
+    }
+  }
+  return { config, summary, nextRuns: next };
+}
+
+export async function listProjects() {
+  const projects = await prisma.project.findMany({
+    orderBy: { name: 'asc' },
+    include: {
+      connections: { select: { role: true, label: true, engine: true } },
+      runs: { orderBy: { startedAt: 'desc' }, take: 1, select: { id: true, status: true, startedAt: true } },
+    },
+  });
+  return projects.map((p) => {
+    const s = scheduleInfo(p, 1);
+    return {
+      id: p.id,
+      name: p.name,
+      description: p.description,
+      enabled: p.enabled,
+      timezone: p.timezone,
+      source: p.connections.find((c) => c.role === 'SOURCE') ?? null,
+      target: p.connections.find((c) => c.role === 'TARGET') ?? null,
+      scheduleSummary: s.summary,
+      nextRun: s.nextRuns[0] ?? null,
+      lastRun: p.runs[0] ? { ...p.runs[0], startedAt: p.runs[0].startedAt.toISOString() } : null,
+    };
+  });
+}
+export type ProjectListItem = Awaited<ReturnType<typeof listProjects>>[number];
+
+export async function getProjectDetail(id: string) {
+  const p = await prisma.project.findUnique({
+    where: { id },
+    include: { connections: true, checks: { orderBy: { sortOrder: 'asc' } } },
+  });
+  if (!p) return null;
+  const source = p.connections.find((c) => c.role === 'SOURCE');
+  const target = p.connections.find((c) => c.role === 'TARGET');
+  const pairing = pairStoredFiles(source?.sqlFileContent, target?.sqlFileContent);
+
+  const lastRun = await prisma.run.findFirst({
+    where: { projectId: id, status: { not: 'SKIPPED' } },
+    orderBy: { startedAt: 'desc' },
+    include: { results: { select: { checkName: true, status: true } } },
+  });
+  const lastStatus = new Map(lastRun?.results.map((r) => [r.checkName, r.status]) ?? []);
+  const running = await prisma.run.findFirst({ where: { projectId: id, status: 'RUNNING' }, select: { id: true } });
+  const s = scheduleInfo(p, 5);
+
+  return {
+    id: p.id,
+    name: p.name,
+    description: p.description,
+    enabled: p.enabled,
+    timezone: p.timezone,
+    schedule: s.config,
+    scheduleSummary: s.summary,
+    nextRuns: s.nextRuns,
+    connections: {
+      SOURCE: source ? toConnectionDto(source) : null,
+      TARGET: target ? toConnectionDto(target) : null,
+    },
+    checks: p.checks.map((c) => ({
+      id: c.id,
+      name: c.name,
+      description: c.description,
+      sourceSql: c.sourceSql,
+      targetSql: c.targetSql,
+      keyColumns: c.keyColumns,
+      ignoreColumns: c.ignoreColumns,
+      tolerance: c.tolerance.toString(),
+      caseInsensitive: c.caseInsensitive,
+      trim: c.trim,
+      disabled: c.disabled,
+      lastStatus: lastStatus.get(c.name) ?? null,
+    })),
+    parse: parseSummary(pairing),
+    runningRunId: running?.id ?? null,
+  };
+}
+export type ProjectDetail = NonNullable<Awaited<ReturnType<typeof getProjectDetail>>>;
+
+export const RUNS_PAGE_SIZE = 20;
+
+export async function listRuns(projectId: string, page = 1) {
+  const where = { projectId };
+  const [total, runs] = await Promise.all([
+    prisma.run.count({ where }),
+    prisma.run.findMany({
+      where,
+      orderBy: { startedAt: 'desc' },
+      skip: (Math.max(1, page) - 1) * RUNS_PAGE_SIZE,
+      take: RUNS_PAGE_SIZE,
+      select: {
+        id: true,
+        trigger: true,
+        status: true,
+        statusReason: true,
+        startedAt: true,
+        finishedAt: true,
+        durationMs: true,
+        checksTotal: true,
+        checksPassed: true,
+        checksFailed: true,
+        checksErrored: true,
+        defectsTotal: true,
+      },
+    }),
+  ]);
+  return {
+    page: Math.max(1, page),
+    pageSize: RUNS_PAGE_SIZE,
+    total,
+    runs: runs.map((r) => ({ ...r, startedAt: r.startedAt.toISOString(), finishedAt: r.finishedAt?.toISOString() ?? null })),
+  };
+}
+export type RunListItem = Awaited<ReturnType<typeof listRuns>>['runs'][number];
+
+const STATUS_ORDER = { ERROR: 0, FAIL: 1, PASS: 2 } as const;
+
+export async function getRun(runId: string) {
+  const run = await prisma.run.findUnique({
+    where: { id: runId },
+    include: { project: { select: { id: true, name: true, timezone: true } }, results: true },
+  });
+  if (!run) return null;
+  const results = [...run.results].sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.checkName.localeCompare(b.checkName));
+  return {
+    id: run.id,
+    project: run.project,
+    trigger: run.trigger,
+    status: run.status,
+    statusReason: run.statusReason,
+    startedAt: run.startedAt.toISOString(),
+    finishedAt: run.finishedAt?.toISOString() ?? null,
+    durationMs: run.durationMs,
+    checksTotal: run.checksTotal,
+    checksPassed: run.checksPassed,
+    checksFailed: run.checksFailed,
+    checksErrored: run.checksErrored,
+    defectsTotal: run.defectsTotal,
+    snapshot: run.snapshot as unknown as import('@/lib/runs/snapshot').RunSnapshot,
+    results: results.map((r) => ({
+      id: r.id,
+      checkName: r.checkName,
+      status: r.status,
+      errorSide: r.errorSide,
+      errorMessage: r.errorMessage,
+      sourceRowCount: r.sourceRowCount,
+      targetRowCount: r.targetRowCount,
+      sourceDurationMs: r.sourceDurationMs,
+      targetDurationMs: r.targetDurationMs,
+      defectCount: r.defectCount,
+      defectsStored: r.defectsStored,
+      defectSummary: (r.defectSummary ?? {}) as Record<string, number>,
+    })),
+  };
+}
+export type RunDetail = NonNullable<Awaited<ReturnType<typeof getRun>>>;
+
+export const DEFECTS_PAGE_SIZE = 50;
+
+export async function listDefects(
+  runId: string,
+  checkResultId: string,
+  filter: { type?: string; column?: string; page?: number },
+) {
+  const cr = await prisma.checkResult.findFirst({ where: { id: checkResultId, runId }, select: { id: true } });
+  if (!cr) throw notFound('Check result');
+  const where: Prisma.DefectWhereInput = {
+    checkResultId,
+    ...(filter.type ? { type: filter.type } : {}),
+    ...(filter.column ? { column: { contains: filter.column, mode: 'insensitive' } } : {}),
+  };
+  const page = Math.max(1, filter.page ?? 1);
+  const [total, defects] = await Promise.all([
+    prisma.defect.count({ where }),
+    prisma.defect.findMany({
+      where,
+      orderBy: { id: 'asc' },
+      skip: (page - 1) * DEFECTS_PAGE_SIZE,
+      take: DEFECTS_PAGE_SIZE,
+      select: { id: true, type: true, key: true, column: true, sourceValue: true, targetValue: true, count: true, row: true },
+    }),
+  ]);
+  return { page, pageSize: DEFECTS_PAGE_SIZE, total, defects };
+}

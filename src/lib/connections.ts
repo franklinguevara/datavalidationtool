@@ -17,7 +17,10 @@ export interface StoredSecrets {
 
 const blank = (v: string | null | undefined) => v === undefined || v === null || v === '';
 
-/** A provided secret wins; a blank one falls back to the stored (decrypted) value (SPEC §6.4, §12). */
+/**
+ * A provided secret wins; a blank one falls back to the stored (decrypted) value (SPEC §6.4, §12).
+ * Passphrases fall back only while the key itself is kept: a new key never inherits the old passphrase.
+ */
 function pick(provided: string | null | undefined, storedEnc: string | null | undefined): string | null {
   if (!blank(provided)) return provided!;
   return decryptOptional(storedEnc ?? null);
@@ -38,7 +41,9 @@ export function toConnectionConfig(input: ConnectionInput, stored?: StoredSecret
     password: input.authMethod === 'PASSWORD' ? pick(input.password, s.passwordEnc) : null,
     privateKey: input.authMethod === 'KEY_PAIR' ? pick(input.privateKey, s.privateKeyEnc) : null,
     privateKeyPassphrase:
-      input.authMethod === 'KEY_PAIR' ? pick(input.privateKeyPassphrase, s.privateKeyPassphraseEnc) : null,
+      input.authMethod === 'KEY_PAIR'
+        ? pick(input.privateKeyPassphrase, blank(input.privateKey) ? s.privateKeyPassphraseEnc : null)
+        : null,
     token: input.authMethod === 'PAT' ? pick(input.token, s.tokenEnc) : null,
     sfAccount: input.sfAccount ?? null,
     sfWarehouse: input.sfWarehouse ?? null,
@@ -59,7 +64,9 @@ export function toConnectionConfig(input: ConnectionInput, stored?: StoredSecret
             privateKey:
               input.ssh.authMethod === 'PRIVATE_KEY' ? pick(input.ssh.privateKey, s.sshPrivateKeyEnc) : null,
             passphrase:
-              input.ssh.authMethod === 'PRIVATE_KEY' ? pick(input.ssh.passphrase, s.sshPassphraseEnc) : null,
+              input.ssh.authMethod === 'PRIVATE_KEY'
+                ? pick(input.ssh.passphrase, blank(input.ssh.privateKey) ? s.sshPassphraseEnc : null)
+                : null,
           }
         : null,
   };

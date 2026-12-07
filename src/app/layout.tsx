@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { Toaster } from '@/components/ui/sonner';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -22,8 +23,9 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
               Projects
             </Link>
           </nav>
-          <main className="flex-1 p-6">{children}</main>
+          <main className="min-w-0 flex-1 p-6">{children}</main>
         </div>
+        <Toaster richColors position="top-right" />
       </body>
     </html>
   );
