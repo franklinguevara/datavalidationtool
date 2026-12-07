@@ -52,11 +52,11 @@ Time boxes assume ~21 hours of build time with ~3 hours of buffer before Wednesd
 **Checkpoint:** integration tests green for PG, MySQL (and MSSQL if the profile is up), and SSH tunnel; Snowflake mocked-driver unit tests green. If Snowflake test credentials are available, the PG↔Snowflake suite is green too.
 
 ## Phase 3 — Runs & scheduler (SPEC §7, §8.1)
-- [ ] `src/lib/runs/execute-run.ts` — pipeline per SPEC §8.1, persisting results incrementally, defects via `createMany` batches.
-- [ ] `src/lib/jobs/` — pg-boss bootstrap, `run-project` worker, schedule sync (`syncProjectSchedules(projectId)`), boot reconcile, stale-run recovery, daily retention cleanup.
-- [ ] `instrumentation.ts` starts the worker when `DVT_WORKER_ENABLED !== 'false'` and runtime is nodejs.
-- [ ] Overlap guard → `SKIPPED` run.
-- [ ] Script `npm run dvt:seed-demo` creating a demo project pointing at fixtures.
+- [x] `src/lib/runs/execute-run.ts` — pipeline per SPEC §8.1, persisting results incrementally, defects via `createMany` batches.
+- [x] `src/lib/jobs/` — pg-boss bootstrap, `run-project` worker, schedule sync (`syncProjectSchedules(projectId)`), boot reconcile, stale-run recovery, daily retention cleanup.
+- [x] `instrumentation.ts` starts the worker when `DVT_WORKER_ENABLED !== 'false'` and runtime is nodejs.
+- [x] Overlap guard → `SKIPPED` run.
+- [x] Script `npm run dvt:seed-demo` creating a demo project pointing at fixtures.
 
 **Checkpoint:** seed demo project → trigger run from a script → run in DB matches `fixtures/expected.json` for PG↔PG and PG↔MySQL (and PG↔Snowflake when test credentials are set). Custom cron `*/1 * * * *` produces runs every minute; a long run causes `SKIPPED` entries.
 

@@ -1,0 +1,323 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { prisma } from '@/lib/db';
+import { DEMO_PROJECTS, seedDemoProjects } from '@/lib/demo/seed';
+import { getBoss, RUN_QUEUE, stopBoss } from '@/lib/jobs/boss';
+import { deleteExpiredRuns, recoverStaleRuns, STALE_REASON } from '@/lib/jobs/maintenance';
+import { requestManualRun } from '@/lib/jobs/run-now';
+import { reconcileSchedules, scheduleKey, syncProjectSchedules } from '@/lib/jobs/schedules';
+import { handleRunJob } from '@/lib/jobs/worker';
+import { createRun, OVERLAP_REASON } from '@/lib/runs/create-run';
+import { executeRun } from '@/lib/runs/execute-run';
+import { expectedChecks, readFixture } from './helpers';
+
+/** Phase 3 checkpoint: run pipeline persisted in the app DB matches fixtures/expected.json. */
+const PREFIX = 'itest-';
+let ids: Record<string, string>;
+
+function omit<T extends object, K extends keyof T>(obj: T, keys: K[]): Omit<T, K> {
+  const out = { ...obj };
+  for (const k of keys) delete out[k];
+  return out;
+}
+
+async function cloneProject(fromId: string, name: string, overrides: { targetPort?: number } = {}) {
+  const src = await prisma.project.findUniqueOrThrow({
+    where: { id: fromId },
+    include: { connections: true, checks: true },
+  });
+  return prisma.project.create({
+    data: {
+      name: `${PREFIX}${name}-${Date.now()}`,
+      scheduleType: 'MANUAL',
+      cronExpressions: [],
+      connections: {
+        create: src.connections.map((conn) => {
+          const c = omit(conn, ['id', 'projectId', 'createdAt', 'updatedAt']);
+          return {
+            ...c,
+            options: c.options ?? undefined,
+            port: c.role === 'TARGET' && overrides.targetPort ? overrides.targetPort : c.port,
+          };
+        }),
+      },
+      checks: { create: src.checks.map((c) => omit(c, ['id', 'projectId'])) },
+    },
+  });
+}
+
+beforeAll(async () => {
+  ids = await seedDemoProjects();
+});
+
+afterAll(async () => {
+  const projects = await prisma.project.findMany({
+    where: { name: { startsWith: PREFIX } },
+    select: { id: true },
+  });
+  await prisma.project.deleteMany({ where: { name: { startsWith: PREFIX } } });
+  for (const p of projects) await syncProjectSchedules(p.id).catch(() => undefined);
+  await stopBoss();
+  await prisma.$disconnect();
+});
+
+describe('executeRun persists results that match fixtures/expected.json', () => {
+  const expected = JSON.parse(readFixture('fixtures/expected.json'));
+  it.each(DEMO_PROJECTS.map((d) => [d.name]))('%s', async (name) => {
+    const created = await createRun(ids[name], 'MANUAL', 'reject');
+    expect(created.status).toBe('RUNNING');
+    if (created.status !== 'RUNNING') return;
+    await executeRun(created.runId);
+
+    const run = await prisma.run.findUniqueOrThrow({
+      where: { id: created.runId },
+      include: { results: true },
+    });
+    expect(run).toMatchObject({
+      status: expected.runStatus,
+      checksTotal: expected.checksTotal,
+      checksPassed: expected.checksPassed,
+      checksFailed: expected.checksFailed,
+      checksErrored: expected.checksErrored,
+      defectsTotal: expected.defectsTotal,
+      statusReason: null,
+    });
+    expect(run.finishedAt).not.toBeNull();
+    expect(run.durationMs).toBeGreaterThanOrEqual(0);
+
+    const actual = Object.fromEntries(
+      run.results.map((r) => [
+        r.checkName,
+        {
+          status: r.status,
+          sourceRowCount: r.sourceRowCount,
+          targetRowCount: r.targetRowCount,
+          defectCount: r.defectCount,
+          byType: r.defectSummary,
+        },
+      ]),
+    );
+    expect(actual).toEqual(expectedChecks());
+
+    const stored = await prisma.defect.count({ where: { checkResult: { runId: run.id } } });
+    expect(stored).toBe(expected.defectsTotal);
+    const snapshot = run.snapshot as { checks: { name: string }[]; source: { label: string } };
+    expect(snapshot.checks.map((c) => c.name)).not.toContain('legacy_disabled_check');
+    expect(JSON.stringify(run.snapshot)).not.toMatch(/Reader-pw|Mysql-pw|PRIVATE KEY/);
+  });
+});
+
+describe('overlap guard (SPEC §7.2)', () => {
+  it('records SKIPPED for a scheduled run and rejects Run now while a run is RUNNING', async () => {
+    const p = await cloneProject(ids['Demo: Postgres → Postgres'], 'overlap');
+    const first = await createRun(p.id, 'MANUAL', 'reject');
+    expect(first.status).toBe('RUNNING');
+
+    const scheduled = await createRun(p.id, 'SCHEDULED', 'skip');
+    expect(scheduled.status).toBe('SKIPPED');
+    if (scheduled.status === 'SKIPPED') {
+      const skipped = await prisma.run.findUniqueOrThrow({ where: { id: scheduled.runId } });
+      expect(skipped).toMatchObject({
+        status: 'SKIPPED',
+        statusReason: OVERLAP_REASON,
+        trigger: 'SCHEDULED',
+      });
+    }
+    const manual = await requestManualRun(p.id);
+    expect(manual).toEqual({ status: 'BUSY', runningRunId: first.status === 'RUNNING' ? first.runId : '' });
+  });
+
+  it('serializes concurrent creators: exactly one RUNNING', async () => {
+    const p = await cloneProject(ids['Demo: Postgres → Postgres'], 'race');
+    const results = await Promise.all(Array.from({ length: 5 }, () => createRun(p.id, 'SCHEDULED', 'skip')));
+    expect(results.filter((r) => r.status === 'RUNNING')).toHaveLength(1);
+    expect(results.filter((r) => r.status === 'SKIPPED')).toHaveLength(4);
+  });
+
+  it('reports NOT_FOUND for an unknown project', async () => {
+    expect(await createRun('no-such-project', 'MANUAL', 'reject')).toEqual({ status: 'NOT_FOUND' });
+  });
+});
+
+describe('failures end as results, not crashes', () => {
+  it('a connection failure marks the run ERROR and every check ERROR with the side', async () => {
+    const p = await cloneProject(ids['Demo: Postgres → Postgres'], 'conn-fail', { targetPort: 1 });
+    const created = await createRun(p.id, 'MANUAL', 'reject');
+    if (created.status !== 'RUNNING') throw new Error('expected RUNNING');
+    await executeRun(created.runId);
+    const run = await prisma.run.findUniqueOrThrow({
+      where: { id: created.runId },
+      include: { results: true },
+    });
+    expect(run.status).toBe('ERROR');
+    expect(run.statusReason).toMatch(/Connection failed \(target: Connection refused/);
+    expect(run.results).toHaveLength(7);
+    expect(run.checksErrored).toBe(7);
+    for (const r of run.results) {
+      expect(r).toMatchObject({
+        status: 'ERROR',
+        errorSide: 'TARGET',
+        errorMessage: expect.stringMatching(/^connection failed: target:/),
+      });
+    }
+    expect(JSON.stringify(run)).not.toContain('tgt-Reader-pw-91c2');
+  });
+
+  it('a failing check does not abort the run', async () => {
+    const p = await cloneProject(ids['Demo: Postgres → Postgres'], 'bad-check');
+    await prisma.check.updateMany({
+      where: { projectId: p.id, name: 'revenue_total' },
+      data: { targetSql: 'SELECT SUM(nope) AS revenue FROM orders' },
+    });
+    const created = await createRun(p.id, 'MANUAL', 'reject');
+    if (created.status !== 'RUNNING') throw new Error('expected RUNNING');
+    await executeRun(created.runId);
+    const run = await prisma.run.findUniqueOrThrow({
+      where: { id: created.runId },
+      include: { results: true },
+    });
+    expect(run).toMatchObject({ status: 'ERROR', checksFailed: 6, checksErrored: 1, statusReason: null });
+    expect(run.results.find((r) => r.checkName === 'revenue_total')).toMatchObject({
+      status: 'ERROR',
+      errorSide: 'TARGET',
+      errorMessage: expect.stringMatching(/nope/),
+    });
+  });
+
+  it('executeRun ignores runs that are not RUNNING', async () => {
+    await expect(executeRun('does-not-exist')).resolves.toBeUndefined();
+  });
+});
+
+describe('maintenance', () => {
+  it('marks runs stuck in RUNNING as ERROR "worker interrupted"', async () => {
+    const p = await cloneProject(ids['Demo: Postgres → Postgres'], 'stale');
+    const old = await prisma.run.create({
+      data: {
+        projectId: p.id,
+        trigger: 'SCHEDULED',
+        status: 'RUNNING',
+        startedAt: new Date(Date.now() - 3 * 3600_000),
+        snapshot: {},
+      },
+    });
+    const fresh = await prisma.run.create({
+      data: { projectId: p.id, trigger: 'MANUAL', status: 'SKIPPED', snapshot: {} },
+    });
+    expect(await recoverStaleRuns()).toBeGreaterThanOrEqual(1);
+    expect(await prisma.run.findUniqueOrThrow({ where: { id: old.id } })).toMatchObject({
+      status: 'ERROR',
+      statusReason: STALE_REASON,
+    });
+    expect((await prisma.run.findUniqueOrThrow({ where: { id: fresh.id } })).status).toBe('SKIPPED');
+  });
+
+  it('deletes runs older than the retention period with their results and defects', async () => {
+    const p = await cloneProject(ids['Demo: Postgres → Postgres'], 'retention');
+    const old = await prisma.run.create({
+      data: {
+        projectId: p.id,
+        trigger: 'SCHEDULED',
+        status: 'FAILED',
+        startedAt: new Date(Date.now() - 200 * 86_400_000),
+        snapshot: {},
+        results: {
+          create: { checkName: 'x', status: 'FAIL', defects: { create: { type: 'VALUE_MISMATCH' } } },
+        },
+      },
+    });
+    const recent = await prisma.run.create({
+      data: { projectId: p.id, trigger: 'MANUAL', status: 'PASSED', snapshot: {} },
+    });
+    expect(await deleteExpiredRuns()).toBeGreaterThanOrEqual(1);
+    expect(await prisma.run.findUnique({ where: { id: old.id } })).toBeNull();
+    expect(await prisma.checkResult.count({ where: { runId: old.id } })).toBe(0);
+    expect(await prisma.run.findUnique({ where: { id: recent.id } })).not.toBeNull();
+  });
+});
+
+describe('pg-boss schedules and jobs', () => {
+  it('syncs one schedule per cron expression with the project timezone, and removes them when disabled', async () => {
+    const p = await cloneProject(ids['Demo: Postgres → Postgres'], 'sched');
+    await prisma.project.update({
+      where: { id: p.id },
+      data: {
+        scheduleType: 'TWICE_DAILY',
+        cronExpressions: ['15 6 * * *', '45 18 * * *'],
+        timezone: 'America/Guatemala',
+      },
+    });
+    await syncProjectSchedules(p.id);
+    const boss = await getBoss();
+    const mine = async () =>
+      (await boss.getSchedules(RUN_QUEUE))
+        .filter((s) => s.key.startsWith(`project/${p.id}/`))
+        .sort((a, b) => a.key.localeCompare(b.key));
+    expect((await mine()).map((s) => ({ key: s.key, cron: s.cron, tz: s.timezone, data: s.data }))).toEqual([
+      {
+        key: scheduleKey(p.id, 0),
+        cron: '15 6 * * *',
+        tz: 'America/Guatemala',
+        data: { projectId: p.id, trigger: 'SCHEDULED' },
+      },
+      {
+        key: scheduleKey(p.id, 1),
+        cron: '45 18 * * *',
+        tz: 'America/Guatemala',
+        data: { projectId: p.id, trigger: 'SCHEDULED' },
+      },
+    ]);
+
+    // Fewer expressions → the extra schedule is removed.
+    await prisma.project.update({
+      where: { id: p.id },
+      data: { scheduleType: 'DAILY', cronExpressions: ['0 6 * * *'] },
+    });
+    await syncProjectSchedules(p.id);
+    expect((await mine()).map((s) => s.cron)).toEqual(['0 6 * * *']);
+
+    await prisma.project.update({ where: { id: p.id }, data: { enabled: false } });
+    await syncProjectSchedules(p.id);
+    expect(await mine()).toEqual([]);
+  });
+
+  it('reconcile removes schedules of deleted projects and recreates missing ones', async () => {
+    const boss = await getBoss();
+    await boss.schedule(
+      RUN_QUEUE,
+      '0 0 * * *',
+      { projectId: 'gone', trigger: 'SCHEDULED' },
+      { key: scheduleKey('gone', 0), tz: 'UTC' },
+    );
+    const p = await cloneProject(ids['Demo: Postgres → Postgres'], 'reconcile');
+    await prisma.project.update({
+      where: { id: p.id },
+      data: { scheduleType: 'EVERY_N_HOURS', cronExpressions: ['0 */4 * * *'] },
+    });
+    const r = await reconcileSchedules();
+    expect(r.removed).toBeGreaterThanOrEqual(1);
+    const keys = (await boss.getSchedules(RUN_QUEUE)).map((s) => s.key);
+    expect(keys).not.toContain(scheduleKey('gone', 0));
+    expect(keys).toContain(scheduleKey(p.id, 0));
+  });
+
+  it('a scheduled job creates and executes a run; a manual job executes its pre-created run', async () => {
+    const p = await cloneProject(ids['Demo: Postgres → MySQL'], 'jobs');
+    await handleRunJob({ projectId: p.id, trigger: 'SCHEDULED' });
+    const runs = await prisma.run.findMany({ where: { projectId: p.id } });
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ trigger: 'SCHEDULED', status: 'FAILED', defectsTotal: 21 });
+
+    const queued = await requestManualRun(p.id);
+    expect(queued.status).toBe('QUEUED');
+    if (queued.status !== 'QUEUED') return;
+    await handleRunJob({ projectId: p.id, trigger: 'MANUAL', runId: queued.runId });
+    expect(await prisma.run.findUniqueOrThrow({ where: { id: queued.runId } })).toMatchObject({
+      trigger: 'MANUAL',
+      status: 'FAILED',
+    });
+
+    // Invalid payloads and deleted projects are ignored without throwing.
+    await expect(handleRunJob({ nope: true })).resolves.toBeUndefined();
+    await expect(handleRunJob({ projectId: 'gone', trigger: 'SCHEDULED' })).resolves.toBeUndefined();
+  });
+});

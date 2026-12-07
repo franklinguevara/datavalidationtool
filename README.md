@@ -31,7 +31,8 @@ Optional SQL Server fixture: `docker compose --profile mssql up -d`.
 | `npm run test:integration` | Tests against docker-compose fixtures (SQL Server tests skip unless the `mssql` profile is up; Snowflake suite skips without `SNOWFLAKE_TEST_*` — load `fixtures/snowflake/setup.sql` first) |
 | `npm run lint` | ESLint + `tsc --noEmit` |
 | `npm run build` | Production build |
-| `npm run dvt:seed-demo` | Create a demo project pointing at the fixtures |
+| `npm run dvt:seed-demo` | Create/refresh demo projects pointing at the fixtures (PG→PG, PG→MySQL, PG via SSH→PG) |
+| `npm run dvt:run -- "<project name or id>"` | Run a project headless (no queue) and print the result |
 
 ## Fixture ports (host)
 

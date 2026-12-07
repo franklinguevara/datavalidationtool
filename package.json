@@ -13,8 +13,9 @@
     "test:coverage": "vitest run --project unit --coverage",
     "test:integration": "vitest run --project integration",
     "db:migrate": "prisma migrate dev",
-    "dvt:seed-demo": "tsx scripts/seed-demo.ts",
-    "postinstall": "prisma generate"
+    "dvt:seed-demo": "tsx --conditions=react-server scripts/seed-demo.mts",
+    "postinstall": "prisma generate",
+    "dvt:run": "tsx --conditions=react-server scripts/run-project.mts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",

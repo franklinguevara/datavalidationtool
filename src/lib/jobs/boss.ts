@@ -1,0 +1,66 @@
+import 'server-only';
+import { PgBoss } from 'pg-boss';
+import { env } from '@/lib/env';
+import { logger } from '@/lib/logger';
+
+export const RUN_QUEUE = 'run-project';
+export const MAINTENANCE_QUEUE = 'dvt-maintenance';
+export const PGBOSS_SCHEMA = 'pgboss';
+
+export interface RunJobData {
+  projectId: string;
+  trigger: 'MANUAL' | 'SCHEDULED';
+  /** Set for "Run now": the run row was created by the API (so it can return the id). */
+  runId?: string;
+}
+
+const g = globalThis as unknown as { __dvtBoss?: Promise<PgBoss> };
+
+/**
+ * One pg-boss instance per process (survives dev hot reloads). Web-only processes
+ * (DVT_WORKER_ENABLED=false) still use it to send jobs and manage schedules, but do not
+ * process cron ticks or run maintenance.
+ */
+export function getBoss(): Promise<PgBoss> {
+  g.__dvtBoss ??= (async () => {
+    const e = env();
+    const boss = new PgBoss({
+      connectionString: e.DATABASE_URL,
+      schema: PGBOSS_SCHEMA,
+      application_name: 'dvt',
+      schedule: e.DVT_WORKER_ENABLED,
+      supervise: e.DVT_WORKER_ENABLED,
+    });
+    boss.on('error', (err: Error) => logger.error({ err: err.message }, 'pg-boss error'));
+    await boss.start();
+    // A failed run is a result, not a crash: never retry (SPEC §7.2).
+    await ensureQueue(boss, RUN_QUEUE, {
+      retryLimit: 0,
+      expireInSeconds: 12 * 3600,
+      retentionSeconds: 7 * 86400,
+    });
+    await ensureQueue(boss, MAINTENANCE_QUEUE, { retryLimit: 0, expireInSeconds: 3600 });
+    return boss;
+  })().catch((err) => {
+    g.__dvtBoss = undefined;
+    throw err;
+  });
+  return g.__dvtBoss;
+}
+
+async function ensureQueue(
+  boss: PgBoss,
+  name: string,
+  options: Parameters<PgBoss['createQueue']>[1],
+): Promise<void> {
+  if (await boss.getQueue(name)) await boss.updateQueue(name, options);
+  else await boss.createQueue(name, options);
+}
+
+export async function stopBoss(): Promise<void> {
+  const pending = g.__dvtBoss;
+  g.__dvtBoss = undefined;
+  if (!pending) return;
+  const boss = await pending.catch(() => null);
+  await boss?.stop({ graceful: true, timeout: 30_000 });
+}

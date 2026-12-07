@@ -67,3 +67,36 @@ export async function testConnection(config: ConnectionConfig): Promise<TestConn
     return { ok: false, error: err.message, detail: err.detail };
   }
 }
+
+export interface OpenConnector {
+  connector: DbConnector;
+  /** Closes the connector and its tunnel (idempotent). */
+  release: () => Promise<void>;
+}
+
+/**
+ * Opens a connector (and tunnel) and keeps it open until `release()`, for callers that need
+ * several connections open at once (SPEC §8.1 opens SOURCE and TARGET in parallel).
+ * Cleanup still runs in withConnector's `finally`.
+ */
+export function openConnector(config: ConnectionConfig): Promise<OpenConnector> {
+  return new Promise((resolve, reject) => {
+    let releaseSignal!: () => void;
+    const released = new Promise<void>((r) => (releaseSignal = r));
+    let opened = false;
+    const finished = withConnector(config, async (connector) => {
+      opened = true;
+      resolve({
+        connector,
+        release: async () => {
+          releaseSignal();
+          await finished.catch(() => undefined);
+        },
+      });
+      await released;
+    });
+    finished.catch((e) => {
+      if (!opened) reject(e);
+    });
+  });
+}

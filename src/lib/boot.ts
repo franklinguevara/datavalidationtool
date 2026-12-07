@@ -2,8 +2,39 @@ import 'server-only';
 import { env } from './env';
 import { logger } from './logger';
 
-/** Server boot: fail fast on bad env. The job worker is wired in Phase 3. */
+const RETRY_MS = 30_000;
+const g = globalThis as unknown as { __dvtBooted?: boolean };
+
+/**
+ * Server boot (SPEC §4.2): fail fast on bad env, then start the pg-boss worker unless
+ * DVT_WORKER_ENABLED=false. A worker start failure (e.g. app DB not reachable yet) is retried,
+ * not fatal, so the web UI and /api/health still come up.
+ */
 export async function bootServer(): Promise<void> {
   const e = env();
+  if (g.__dvtBooted) return;
+  g.__dvtBooted = true;
   logger.info({ workerEnabled: e.DVT_WORKER_ENABLED }, 'DVT server booting');
+  if (!e.DVT_WORKER_ENABLED) return;
+
+  const { startWorker, stopWorker } = await import('./jobs/worker');
+  const tryStart = async (): Promise<void> => {
+    try {
+      await startWorker();
+    } catch (err) {
+      logger.error(
+        { err: err instanceof Error ? err.message : String(err), retryInMs: RETRY_MS },
+        'job worker failed to start',
+      );
+      setTimeout(() => void tryStart(), RETRY_MS).unref();
+    }
+  };
+  void tryStart();
+
+  const shutdown = (signal: string) => {
+    logger.info({ signal }, 'stopping job worker');
+    void stopWorker().finally(() => process.exit(0));
+  };
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  process.once('SIGINT', () => shutdown('SIGINT'));
 }
