@@ -1,4 +1,5 @@
 import 'server-only';
+import { DEFAULT_BU_ID } from '@/lib/bu';
 import type { Prisma } from '@/generated/prisma/client';
 import { decrypt, encrypt } from '@/lib/crypto';
 import { sanitize } from '@/lib/connectors/errors';
@@ -159,7 +160,7 @@ function scheduleColumns(schedule: ScheduleConfig) {
 
 // ── Commands ────────────────────────────────────────────────────────────────
 
-export async function createProject(input: ProjectCreateInput): Promise<{ id: string }> {
+export async function createProject(input: ProjectCreateInput, buId: string = DEFAULT_BU_ID): Promise<{ id: string }> {
   const pairing = pairStoredFiles(input.source.sqlFile?.content, input.target.sqlFile?.content);
   assertParses(pairing);
   if (pairing.pairing.errors.length) {
@@ -170,6 +171,7 @@ export async function createProject(input: ProjectCreateInput): Promise<{ id: st
     const project = await prisma.$transaction(async (tx) => {
       const p = await tx.project.create({
         data: {
+          buId,
           name: input.name,
           description: input.description || null,
           timezone: input.timezone,
@@ -416,7 +418,7 @@ export async function listRuns(projectId: string, page = 1) {
 }
 export type RunListItem = Awaited<ReturnType<typeof listRuns>>['runs'][number];
 
-const STATUS_ORDER = { ERROR: 0, FAIL: 1, PASS: 2 } as const;
+const STATUS_ORDER = { ERROR: 0, FAIL: 1, ACCEPTED: 2, PASS: 3 } as const;
 
 export async function getRun(runId: string) {
   const run = await prisma.run.findUnique({

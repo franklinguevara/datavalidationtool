@@ -64,28 +64,302 @@ enum RunStatus {
   FAILED
   ERROR
   SKIPPED
+  PASSED_WITH_EXCEPTIONS // effective status only (P2 §5.2)
 }
 
 enum CheckStatus {
   PASS
   FAIL
   ERROR
+  ACCEPTED // effective status only (P2 §5.2)
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2 (SPEC_PHASE2.md §7)
+// ---------------------------------------------------------------------------
+
+enum AuthType {
+  ENTRA
+  LOCAL
+}
+
+enum UserStatus {
+  INVITED
+  ACTIVE
+  DISABLED
+}
+
+enum BuRole {
+  OWNER
+  ADMIN
+  MAINTAINER
+  READER
+}
+
+enum DefectStatus {
+  OPEN
+  ACCEPTED
+}
+
+enum ViewVisibility {
+  PRIVATE
+  BU
+}
+
+enum ActorType {
+  USER
+  SYSTEM
+}
+
+enum AuditSeverity {
+  INFO
+  HIGH
+}
+
+// Better Auth core tables (better-auth 1.7, plugins: twoFactor, username). Field names must match
+// what Better Auth expects; DVT fields are declared to Better Auth as user.additionalFields.
+model User {
+  id               String   @id
+  name             String
+  email            String   @unique
+  emailVerified    Boolean  @default(false)
+  image            String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  twoFactorEnabled Boolean? @default(false)
+  username         String?  @unique
+  displayUsername  String?
+
+  // DVT fields (P2 §7)
+  authType               AuthType   @default(ENTRA)
+  entraOid               String?    @unique
+  entraTenantId          String?
+  status                 UserStatus @default(INVITED)
+  isSystemAdmin          Boolean    @default(false)
+  jobTitle               String?
+  department             String?
+  lastSignInAt           DateTime?
+  mustChangePassword     Boolean    @default(false) // break-glass first sign-in (P2 §1.5)
+  breakGlassNoticeSeenAt DateTime? // Entra System Admin saw break-glass sign-ins up to here
+
+  sessions      Session[]
+  accounts      Account[]
+  twoFactors    TwoFactor[]
+  memberships   BuMembership[]
+  projectAccess ProjectAccess[]
+
+  @@map("user")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
+}
+
+model TwoFactor {
+  id                      String    @id
+  secret                  String
+  backupCodes             String
+  userId                  String
+  user                    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  verified                Boolean?  @default(true)
+  failedVerificationCount Int?      @default(0)
+  lockedUntil             DateTime?
+
+  @@index([secret])
+  @@index([userId])
+  @@map("twoFactor")
+}
+
+model BusinessUnit {
+  id          String         @id @default(cuid())
+  name        String         @unique
+  slug        String         @unique
+  description String?
+  archivedAt  DateTime?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  memberships BuMembership[]
+  projects    Project[]
+  views       SavedView[]
+}
+
+model BuMembership {
+  id        String       @id @default(cuid())
+  buId      String
+  bu        BusinessUnit @relation(fields: [buId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      BuRole
+  addedById String?
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  @@unique([buId, userId]) // one role per BU (C5)
+  @@index([userId])
+}
+
+model ProjectAccess {
+  id        String   @id @default(cuid())
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([projectId, userId])
+  @@index([userId])
+}
+
+// Author/actor columns below (createdById, signedById, …) are plain user IDs without a foreign key:
+// deleting a DVT user must not delete or block validation evidence (D-045).
+model DefectComment {
+  id            String      @id @default(cuid())
+  defectId      String? // null = comment on the check result thread
+  defect        Defect?     @relation(fields: [defectId], references: [id], onDelete: Cascade)
+  checkResultId String
+  checkResult   CheckResult @relation(fields: [checkResultId], references: [id], onDelete: Cascade)
+  authorId      String
+  body          String
+  createdAt     DateTime    @default(now())
+  editedAt      DateTime?
+  deletedAt     DateTime?
+
+  @@index([checkResultId])
+  @@index([defectId])
+}
+
+model AcceptanceRule {
+  id          String    @id @default(cuid())
+  projectId   String
+  project     Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  checkName   String
+  defectType  String
+  key         Json?
+  column      String?
+  reason      String
+  expiresAt   DateTime?
+  enabled     Boolean   @default(true)
+  createdById String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([projectId, checkName])
+}
+
+model RunSignOff {
+  id          String    @id @default(cuid())
+  runId       String    @unique
+  run         Run       @relation(fields: [runId], references: [id], onDelete: Cascade)
+  signedById  String
+  note        String
+  signedAt    DateTime  @default(now())
+  revokedAt   DateTime?
+  revokedById String?
+}
+
+model SavedView {
+  id          String         @id @default(cuid())
+  buId        String
+  bu          BusinessUnit   @relation(fields: [buId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  definition  Json // projectIds | "ALL", timeRange, filters, layout — validated by zod
+  visibility  ViewVisibility @default(BU)
+  createdById String
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@unique([buId, name])
+}
+
+model AuditEvent {
+  id          String        @id @default(cuid())
+  occurredAt  DateTime      @default(now())
+  actorType   ActorType
+  actorUserId String?
+  actorLabel  String
+  buId        String? // no FK: events outlive their BU
+  action      String
+  severity    AuditSeverity @default(INFO)
+  targetType  String?
+  targetId    String?
+  targetLabel String?
+  details     Json?
+  ip          String?
+  userAgent   String?
+  requestId   String?
+
+  @@index([buId, occurredAt])
+  @@index([actorUserId, occurredAt])
+  @@index([action, occurredAt])
+  @@index([occurredAt])
 }
 
 model Project {
-  id              String       @id @default(cuid())
-  name            String       @unique
+  id              String           @id @default(cuid())
+  buId            String
+  bu              BusinessUnit     @relation(fields: [buId], references: [id], onDelete: Restrict)
+  name            String // unique per BU (gap analysis C-1)
   description     String?
-  enabled         Boolean      @default(true)
-  scheduleType    ScheduleType @default(MANUAL)
+  enabled         Boolean          @default(true)
+  scheduleType    ScheduleType     @default(MANUAL)
   scheduleConfig  Json? // UI inputs, e.g. { times: ["06:00","18:00"] } or { everyHours: 4, minute: 0 }
   cronExpressions String[] // derived from scheduleConfig
-  timezone        String       @default("UTC")
+  timezone        String           @default("UTC")
   connections     Connection[]
   checks          Check[]
   runs            Run[]
-  createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
+  readers         ProjectAccess[]
+  acceptanceRules AcceptanceRule[]
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@unique([buId, name])
+  @@index([buId])
 }
 
 model Connection {
@@ -153,57 +427,72 @@ model Check {
 }
 
 model Run {
-  id            String        @id @default(cuid())
-  projectId     String
-  project       Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  trigger       RunTrigger
-  status        RunStatus
-  statusReason  String?
-  startedAt     DateTime      @default(now())
-  finishedAt    DateTime?
-  durationMs    Int?
-  checksTotal   Int           @default(0)
-  checksPassed  Int           @default(0)
-  checksFailed  Int           @default(0)
-  checksErrored Int           @default(0)
-  defectsTotal  Int           @default(0)
-  snapshot      Json // connection labels/engines/hosts (no secrets) + checks as executed
-  results       CheckResult[]
+  id                String        @id @default(cuid())
+  projectId         String
+  project           Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  trigger           RunTrigger
+  status            RunStatus // effective status (P2 §5.2)
+  rawStatus         RunStatus // status computed by the run itself
+  triggeredByUserId String?
+  deletedAt         DateTime?
+  deletedByUserId   String?
+  signOff           RunSignOff?
+  statusReason      String?
+  startedAt         DateTime      @default(now())
+  finishedAt        DateTime?
+  durationMs        Int?
+  checksTotal       Int           @default(0)
+  checksPassed      Int           @default(0)
+  checksFailed      Int           @default(0)
+  checksErrored     Int           @default(0)
+  defectsTotal      Int           @default(0)
+  snapshot          Json // connection labels/engines/hosts (no secrets) + checks as executed
+  results           CheckResult[]
 
   @@index([projectId, startedAt])
+  @@index([deletedAt])
 }
 
 model CheckResult {
-  id               String      @id @default(cuid())
+  id               String          @id @default(cuid())
   runId            String
-  run              Run         @relation(fields: [runId], references: [id], onDelete: Cascade)
+  run              Run             @relation(fields: [runId], references: [id], onDelete: Cascade)
   checkName        String
-  status           CheckStatus
+  status           CheckStatus // effective status (P2 §5.2)
+  rawStatus        CheckStatus
+  defectsAccepted  Int             @default(0)
   errorSide        DbRole?
   errorMessage     String?
   sourceRowCount   Int?
   targetRowCount   Int?
   sourceDurationMs Int?
   targetDurationMs Int?
-  defectCount      Int         @default(0) // true total
-  defectsStored    Int         @default(0) // <= DVT_MAX_DEFECTS_STORED_PER_CHECK
+  defectCount      Int             @default(0) // true total
+  defectsStored    Int             @default(0) // <= DVT_MAX_DEFECTS_STORED_PER_CHECK
   defectSummary    Json? // counts by DefectType
   defects          Defect[]
+  comments         DefectComment[]
 
   @@index([runId])
 }
 
 model Defect {
-  id            String      @id @default(cuid())
-  checkResultId String
-  checkResult   CheckResult @relation(fields: [checkResultId], references: [id], onDelete: Cascade)
-  type          String
-  key           Json?
-  column        String?
-  sourceValue   String?
-  targetValue   String?
-  count         Int         @default(1)
-  row           Json?
+  id               String          @id @default(cuid())
+  checkResultId    String
+  checkResult      CheckResult     @relation(fields: [checkResultId], references: [id], onDelete: Cascade)
+  type             String
+  key              Json?
+  column           String?
+  sourceValue      String?
+  targetValue      String?
+  count            Int             @default(1)
+  row              Json?
+  status           DefectStatus    @default(OPEN)
+  acceptedById     String?
+  acceptedAt       DateTime?
+  acceptanceReason String?
+  acceptedByRuleId String?
+  comments         DefectComment[]
 
   @@index([checkResultId, type])
 }

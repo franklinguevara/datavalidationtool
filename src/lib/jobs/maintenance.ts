@@ -17,6 +17,7 @@ export async function recoverStaleRuns(now = new Date()): Promise<number> {
       where: { id: r.id, status: 'RUNNING' },
       data: {
         status: 'ERROR',
+        rawStatus: 'ERROR',
         statusReason: STALE_REASON,
         finishedAt: now,
         durationMs: now.getTime() - r.startedAt.getTime(),

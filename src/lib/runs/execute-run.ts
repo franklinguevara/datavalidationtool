@@ -43,6 +43,7 @@ async function persistOutcome(runId: string, o: CheckOutcome): Promise<void> {
       runId,
       checkName: o.checkName,
       status: o.status,
+      rawStatus: o.status,
       errorSide: o.errorSide,
       errorMessage: o.errorMessage,
       sourceRowCount: o.sourceRowCount,
@@ -91,10 +92,12 @@ async function finalize(runId: string, startedAt: Date, statusReason: string | n
     errored: results.filter((r) => r.status === 'ERROR').length,
   };
   const finishedAt = new Date();
+  const status = statusReason ? 'ERROR' : runStatusFrom(counts);
   await prisma.run.update({
     where: { id: runId },
     data: {
-      status: statusReason ? 'ERROR' : runStatusFrom(counts),
+      status,
+      rawStatus: status,
       statusReason: statusReason ?? (results.length === 0 ? 'No enabled checks to run' : null),
       finishedAt,
       durationMs: finishedAt.getTime() - startedAt.getTime(),

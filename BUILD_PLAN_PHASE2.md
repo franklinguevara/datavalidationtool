@@ -10,10 +10,10 @@ Drafted on the `phase-2` branch from `SPEC_PHASE2.md` §12–13 because no Phase
 - [x] `docs/phase2-gap-analysis.md` (every route, page, job; conflicts)
 
 ## P2.1 — Data model and migration
-- [ ] Better Auth installed; its tables (user, session, account, verification, twoFactor) in the Prisma schema with DVT user fields (P2 §7)
-- [ ] `BusinessUnit`, `BuMembership`, `ProjectAccess`, `AcceptanceRule`, `DefectComment`, `RunSignOff`, `SavedView`, `AuditEvent`; new columns on Project/Run/CheckResult/Defect; enum values `PASSED_WITH_EXCEPTIONS`, `ACCEPTED`
-- [ ] Migration: Default BU, `Project.buId` backfill, `rawStatus` backfill, partial unique indexes (one System Admin per auth type, one Owner per BU), project name unique per BU
-- [ ] Phase 1 code writes `rawStatus` with `status`
+- [x] Better Auth installed; its tables (user, session, account, verification, twoFactor) in the Prisma schema with DVT user fields (P2 §7)
+- [x] `BusinessUnit`, `BuMembership`, `ProjectAccess`, `AcceptanceRule`, `DefectComment`, `RunSignOff`, `SavedView`, `AuditEvent`; new columns on Project/Run/CheckResult/Defect; enum values `PASSED_WITH_EXCEPTIONS`, `ACCEPTED`
+- [x] Migration: Default BU, `Project.buId` backfill, `rawStatus` backfill, partial unique indexes (one System Admin per auth type, one Owner per BU), project name unique per BU
+- [x] Phase 1 code writes `rawStatus` with `status`
 - **Checkpoint:** migration test on a Phase 1 snapshot (projects in Default BU, history intact); DB rejects a second System Admin of one auth type and a second Owner; all Phase 1 tests pass.
 
 ## P2.2 — Authorization core

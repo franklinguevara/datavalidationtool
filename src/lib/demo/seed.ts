@@ -1,4 +1,5 @@
 import 'server-only';
+import { DEFAULT_BU_ID } from '@/lib/bu';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { encrypt, encryptOptional } from '@/lib/crypto';
@@ -132,8 +133,9 @@ export async function seedDemoProjects(): Promise<Record<string, string>> {
     if (pair.errors.length) throw new Error(`Demo checks do not pair: ${JSON.stringify(pair.errors)}`);
 
     const project = await prisma.project.upsert({
-      where: { name: demo.name },
+      where: { buId_name: { buId: DEFAULT_BU_ID, name: demo.name } },
       create: {
+        buId: DEFAULT_BU_ID,
         name: demo.name,
         description: demo.description,
         scheduleType: 'MANUAL',

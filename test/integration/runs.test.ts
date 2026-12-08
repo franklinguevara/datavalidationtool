@@ -27,6 +27,7 @@ async function cloneProject(fromId: string, name: string, overrides: { targetPor
   });
   return prisma.project.create({
     data: {
+      buId: src.buId,
       name: `${PREFIX}${name}-${Date.now()}`,
       scheduleType: 'MANUAL',
       cronExpressions: [],
@@ -232,12 +233,13 @@ describe('maintenance', () => {
         projectId: p.id,
         trigger: 'SCHEDULED',
         status: 'RUNNING',
+        rawStatus: 'RUNNING',
         startedAt: new Date(Date.now() - 3 * 3600_000),
         snapshot: {},
       },
     });
     const fresh = await prisma.run.create({
-      data: { projectId: p.id, trigger: 'MANUAL', status: 'SKIPPED', snapshot: {} },
+      data: { projectId: p.id, trigger: 'MANUAL', status: 'SKIPPED', rawStatus: 'SKIPPED', snapshot: {} },
     });
     expect(await recoverStaleRuns()).toBeGreaterThanOrEqual(1);
     expect(await prisma.run.findUniqueOrThrow({ where: { id: old.id } })).toMatchObject({
@@ -254,15 +256,16 @@ describe('maintenance', () => {
         projectId: p.id,
         trigger: 'SCHEDULED',
         status: 'FAILED',
+        rawStatus: 'FAILED',
         startedAt: new Date(Date.now() - 200 * 86_400_000),
         snapshot: {},
         results: {
-          create: { checkName: 'x', status: 'FAIL', defects: { create: { type: 'VALUE_MISMATCH' } } },
+          create: { checkName: 'x', status: 'FAIL', rawStatus: 'FAIL', defects: { create: { type: 'VALUE_MISMATCH' } } },
         },
       },
     });
     const recent = await prisma.run.create({
-      data: { projectId: p.id, trigger: 'MANUAL', status: 'PASSED', snapshot: {} },
+      data: { projectId: p.id, trigger: 'MANUAL', status: 'PASSED', rawStatus: 'PASSED', snapshot: {} },
     });
     expect(await deleteExpiredRuns()).toBeGreaterThanOrEqual(1);
     expect(await prisma.run.findUnique({ where: { id: old.id } })).toBeNull();
