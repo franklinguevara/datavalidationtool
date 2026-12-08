@@ -146,7 +146,7 @@ export function ParsePreview({ preview }: { preview: SqlParseResponse }) {
       <IssueList issues={errors} kind="error" />
       <IssueList issues={warnings} kind="warning" />
       {preview.checks.length > 0 && (
-        <div className="max-h-64 overflow-auto rounded-md border bg-surface">
+        <div className="relative max-h-64 overflow-auto rounded-md border bg-surface">
           <table className="w-full min-w-[30rem] text-xs">
             <caption className="sr-only">{S.found(preview.checks.length)}</caption>
             <thead className="sticky top-0 bg-surface-sunken text-left text-muted-foreground">

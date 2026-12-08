@@ -48,11 +48,12 @@ export function ChecksTable({ projectId, checks, sourceLabel, targetLabel }: { p
         </TableHeader>
         <TableBody>
           {checks.map((c) => (
-            <TableRow key={c.id} className={c.disabled ? 'opacity-60' : undefined}>
+            <TableRow key={c.id} className={c.disabled ? 'bg-surface-sunken/60' : undefined}>
               <TableCell>
-                <button type="button" className="font-mono text-sm underline-offset-4 hover:underline" onClick={() => setViewing(c)}>
+                <button type="button" className="font-mono text-sm font-medium text-brand hover:underline" onClick={() => setViewing(c)}>
                   {c.name}
                 </button>
+                {c.disabled ? <span className="ml-2 rounded-sm bg-surface-sunken px-1.5 py-0.5 text-xs text-muted-foreground">Disabled</span> : null}
               </TableCell>
               <TableCell className="max-w-xs truncate text-sm text-muted-foreground">{c.description ?? '—'}</TableCell>
               <TableCell className="font-mono text-xs">{c.keyColumns.join(', ') || '—'}</TableCell>

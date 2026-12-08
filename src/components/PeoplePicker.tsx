@@ -85,7 +85,7 @@ export function PeoplePicker({
       {active && error ? <p role="alert" className="text-sm text-status-fail">{error}</p> : null}
       {active && loading ? <p className="text-sm text-muted-foreground">Searching…</p> : null}
       {shown.length > 0 && (
-        <ul className="max-h-64 divide-y overflow-auto rounded-md border" role="listbox" aria-multiselectable={multiple} aria-label="Directory results">
+        <ul className="relative max-h-64 divide-y overflow-auto rounded-md border" role="listbox" aria-multiselectable={multiple} aria-label="Directory results">
           {shown.map((p) => (
             <li key={p.oid} role="option" aria-selected={isSelected(p)} aria-disabled={!p.enabled}>
               <button

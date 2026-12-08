@@ -69,7 +69,7 @@ export function MembersManager({
           </Button>
         ) : null}
       </div>
-      <div className="overflow-x-auto rounded-md border bg-surface">
+      <div className="relative overflow-x-auto rounded-md border bg-surface">
         <table className="w-full min-w-[56rem] text-sm">
           <thead className="bg-surface-sunken text-left text-xs text-muted-foreground">
             <tr>
@@ -160,7 +160,7 @@ export function MembersManager({
 function ProjectChecklist({ projects, value, onChange }: { projects: Project[]; value: string[]; onChange: (v: string[]) => void }) {
   if (!projects.length) return <p className="text-sm text-muted-foreground">This business unit has no projects yet.</p>;
   return (
-    <fieldset className="max-h-48 space-y-1 overflow-auto rounded-md border p-3">
+    <fieldset className="relative max-h-48 space-y-1 overflow-auto rounded-md border p-3">
       <legend className="px-1 text-sm font-medium">Projects this Report Reader can see</legend>
       {projects.map((p) => (
         <label key={p.id} className="flex items-center gap-2 text-sm">

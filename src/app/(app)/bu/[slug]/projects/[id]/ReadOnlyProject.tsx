@@ -82,7 +82,7 @@ export function ReadOnlyProject({
         <h2 id="checks-heading" className="text-lg font-semibold">
           {P.tabCount(P.tabs.checks, project.checks.length)}
         </h2>
-        <div className="overflow-x-auto rounded-md border bg-surface">
+        <div className="relative overflow-x-auto rounded-md border bg-surface">
           <table className="w-full text-sm">
             <thead className="bg-surface-sunken text-left text-xs text-muted-foreground">
               <tr>

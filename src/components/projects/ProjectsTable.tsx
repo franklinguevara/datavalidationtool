@@ -131,14 +131,14 @@ export function ProjectsTable({ rows, canToggle }: { rows: ProjectRow[]; canTogg
       ) : (
         <>
           {/* ≥ 768 px: table */}
-          <div className="hidden overflow-x-auto rounded-md border bg-surface md:block">
+          <div className="relative hidden overflow-x-auto rounded-md border bg-surface md:block">
             <table className="w-full text-sm">
-              <thead className="bg-surface-sunken text-left text-xs text-muted-foreground">
+              <thead className="bg-surface-sunken text-left text-xs whitespace-nowrap text-muted-foreground">
                 <tr>
                   <th scope="col" className="px-4 py-2.5 font-semibold">{c.name}</th>
                   <th scope="col" className="px-4 py-2.5 font-semibold">{c.lastRun}</th>
                   <th scope="col" className="px-4 py-2.5 text-right font-semibold">{c.openDefects}</th>
-                  <th scope="col" className="px-4 py-2.5 font-semibold">{c.history}</th>
+                  <th scope="col" className="hidden px-4 py-2.5 font-semibold xl:table-cell">{c.history}</th>
                   <th scope="col" className="px-4 py-2.5 font-semibold">{c.schedule}</th>
                   <th scope="col" className="px-4 py-2.5 font-semibold">{c.nextRun}</th>
                   <th scope="col" className="px-4 py-2.5 font-semibold">{c.enabled}</th>
@@ -155,7 +155,7 @@ export function ProjectsTable({ rows, canToggle }: { rows: ProjectRow[]; canTogg
                     </th>
                     <td className="px-4 py-3">
                       {r.lastRun ? (
-                        <Link href={r.lastRun.href} className="group inline-flex items-center gap-2" title={r.lastRun.absolute}>
+                        <Link href={r.lastRun.href} className="group inline-flex items-center gap-2 whitespace-nowrap" title={r.lastRun.absolute}>
                           <StatusBadge status={r.lastRun.status} />
                           <span className="text-muted-foreground group-hover:text-foreground group-hover:underline">{r.lastRun.relative}</span>
                         </Link>
@@ -164,10 +164,10 @@ export function ProjectsTable({ rows, canToggle }: { rows: ProjectRow[]; canTogg
                       )}
                     </td>
                     <td className={cn('px-4 py-3 text-right tabular-nums', r.openDefects ? 'font-semibold text-status-fail' : 'text-muted-foreground')}>{formatCount(r.openDefects)}</td>
-                    <td className="px-4 py-3">
+                    <td className="hidden px-4 py-3 xl:table-cell">
                       <Sparkline runs={r.recent} />
                     </td>
-                    <td className="px-4 py-3">{r.enabled ? r.scheduleSummary : <span className="text-muted-foreground">{t.projects.paused}</span>}</td>
+                    <td className="px-4 py-3 whitespace-nowrap">{r.enabled ? r.scheduleSummary : <span className="text-muted-foreground">{t.projects.paused}</span>}</td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       {r.enabled && r.nextRun ? (
                         <span title={r.nextRun.absolute}>{r.nextRun.relative}</span>

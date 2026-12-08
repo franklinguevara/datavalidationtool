@@ -26,7 +26,7 @@ export function BuSwitcher({ bus, systemAdmin }: { bus: BuOption[]; systemAdmin:
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label={`${t.shell.businessUnit}: ${current?.name ?? t.shell.chooseBu}`}
-        className="inline-flex h-9 max-w-56 items-center gap-2 rounded-md border border-on-navy/25 px-3 text-sm font-medium text-on-navy hover:bg-on-navy/10 focus-visible:outline-on-navy"
+        className="inline-flex h-9 max-w-36 min-w-0 items-center gap-2 rounded-md border sm:max-w-56 border-on-navy/25 px-3 text-sm font-medium text-on-navy hover:bg-on-navy/10 focus-visible:outline-on-navy"
       >
         <span className="truncate">{current?.name ?? t.shell.chooseBu}</span>
         <ChevronsUpDown className="size-4 shrink-0 text-on-navy-muted" aria-hidden />

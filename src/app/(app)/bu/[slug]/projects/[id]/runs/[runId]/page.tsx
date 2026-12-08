@@ -256,7 +256,7 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
   return (
     <div className="min-w-0">
       <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
-      <dd className="mt-0.5 truncate">{children}</dd>
+      <dd className="mt-0.5">{children}</dd>
     </div>
   );
 }
@@ -302,7 +302,7 @@ function Connections({ source, target }: { source: SnapshotConnection | null; ta
 function CheckSummary({ results, selectedId, hrefFor, linked }: { results: Result[]; selectedId: string | null; hrefFor: (id: string) => string; linked: boolean }) {
   const c = t.report.col;
   return (
-    <div className="overflow-x-auto rounded-md border bg-surface">
+    <div className="relative overflow-x-auto rounded-md border bg-surface">
       <table className="w-full min-w-[44rem] text-sm">
         <thead className="bg-surface-sunken text-left text-xs text-muted-foreground">
           <tr>

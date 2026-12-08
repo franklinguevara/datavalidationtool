@@ -4,7 +4,7 @@ import { FolderKanban, Play, Search } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from '@/components/ui/command';
+import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { t } from '@/i18n/en';
 import { api, ApiError } from '@/lib/client-api';
@@ -145,7 +145,6 @@ export function CommandMenu({ access, runnableBus }: { access: NavAccess; runnab
                   {t.command.runNow(currentProject.name)}
                 </CommandItem>
               </CommandGroup>
-              <CommandSeparator />
             </>
           ) : null}
           {projects && projects.length ? (

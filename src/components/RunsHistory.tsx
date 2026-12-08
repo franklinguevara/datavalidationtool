@@ -46,7 +46,7 @@ export function RunsHistory({ basePath, runs, timezone, canDelete }: { basePath:
           </Button>
         ) : null}
       </div>
-      <div className="overflow-x-auto rounded-md border bg-surface">
+      <div className="relative overflow-x-auto rounded-md border bg-surface">
         <table className="w-full min-w-[52rem] text-sm">
           <thead className="bg-surface-sunken text-left text-xs text-muted-foreground">
             <tr>

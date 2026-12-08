@@ -3,7 +3,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronRight, Copy, MessageSquare, Search, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { cn } from 'cn';
 import { CommentThread, useComments } from '@/components/Comments';
@@ -128,24 +128,19 @@ export function DefectExplorer({
   const allShownSelected = shown.length > 0 && shown.every((d) => selected.has(d.id));
   const panelDefect = panel ? defects.find((d) => d.id === panel) ?? null : null;
 
-  const toggle = (id: string) =>
-    setSelected((s) => {
-      const n = new Set(s);
-      if (n.has(id)) n.delete(id);
-      else n.add(id);
-      return n;
-    });
+  const toggle = useCallback(
+    (id: string) =>
+      setSelected((s) => {
+        const n = new Set(s);
+        if (n.has(id)) n.delete(id);
+        else n.add(id);
+        return n;
+      }),
+    [],
+  );
   const refresh = () => {
     setSelected(new Set());
     router.refresh();
-  };
-  const copy = async (v: string | null) => {
-    try {
-      await navigator.clipboard.writeText(v ?? 'NULL');
-      toast.success(t.common.copied);
-    } catch {
-      /* clipboard not available (insecure context): nothing to copy to */
-    }
   };
 
   async function reopen(sel: Selection) {
@@ -271,7 +266,7 @@ export function DefectExplorer({
       {shown.length === 0 ? (
         <p className="rounded-md border border-dashed bg-surface px-4 py-8 text-center text-sm text-muted-foreground">{t.defects.noMatch}</p>
       ) : (
-        <div ref={scrollRef} className="max-h-[70vh] overflow-auto rounded-md border bg-surface" tabIndex={0} aria-label={t.defects.caption(checkName)}>
+        <div ref={scrollRef} className="relative max-h-[70vh] overflow-auto rounded-md border bg-surface" tabIndex={0} aria-label={t.defects.caption(checkName)}>
           <table className="w-full table-fixed border-separate border-spacing-0 text-sm" aria-rowcount={shown.length + 1}>
             <caption className="sr-only">{t.defects.caption(checkName)}</caption>
             <colgroup>
@@ -291,7 +286,7 @@ export function DefectExplorer({
                   </th>
                 ) : null}
                 {headers.map((h) => (
-                  <th key={h.col} scope="col" className={cn('relative border-b px-3 py-2 text-left text-xs font-semibold text-muted-foreground', h.className)}>
+                  <th key={h.col} scope="col" className={cn('relative border-b px-3 py-2 text-left text-xs font-semibold text-muted-foreground', h.col === 'open' && 'sticky right-0 bg-surface-sunken', h.className)}>
                     {h.label}
                     {RESIZABLE.includes(h.col) ? (
                       <span
@@ -326,69 +321,17 @@ export function DefectExplorer({
               ) : null}
               {items.map((vi) => {
                 const d = shown[vi.index];
-                const key = pairs(d.key) ?? (pairs(d.row) ? `${t.defects.fullRow}: ${pairs(d.row)}` : t.common.none);
-                const isSel = selected.has(d.id);
                 return (
-                  <tr
+                  <DefectRow
                     key={d.id}
-                    data-index={vi.index}
-                    ref={virtualizer.measureElement}
-                    aria-rowindex={vi.index + 2}
-                    aria-selected={selectable ? isSel : undefined}
-                    className={cn('align-top hover:bg-surface-sunken/60', isSel && 'bg-brand-tint hover:bg-brand-tint')}
-                  >
-                    {selectable ? (
-                      <td className="border-b px-3 py-2.5">
-                        <Checkbox aria-label={t.defects.selectOne} checked={isSel} onCheckedChange={() => toggle(d.id)} />
-                      </td>
-                    ) : null}
-                    <td className="border-b px-3 py-2.5 text-xs">{defectTypeLabel(d.type)}</td>
-                    <td className="truncate border-b px-3 py-2.5 font-mono text-xs" title={key}>
-                      {key}
-                    </td>
-                    <td className="truncate border-b px-3 py-2.5 font-mono text-xs">{d.column ?? t.common.none}</td>
-                    {(['source', 'target'] as const).map((side) => {
-                      const missingHere = (side === 'target' && d.type === 'MISSING_IN_TARGET') || (side === 'source' && d.type === 'MISSING_IN_SOURCE');
-                      const presentHere = (side === 'source' && d.type === 'MISSING_IN_TARGET') || (side === 'target' && d.type === 'MISSING_IN_SOURCE');
-                      const value = side === 'source' ? d.sourceValue : d.targetValue;
-                      return (
-                        <td key={side} className="border-b px-1 py-1.5 font-mono text-xs">
-                          {missingHere ? (
-                            <span className="block px-2 py-1 font-sans text-muted-foreground">{t.defects.rowMissing(side)}</span>
-                          ) : presentHere ? (
-                            <button type="button" onClick={() => setPanel(d.id)} className="rounded-sm px-2 py-1 font-sans text-brand hover:underline">
-                              {t.defects.rowPresent}
-                            </button>
-                          ) : (
-                            <CopyCell value={value} onCopy={copy}>
-                              <DiffValue side={side} source={d.sourceValue} target={d.targetValue} />
-                            </CopyCell>
-                          )}
-                        </td>
-                      );
-                    })}
-                    <td className="border-b px-3 py-2.5 text-xs">
-                      <Delta type={d.type} source={d.sourceValue} target={d.targetValue} />
-                    </td>
-                    <td className="border-b px-3 py-2.5 text-right text-xs tabular-nums">{formatCount(d.count)}</td>
-                    <td className="border-b px-3 py-2">
-                      <span className="flex items-center gap-1.5">
-                        <StatusBadge status={d.status === 'ACCEPTED' ? 'ACCEPTED' : 'OPEN'} size="sm" />
-                        {d.comments ? (
-                          <span className="inline-flex items-center gap-0.5 text-xs text-muted-foreground" title={t.defects.comments(d.comments)}>
-                            <MessageSquare className="size-3.5" aria-hidden />
-                            <span className="sr-only">{t.defects.comments(d.comments)}</span>
-                            <span aria-hidden>{d.comments}</span>
-                          </span>
-                        ) : null}
-                      </span>
-                    </td>
-                    <td className="border-b px-2 py-1.5 text-right">
-                      <Button variant="ghost" size="icon-sm" aria-label={t.defects.openDetails} title={t.defects.openDetails} onClick={() => setPanel(d.id)}>
-                        <ChevronRight aria-hidden />
-                      </Button>
-                    </td>
-                  </tr>
+                    d={d}
+                    index={vi.index}
+                    isSel={selected.has(d.id)}
+                    selectable={selectable}
+                    measure={virtualizer.measureElement}
+                    onToggle={toggle}
+                    onOpen={setPanel}
+                  />
                 );
               })}
               {padBottom > 0 ? (
@@ -449,7 +392,7 @@ export function DefectExplorer({
               busy={busy}
               onAccept={() => setAccepting({ defectIds: [panelDefect.id] })}
               onReopen={() => reopen({ defectIds: [panelDefect.id] })}
-              onCopy={copy}
+              onCopy={copyValue}
               thread={
                 comments ? (
                   <CommentThread
@@ -534,6 +477,101 @@ function Chip({ active, onClick, label, count }: { active: boolean; onClick: () 
     </button>
   );
 }
+
+async function copyValue(v: string | null) {
+  try {
+    await navigator.clipboard.writeText(v ?? 'NULL');
+    toast.success(t.common.copied);
+  } catch {
+    /* clipboard not available (insecure context): nothing to copy to */
+  }
+}
+
+/**
+ * One defect row. Memoised so scrolling re-renders only rows entering the window, not every
+ * mounted row (10,000-defect check: DESIGN_SPEC §10).
+ */
+const DefectRow = memo(function DefectRow({
+  d,
+  index,
+  isSel,
+  selectable,
+  measure,
+  onToggle,
+  onOpen,
+}: {
+  d: ExplorerDefect;
+  index: number;
+  isSel: boolean;
+  selectable: boolean;
+  measure: (el: Element | null) => void;
+  onToggle: (id: string) => void;
+  onOpen: (id: string) => void;
+}) {
+  const key = pairs(d.key) ?? (pairs(d.row) ? `${t.defects.fullRow}: ${pairs(d.row)}` : t.common.none);
+  return (
+      <tr
+        key={d.id}
+        data-index={index}
+        ref={measure}
+        aria-rowindex={index + 2}
+        aria-selected={selectable ? isSel : undefined}
+        className={cn('align-top hover:bg-surface-sunken/60', isSel && 'bg-brand-tint hover:bg-brand-tint')}
+      >
+        {selectable ? (
+          <td className="border-b px-3 py-2.5">
+            <Checkbox aria-label={t.defects.selectOne} checked={isSel} onCheckedChange={() => onToggle(d.id)} />
+          </td>
+        ) : null}
+        <td className="border-b px-3 py-2.5 text-xs">{defectTypeLabel(d.type)}</td>
+        <td className="truncate border-b px-3 py-2.5 font-mono text-xs" title={key}>
+          {key}
+        </td>
+        <td className="truncate border-b px-3 py-2.5 font-mono text-xs">{d.column ?? t.common.none}</td>
+        {(['source', 'target'] as const).map((side) => {
+          const missingHere = (side === 'target' && d.type === 'MISSING_IN_TARGET') || (side === 'source' && d.type === 'MISSING_IN_SOURCE');
+          const presentHere = (side === 'source' && d.type === 'MISSING_IN_TARGET') || (side === 'target' && d.type === 'MISSING_IN_SOURCE');
+          const value = side === 'source' ? d.sourceValue : d.targetValue;
+          return (
+            <td key={side} className="border-b px-1 py-1.5 font-mono text-xs">
+              {missingHere ? (
+                <span className="block px-2 py-1 font-sans text-muted-foreground">{t.defects.rowMissing(side)}</span>
+              ) : presentHere ? (
+                <button type="button" onClick={() => onOpen(d.id)} className="rounded-sm px-2 py-1 font-sans text-brand hover:underline">
+                  {t.defects.rowPresent}
+                </button>
+              ) : (
+                <CopyCell value={value} onCopy={copyValue}>
+                  <DiffValue side={side} source={d.sourceValue} target={d.targetValue} />
+                </CopyCell>
+              )}
+            </td>
+          );
+        })}
+        <td className="border-b px-3 py-2.5 text-xs">
+          <Delta type={d.type} source={d.sourceValue} target={d.targetValue} />
+        </td>
+        <td className="border-b px-3 py-2.5 text-right text-xs tabular-nums">{formatCount(d.count)}</td>
+        <td className="border-b px-3 py-2">
+          <span className="flex items-center gap-1.5">
+            <StatusBadge status={d.status === 'ACCEPTED' ? 'ACCEPTED' : 'OPEN'} size="sm" />
+            {d.comments ? (
+              <span className="inline-flex items-center gap-0.5 text-xs text-muted-foreground" title={t.defects.comments(d.comments)}>
+                <MessageSquare className="size-3.5" aria-hidden />
+                <span className="sr-only">{t.defects.comments(d.comments)}</span>
+                <span aria-hidden>{d.comments}</span>
+              </span>
+            ) : null}
+          </span>
+        </td>
+        <td className="sticky right-0 border-b bg-surface px-2 py-1.5 text-right shadow-[-1px_0_0_var(--border)]">
+          <Button variant="ghost" size="icon-sm" aria-label={t.defects.openDetails} title={t.defects.openDetails} onClick={() => onOpen(d.id)}>
+            <ChevronRight aria-hidden />
+          </Button>
+        </td>
+      </tr>
+  );
+});
 
 function CopyCell({ value, onCopy, children }: { value: string | null; onCopy: (v: string | null) => void; children: React.ReactNode }) {
   return (

@@ -31,7 +31,7 @@ interface Props {
 export function DatabaseCards({ projectId, timezone, connections, checkCounts, oracleEnabled }: Props) {
   const [editing, setEditing] = useState<'SOURCE' | 'TARGET' | null>(null);
   return (
-    <div className="grid items-stretch gap-3 md:grid-cols-[1fr_auto_1fr]">
+    <div className="grid items-stretch gap-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
       {(['SOURCE', 'TARGET'] as const).map((role, i) => {
         const c = connections[role];
         if (!c) return null;
@@ -40,23 +40,23 @@ export function DatabaseCards({ projectId, timezone, connections, checkCounts, o
         return (
           <div key={role} className="contents">
             {i === 1 ? <ArrowRight className="hidden size-5 self-center text-muted-foreground md:block" aria-hidden /> : null}
-            <button
-              type="button"
-              onClick={() => setEditing(role)}
-              className="group rounded-md border bg-surface p-4 text-left transition-colors hover:border-brand hover:bg-brand-tint/30"
-              aria-label={D.edit(roleLabel.toLowerCase(), c.label)}
-            >
+            <div className="relative min-w-0 rounded-md border bg-surface p-4 transition-colors has-[button:hover]:border-brand has-[button:hover]:bg-brand-tint/30">
               <div className="flex items-center justify-between">
                 <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{roleLabel}</p>
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-brand">
+                <button
+                  type="button"
+                  onClick={() => setEditing(role)}
+                  aria-label={D.edit(roleLabel.toLowerCase(), c.label)}
+                  className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-brand after:absolute after:inset-0 after:rounded-md hover:underline"
+                >
                   <Pencil className="size-3.5" aria-hidden />
                   {D.editLabel}
-                </span>
+                </button>
               </div>
               <p className="mt-1 flex items-center gap-2 text-base font-semibold">
                 <EngineTag engine={c.engine} /> {c.label}
               </p>
-              <dl className="mt-3 grid grid-cols-[8rem_1fr] gap-x-2 gap-y-1.5 text-sm">
+              <dl className="mt-3 grid grid-cols-[8rem_minmax(0,1fr)] gap-x-2 gap-y-1.5 text-sm">
                 <dt className="text-muted-foreground">{c.engine === 'SNOWFLAKE' ? D.account : D.host}</dt>
                 <dd className="truncate font-mono text-xs leading-5">{connectionTarget(c)}</dd>
                 <dt className="text-muted-foreground">{D.connection}</dt>
@@ -78,7 +78,7 @@ export function DatabaseCards({ projectId, timezone, connections, checkCounts, o
                   {c.usesSourceFile ? D.sameAsSource : (c.sqlFileName ?? t.common.none)} · {D.checks(count)}
                 </dd>
               </dl>
-            </button>
+            </div>
           </div>
         );
       })}

@@ -28,13 +28,13 @@ export function UserMenu({ name, email, breakGlass }: { name: string; email: str
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label={`${t.shell.account}: ${name}`}
         className="inline-flex h-9 items-center gap-2 rounded-md pr-1 pl-1 text-sm text-on-navy hover:bg-on-navy/10 focus-visible:outline-on-navy sm:pr-3"
       >
         <span aria-hidden className="flex size-7 items-center justify-center rounded-full bg-on-navy text-xs font-semibold text-navy">
           {initials(name)}
         </span>
-        <span className="hidden max-w-40 truncate font-medium lg:inline">{name}</span>
+        <span className="sr-only font-medium lg:not-sr-only lg:max-w-40 lg:truncate">{name}</span>
+        <span className="sr-only">{` (${t.shell.account})`}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
         <DropdownMenuGroup>
