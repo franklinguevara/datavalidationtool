@@ -5,6 +5,7 @@ import { logger } from '@/lib/logger';
 
 export const RUN_QUEUE = 'run-project';
 export const MAINTENANCE_QUEUE = 'dvt-maintenance';
+export const ENTRA_SYNC_QUEUE = 'dvt-entra-sync';
 export const PGBOSS_SCHEMA = 'pgboss';
 
 export interface RunJobData {
@@ -40,6 +41,7 @@ export function getBoss(): Promise<PgBoss> {
       retentionSeconds: 7 * 86400,
     });
     await ensureQueue(boss, MAINTENANCE_QUEUE, { retryLimit: 0, expireInSeconds: 3600 });
+    await ensureQueue(boss, ENTRA_SYNC_QUEUE, { retryLimit: 0, expireInSeconds: 3600 });
     return boss;
   })().catch((err) => {
     g.__dvtBoss = undefined;

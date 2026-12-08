@@ -5,7 +5,9 @@ import { logger } from '@/lib/logger';
 import { createRun } from '@/lib/runs/create-run';
 import { executeRun } from '@/lib/runs/execute-run';
 import { setWorkerRunning } from '@/lib/worker-state';
-import { getBoss, MAINTENANCE_QUEUE, RUN_QUEUE, stopBoss } from './boss';
+import { env } from '@/lib/env';
+import { ENTRA_SYNC_QUEUE, getBoss, MAINTENANCE_QUEUE, RUN_QUEUE, stopBoss } from './boss';
+import { syncEntraUsers } from './entra-sync';
 import { deleteExpiredRuns, purgeAuditEvents, recoverStaleRuns } from './maintenance';
 import { reconcileSchedules } from './schedules';
 
@@ -70,6 +72,8 @@ export async function startWorker(): Promise<void> {
     await recoverStaleRuns();
     await reconcileSchedules();
     await boss.schedule(MAINTENANCE_QUEUE, '15 3 * * *', {}, { tz: 'UTC', key: 'daily' });
+    // P2 §3.4: daily Entra sync (retries at the next scheduled time if Graph is unreachable).
+    await boss.schedule(ENTRA_SYNC_QUEUE, env().DVT_ENTRA_SYNC_CRON, {}, { tz: 'UTC', key: 'daily' });
     await boss.work<unknown>(
       RUN_QUEUE,
       { localConcurrency: RUN_CONCURRENCY, pollingIntervalSeconds: 2 },
@@ -78,6 +82,9 @@ export async function startWorker(): Promise<void> {
       },
     );
     await boss.work<unknown>(MAINTENANCE_QUEUE, async () => handleMaintenance());
+    await boss.work<unknown>(ENTRA_SYNC_QUEUE, async () => {
+      await syncEntraUsers();
+    });
     setWorkerRunning(true);
     logger.info('job worker started');
   } catch (err) {

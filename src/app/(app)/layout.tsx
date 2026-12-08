@@ -28,7 +28,7 @@ export default async function AppLayout({ children }: LayoutProps<'/'>) {
         <UserMenu name={user.name} email={user.email} breakGlass={user.authType === 'LOCAL'} />
       </header>
       <div className="flex flex-1">
-        <SideNav auditBus={bus.filter((b) => can(actor, 'audit:read', { buId: b.id, archived: b.archived })).map((b) => b.slug)} systemAdmin={actor.isSystemAdmin} />
+        <SideNav memberBus={bus.filter((b) => can(actor, 'member:read', { buId: b.id, archived: b.archived })).map((b) => b.slug)} auditBus={bus.filter((b) => can(actor, 'audit:read', { buId: b.id, archived: b.archived })).map((b) => b.slug)} systemAdmin={actor.isSystemAdmin} />
         <main className="min-w-0 flex-1 p-6 print:p-0">{children}</main>
       </div>
     </>

@@ -4,6 +4,7 @@ import type { z } from 'zod';
 import { logger } from '@/lib/logger';
 import { ForbiddenError, NotFoundError, UnauthenticatedError } from '@/lib/authz/errors';
 import { ServiceError } from '@/lib/projects/errors';
+import { DirectoryError } from '@/lib/directory/graph';
 
 /** Route handler failure body (CLAUDE.md conventions, SPEC §12): `{ error: { code, message, details? } }`. */
 export function apiError(status: number, code: string, message: string, details?: unknown) {
@@ -70,6 +71,7 @@ export async function handle(fn: () => Promise<Response>): Promise<Response> {
     return await fn();
   } catch (e) {
     if (e instanceof ServiceError) return apiError(e.status, e.code, e.message, e.details);
+    if (e instanceof DirectoryError) return apiError(e.status, 'DIRECTORY_UNAVAILABLE', e.message);
     if (e instanceof NotFoundError || e instanceof ForbiddenError || e instanceof UnauthenticatedError) {
       return apiError(e.status, e.code, e.message);
     }

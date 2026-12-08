@@ -8,6 +8,7 @@ import { formatDateTime } from '@/lib/format';
 import { guard, pageActor } from '@/lib/auth/page-guard';
 import { can } from '@/lib/authz/can';
 import { getProjectDetail, listRuns, readerProjectView } from '@/lib/repos/projects';
+import { projectReaders } from '@/lib/repos/members';
 import { authorize, projectScope } from '@/lib/repos/scope';
 import { pageParam } from '@/lib/validation/project';
 import { ChecksTable } from './ChecksTable';
@@ -34,6 +35,7 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
     return <ReadOnlyProject project={readerProjectView(project)} runs={runs} projectPath={projectPath} buSlug={slug} />;
   }
   const { SOURCE: source, TARGET: target } = project.connections;
+  const readers = can(actor, 'member:read', scope) ? await projectReaders(project.id) : null;
 
   const allErrors = [
     ...project.parse.source.errors.map((e) => ({ ...e, side: 'SOURCE' as const })),
@@ -92,6 +94,28 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
         <h2 className="text-lg font-semibold">Checks ({project.checks.length})</h2>
         <ChecksTable projectId={project.id} checks={project.checks} sourceLabel={source?.label ?? 'Source'} targetLabel={target?.label ?? 'Target'} />
       </section>
+
+      {readers ? (
+        <section className="space-y-2">
+          <div className="flex items-baseline justify-between">
+            <h2 className="text-lg font-semibold">Report Readers ({readers.length})</h2>
+            <Link href={`/bu/${slug}/members`} className="text-sm underline underline-offset-4">
+              Manage members
+            </Link>
+          </div>
+          {readers.length ? (
+            <ul className="text-sm">
+              {readers.map((r) => (
+                <li key={r.id}>
+                  {r.name} <span className="text-muted-foreground">({r.email}{r.status === 'DISABLED' ? ', disabled' : ''})</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted-foreground">No Report Readers are assigned to this project.</p>
+          )}
+        </section>
+      ) : null}
 
       <section className="space-y-3">
         <div className="flex items-baseline justify-between">

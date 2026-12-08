@@ -46,10 +46,11 @@ Drafted on the `phase-2` branch from `SPEC_PHASE2.md` §12–13 because no Phase
 - **Checkpoint:** each action produces exactly one event with the right actor/BU; no seeded secret appears in any event.
 
 ## P2.6 — BUs, members, directory, admin
-- [ ] BU CRUD, owner transfer, archive, delete (A7), project move
-- [ ] Members API + UI (people picker, roles, Reader projects), P2 §1.4 enforced on the server
-- [ ] Graph client (client credentials), `GET /api/directory/users`, daily Entra sync job
-- [ ] Admin area: BUs, users, system admins (transfer), status page
+- [x] BU CRUD, owner transfer, archive, delete (A7), project move
+- [x] Members API + UI (people picker, roles, Reader projects), P2 §1.4 enforced on the server
+- [x] Graph client (client credentials), `GET /api/directory/users`, daily Entra sync job
+- [x] Admin area: BUs, users, system admins (transfer), status page
+- [ ] Break-glass password rotation / TOTP re-enrollment from Admin → System admins (moved to P2.9, D-069)
 - **Checkpoint:** member-rule integration tests; Entra sync with mocked Graph; matrix rows.
 
 ## P2.7 — Reports: annotate and delete
@@ -68,4 +69,5 @@ Drafted on the `phase-2` branch from `SPEC_PHASE2.md` §12–13 because no Phase
 - [ ] Playwright E2E (P2 §12 four journeys) with the test auth bypass
 - [ ] Docs: `entra-setup.md`, `roles-and-permissions.md`, `break-glass.md`, `data-handling.md`, `deploy-aws.md` (HTTPS, secrets, egress), README, `.env.example`, ECS task definition
 - [ ] Rate limits (directory search, exports) verified
+- [ ] Break-glass password rotation and TOTP re-enrollment (from P2.6)
 - **Checkpoint:** all unit, integration (full matrix) and E2E tests pass; Phase 1 tests pass; Docker image builds and starts with the new env.

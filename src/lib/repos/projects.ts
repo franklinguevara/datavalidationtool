@@ -367,6 +367,36 @@ export async function setCheckDisabled(projectId: string, checkId: string, disab
   });
 }
 
+/**
+ * Move a project and its history to another BU (System Admin, P2 §2). Reader assignments are
+ * removed (they belonged to the old BU). One `project.moved` event under the source BU names both.
+ */
+export async function moveProject(projectId: string, toBuId: string, by: AuditCtx): Promise<{ buSlug: string }> {
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const p = await tx.project.findUnique({ where: { id: projectId }, include: { bu: { select: { id: true, name: true } } } });
+      if (!p) throw notFound();
+      if (p.buId === toBuId) throw new ServiceError(400, 'NO_CHANGE', 'The project is already in this business unit');
+      const to = await tx.businessUnit.findUnique({ where: { id: toBuId }, select: { id: true, name: true, slug: true, archivedAt: true } });
+      if (!to) throw new ServiceError(404, 'NOT_FOUND', 'Business unit not found');
+      if (to.archivedAt) throw new ServiceError(400, 'BU_ARCHIVED', 'Projects cannot be moved into an archived business unit');
+      const { count: readersRemoved } = await tx.projectAccess.deleteMany({ where: { projectId } });
+      await tx.project.update({ where: { id: projectId }, data: { buId: to.id } });
+      await audit(tx, {
+        ...by,
+        action: 'project.moved',
+        buId: p.buId,
+        target: { type: 'project', id: projectId, label: p.name },
+        details: { from: { buId: p.bu.id, name: p.bu.name }, to: { buId: to.id, name: to.name }, readersRemoved },
+      });
+      return { buSlug: to.slug };
+    });
+  } catch (e) {
+    if (isUniqueViolation(e)) throw new ServiceError(409, 'NAME_TAKEN', 'The target business unit already has a project with this name');
+    throw e;
+  }
+}
+
 // ── Queries ─────────────────────────────────────────────────────────────────
 
 export function parseSummary(p: StoredPairing): ParseSummary {

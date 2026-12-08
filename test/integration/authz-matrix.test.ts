@@ -1,11 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { prisma } from '@/lib/db';
 import { stopBoss } from '@/lib/jobs/boss';
 import { FIXTURES, readFixture, root } from './helpers';
 import { as, createUser, systemAdminId } from './personas';
+
+// The directory is not called for real here: authorization is what is under test.
+vi.mock('@/lib/directory/graph', async (orig) => ({
+  ...(await orig<typeof import('@/lib/directory/graph')>()),
+  searchDirectory: async () => [],
+}));
 
 /**
  * P2 §4 / §10: the authorization matrix. Every exported handler of every `src/app/api/**\/route.ts`
@@ -32,6 +38,10 @@ interface Fixtures {
   run: Record<Target, string>;
   checkResult: Record<Target, string>;
   users: Record<Persona, string | null>;
+  /** A user who is a MAINTAINER in both BUs (target of member changes) and one with no memberships. */
+  memberOf: Record<Target, string>;
+  candidate: string;
+  owner: Record<Target, string>;
 }
 
 type Kind =
@@ -43,14 +53,29 @@ type Kind =
   | 'signedIn' // any signed-in user
   | 'buAudit' // audit:read / audit:export in a BU (BU Owner/Admin)
   | 'globalAudit' // the whole audit log (System Admin)
+  | 'sysAdminBu' // bu:update / bu:delete / bu:assignOwner (System Admin; BU members see the BU: 403)
+  | 'sysAdminProject' // project:move (System Admin; who sees the project: 403)
+  | 'buMembers' // member:* (BU Owner/Admin)
+  | 'globalSys' // user:manageGlobal, bu:create (System Admin)
+  | 'breakGlass' // system:manageAdmins (break-glass System Admin only)
+  | 'directory' // user:readDirectory in any BU
   | 'public';
+
+interface Helpers {
+  /** A new project in the target BU, assigned to READER_ASSIGNED like the fixture projects. */
+  project: () => Promise<string>;
+  /** A new MAINTAINER membership in the target BU (its ID). */
+  member: () => Promise<string>;
+  /** A new active user with no memberships. */
+  user: () => Promise<string>;
+}
 
 interface Case {
   method: string;
   route: string; // path under src/app/api, as in the filesystem
   kind: Kind;
-  /** Builds the request for a target; `fresh` gives a new project for destructive calls. */
-  build: (fx: Fixtures, t: Target, fresh: () => Promise<string>) => Promise<{ params?: Record<string, string>; url?: string; body?: unknown }>;
+  /** Builds the request for a target; `h` makes fresh rows for destructive calls. */
+  build: (fx: Fixtures, t: Target, h: Helpers) => Promise<{ params?: Record<string, string>; url?: string; body?: unknown }>;
 }
 
 const SOURCE_SQL = readFixture('fixtures/checks/source_checks.sql');
@@ -66,6 +91,31 @@ const CASES: Case[] = [
   { method: 'GET', route: 'audit', kind: 'globalAudit', build: async () => ({ url: '/api/audit' }) },
   { method: 'GET', route: 'audit/export.csv', kind: 'buAudit', build: async (fx, t) => ({ url: `/api/audit/export.csv?bu=${fx.bu[t].slug}` }) },
   { method: 'GET', route: 'audit/export.csv', kind: 'globalAudit', build: async () => ({ url: '/api/audit/export.csv' }) },
+  { method: 'POST', route: 'bus', kind: 'globalSys', build: async (fx) => ({ body: { name: `Authz new ${tag} ${randomUUID().slice(0, 6)}`, owner: { userId: fx.candidate } } }) },
+  { method: 'PATCH', route: 'bus/[id]', kind: 'sysAdminBu', build: async (fx, t) => ({ params: { id: fx.bu[t].id }, body: { description: 'matrix' } }) },
+  // The BUs have projects, so an allowed delete ends in 409 BU_HAS_PROJECTS (nothing is deleted).
+  { method: 'DELETE', route: 'bus/[id]', kind: 'sysAdminBu', build: async (fx, t) => ({ params: { id: fx.bu[t].id } }) },
+  // Transferring to the current Owner ends in 400 NO_CHANGE once authorized.
+  { method: 'POST', route: 'bus/[id]/owner', kind: 'sysAdminBu', build: async (fx, t) => ({ params: { id: fx.bu[t].id }, body: { userId: fx.owner[t], previousOwner: 'ADMIN' } }) },
+  { method: 'GET', route: 'bus/[id]/members', kind: 'buMembers', build: async (fx, t) => ({ params: { id: fx.bu[t].id } }) },
+  { method: 'POST', route: 'bus/[id]/members', kind: 'buMembers', build: async (fx, t) => ({ params: { id: fx.bu[t].id }, body: { userId: fx.candidate, role: 'MAINTAINER' } }) },
+  {
+    method: 'PATCH',
+    route: 'bus/[id]/members/[memberId]',
+    kind: 'buMembers',
+    build: async (fx, t) => {
+      const m = await prisma.buMembership.findUniqueOrThrow({ where: { buId_userId: { buId: fx.bu[t].id, userId: fx.memberOf[t] } } });
+      return { params: { id: fx.bu[t].id, memberId: m.id }, body: { role: 'MAINTAINER' } };
+    },
+  },
+  { method: 'DELETE', route: 'bus/[id]/members/[memberId]', kind: 'buMembers', build: async (fx, t, h) => ({ params: { id: fx.bu[t].id, memberId: await h.member() } }) },
+  { method: 'GET', route: 'directory/users', kind: 'directory', build: async () => ({ url: '/api/directory/users?q=ann' }) },
+  { method: 'GET', route: 'admin/users', kind: 'globalSys', build: async () => ({}) },
+  { method: 'PATCH', route: 'admin/users/[id]', kind: 'globalSys', build: async (fx) => ({ params: { id: fx.candidate }, body: { status: 'ACTIVE' } }) },
+  { method: 'DELETE', route: 'admin/users/[id]', kind: 'globalSys', build: async (_fx, _t, h) => ({ params: { id: await h.user() } }) },
+  { method: 'POST', route: 'admin/system-admins/transfer', kind: 'breakGlass', build: async (fx) => ({ body: { userId: fx.candidate } }) },
+  // Moving to the project's own BU ends in 400 NO_CHANGE once authorized.
+  { method: 'POST', route: 'projects/[id]/move', kind: 'sysAdminProject', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: { buId: fx.bu[t].id } }) },
   { method: 'GET', route: 'projects', kind: 'buList', build: async (fx, t) => ({ url: `/api/projects?bu=${fx.bu[t].slug}` }) },
   {
     method: 'POST',
@@ -90,11 +140,11 @@ const CASES: Case[] = [
   },
   { method: 'GET', route: 'projects/[id]', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
   { method: 'PATCH', route: 'projects/[id]', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: {} }) },
-  { method: 'DELETE', route: 'projects/[id]', kind: 'projectWrite', build: async (_fx, _t, fresh) => ({ params: { id: await fresh() } }) },
+  { method: 'DELETE', route: 'projects/[id]', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { id: await h.project() } }) },
   { method: 'PUT', route: 'projects/[id]/connections/[role]', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t], role: 'source' }, body: {} }) },
   { method: 'POST', route: 'projects/[id]/connections/[role]/sql', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t], role: 'target' }, body: {} }) },
   { method: 'PATCH', route: 'projects/[id]/checks/[checkId]', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t], checkId: fx.check[t] }, body: {} }) },
-  { method: 'POST', route: 'projects/[id]/runs', kind: 'projectWrite', build: async (_fx, _t, fresh) => ({ params: { id: await fresh() } }) },
+  { method: 'POST', route: 'projects/[id]/runs', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { id: await h.project() } }) },
   { method: 'GET', route: 'projects/[id]/runs', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
   { method: 'GET', route: 'runs/[runId]', kind: 'projectRead', build: async (fx, t) => ({ params: { runId: fx.run[t] } }) },
   { method: 'GET', route: 'runs/[runId]/defects.csv', kind: 'projectRead', build: async (fx, t) => ({ params: { runId: fx.run[t] } }) },
@@ -117,8 +167,10 @@ const EXEMPT: Record<string, string> = {
 function expected(kind: Kind, p: Persona, t: Target): Expect {
   if (kind === 'public') return 'ok';
   if (p === 'ANON' || p === 'DISABLED') return 401;
+  if (kind === 'breakGlass') return 403; // the test System Admin is the Entra one
   if (kind === 'signedIn' || p === 'SYSADMIN') return 'ok';
-  if (kind === 'globalAudit') return 403;
+  if (kind === 'globalAudit' || kind === 'globalSys') return 403;
+  if (kind === 'directory') return p === 'OWNER' || p === 'ADMIN' || p === 'OTHER_BU' ? 'ok' : 403;
   if (kind === 'utility') return ['OWNER', 'ADMIN', 'MAINTAINER', 'OTHER_BU'].includes(p) ? 'ok' : 403;
 
   const home: Target | null = p === 'OTHER_BU' ? 'B' : p === 'NO_MEMBERSHIP' ? null : 'A';
@@ -129,6 +181,12 @@ function expected(kind: Kind, p: Persona, t: Target): Expect {
       return 'ok';
     case 'buCreate':
       return writer ? 'ok' : 403;
+    case 'sysAdminBu':
+      return 403;
+    case 'sysAdminProject':
+      return writer || p === 'READER_ASSIGNED' ? 403 : 404;
+    case 'buMembers':
+      return p === 'OWNER' || p === 'ADMIN' || p === 'OTHER_BU' ? 'ok' : 403;
     case 'buAudit':
       return p === 'OWNER' || p === 'ADMIN' || p === 'OTHER_BU' ? 'ok' : 403;
     case 'projectRead':
@@ -195,16 +253,23 @@ beforeAll(async () => {
   await member('DISABLED', fx.bu.A.id, 'MAINTAINER', 'DISABLED');
   users.NO_MEMBERSHIP = await createUser(`authz NO_MEMBERSHIP ${tag}`);
   fx.users = users as Fixtures['users'];
+  fx.owner = { A: users.OWNER!, B: users.OTHER_BU! };
+  fx.candidate = await createUser(`authz candidate ${tag}`);
+  const both = await createUser(`authz member-of-both ${tag}`);
+  await prisma.buMembership.createMany({ data: [fx.bu.A.id, fx.bu.B.id].map((buId) => ({ buId, userId: both, role: 'MAINTAINER' as const })) });
+  fx.memberOf = { A: both, B: both };
 }, 60_000);
 
 afterAll(async () => {
-  const ids = Object.values(fx.bu ?? {}).map((b) => b.id);
+  const created = await prisma.businessUnit.findMany({ where: { name: { startsWith: `Authz new ${tag}` } }, select: { id: true } });
+  const ids = [...Object.values(fx.bu ?? {}).map((b) => b.id), ...created.map((b) => b.id)];
   await prisma.project.deleteMany({ where: { buId: { in: ids } } });
   await prisma.businessUnit.deleteMany({ where: { id: { in: ids } } });
   const userIds = Object.entries(fx.users ?? {})
     .filter(([p, id]) => id && p !== 'SYSADMIN')
     .map(([, id]) => id!);
   await prisma.user.deleteMany({ where: { id: { in: userIds } } });
+  await prisma.user.deleteMany({ where: { name: { contains: tag } } });
   await stopBoss();
   await prisma.$disconnect();
 });
@@ -219,7 +284,7 @@ describe('authorization matrix (P2 §4, §10)', () => {
   });
 
   for (const c of CASES) {
-    const targets: Target[] = c.kind === 'public' || c.kind === 'signedIn' || c.kind === 'utility' || c.kind === 'globalAudit' ? ['A'] : ['A', 'B'];
+    const targets: Target[] = ['public', 'signedIn', 'utility', 'globalAudit', 'globalSys', 'breakGlass', 'directory'].includes(c.kind) ? ['A'] : ['A', 'B'];
     for (const t of targets) {
       it(`${c.method} /api/${c.route} [${c.kind}]${targets.length > 1 ? ` (project/BU ${t})` : ''}`, async () => {
         const mod = (await import(path.join(root, 'src/app/api', c.route, 'route.ts'))) as Record<string, (req: Request, ctx: unknown) => Promise<Response>>;
@@ -227,13 +292,16 @@ describe('authorization matrix (P2 §4, §10)', () => {
         const got: Record<string, Expect | number> = {};
         const want: Record<string, Expect> = {};
         for (const p of PERSONAS) {
-          // A fresh project is set up like project A1/B1: assigned to READER_ASSIGNED.
-          const fresh = async () => {
-            const { projectId } = await makeProject(fx.bu[t].id, `authz-fresh-${p}`);
-            await prisma.projectAccess.create({ data: { projectId, userId: fx.users.READER_ASSIGNED! } });
-            return projectId;
+          const h: Helpers = {
+            project: async () => {
+              const { projectId } = await makeProject(fx.bu[t].id, `authz-fresh-${p}`);
+              await prisma.projectAccess.create({ data: { projectId, userId: fx.users.READER_ASSIGNED! } });
+              return projectId;
+            },
+            member: async () => (await prisma.buMembership.create({ data: { buId: fx.bu[t].id, userId: await createUser(`authz member ${tag}`), role: 'MAINTAINER' } })).id,
+            user: () => createUser(`authz deletable ${tag}`),
           };
-          const r = await c.build(fx, t, fresh);
+          const r = await c.build(fx, t, h);
           const url = `http://dvt.test${r.url ?? `/api/${c.route}`}`;
           const headers = as(fx.users[p], r.body !== undefined ? { 'Content-Type': 'application/json' } : {});
           const req = new Request(url, { method: c.method, headers, body: r.body !== undefined ? JSON.stringify(r.body) : undefined });

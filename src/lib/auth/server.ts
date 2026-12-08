@@ -7,7 +7,8 @@ import { twoFactor, username } from 'better-auth/plugins';
 import { prisma } from '@/lib/db';
 import { env } from '@/lib/env';
 import { logger } from '@/lib/logger';
-import { auditNow, requestInfo } from '@/lib/repos/audit';
+import { audit, auditNow, requestInfo } from '@/lib/repos/audit';
+import { disabledByEntraSync } from '@/lib/repos/users';
 import { MIN_LOCAL_PASSWORD_LENGTH } from './config';
 import { ALLOWED_AUTH_PATHS, BREAK_GLASS_PATHS, isAllowedAuthPath } from './paths';
 import { recentSignInFailures, SIGN_IN_LOCK_MINUTES, SIGN_IN_MAX_FAILURES } from './rate-limit';
@@ -133,8 +134,12 @@ function buildAuth() {
               where: { id: session.userId },
               select: { status: true, authType: true, entraTenantId: true },
             });
-            if (!user || user.status === 'DISABLED') return false;
+            if (!user) return false;
             if (user.authType === 'ENTRA' && (!tenantId || user.entraTenantId !== tenantId)) return false;
+            if (user.status === 'DISABLED') {
+              // Entra only signs in enabled accounts: one the daily sync disabled comes back now (P2 §3.4).
+              if (user.authType !== 'ENTRA' || !(await reactivateAfterEntraSync(session.userId))) return false;
+            }
             if (user.authType === 'LOCAL' && !env().DVT_BREAKGLASS_ENABLED) return false;
             return;
           },
@@ -276,6 +281,16 @@ async function auditActorEvent(
 }
 
 /** Successful sign-in: INVITED → ACTIVE, lastSignInAt, audit (break-glass is HIGH, P2 §1.5). */
+/** Reactivates a user whose only reason to be disabled was the Entra sync; false otherwise. */
+async function reactivateAfterEntraSync(userId: string): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    if (!(await disabledByEntraSync(tx, userId))) return false;
+    const u = await tx.user.update({ where: { id: userId }, data: { status: 'ACTIVE' }, select: { name: true, email: true } });
+    await audit(tx, { actor: { label: 'system' }, action: 'user.reactivated', target: { type: 'user', id: userId, label: `${u.name} <${u.email}>` }, details: { source: 'Entra sign-in', status: 'ACTIVE' } });
+    return true;
+  });
+}
+
 async function recordSignIn(userId: string, request: ReturnType<typeof requestInfo>, method: string) {
   await prisma.$transaction(async (tx) => {
     const before = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { status: true, authType: true } });
