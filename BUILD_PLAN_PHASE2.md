@@ -17,9 +17,9 @@ Drafted on the `phase-2` branch from `SPEC_PHASE2.md` §12–13 because no Phase
 - **Checkpoint:** migration test on a Phase 1 snapshot (projects in Default BU, history intact); DB rejects a second System Admin of one auth type and a second Owner; all Phase 1 tests pass.
 
 ## P2.2 — Authorization core
-- [ ] `src/lib/authz/permissions.ts` (matrix as data), `can`, `requirePermission`, `ForbiddenError`/`NotFoundError`
-- [ ] `src/lib/authz/member-rules.ts` (P2 §1.4) as pure functions
-- [ ] Effective status + acceptance-rule matching as pure functions (`src/lib/runs/effective-status.ts`)
+- [x] `src/lib/authz/permissions.ts` (matrix as data), `can`, `requirePermission`, `ForbiddenError`/`NotFoundError`
+- [x] `src/lib/authz/member-rules.ts` (P2 §1.4) as pure functions
+- [x] Effective status + acceptance-rule matching as pure functions (`src/lib/runs/effective-status.ts`)
 - **Checkpoint:** unit tests generated from the matrix (every permission × role × scope) and member-rule tests pass.
 
 ## P2.3 — Authentication
