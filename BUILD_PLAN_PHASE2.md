@@ -23,12 +23,12 @@ Drafted on the `phase-2` branch from `SPEC_PHASE2.md` §12–13 because no Phase
 - **Checkpoint:** unit tests generated from the matrix (every permission × role × scope) and member-rule tests pass.
 
 ## P2.3 — Authentication
-- [ ] Better Auth: Microsoft provider (single tenant, `tid` check, `oid` identity), break-glass username/password + TOTP, forced password change, rate limits, DB sessions (idle + absolute, break-glass 1 h)
-- [ ] `getActor` (per-request cache; DISABLED → session deleted)
-- [ ] Test-only auth bypass (`NODE_ENV=test` + `DVT_TEST_AUTH=true`; boot refuses it otherwise)
-- [ ] Remove Basic Auth; proxy requires a session except `/login`, `/login/admin`, `/api/auth/*`, `/api/health`
-- [ ] `/login`, `/login/admin`, `/no-access`; security headers (HSTS, CSP, nosniff, Referrer-Policy, frame-ancestors)
-- [ ] Boot: break-glass account + bootstrap Entra System Admin
+- [x] Better Auth: Microsoft provider (single tenant, `tid` check, `oid` identity), break-glass username/password + TOTP, forced password change, rate limits, DB sessions (idle + absolute, break-glass 1 h)
+- [x] `getActor` (per-request cache; DISABLED → session deleted)
+- [x] Test-only auth bypass (`NODE_ENV=test` + `DVT_TEST_AUTH=true`; boot refuses it otherwise)
+- [x] Remove Basic Auth; proxy requires a session except `/login`, `/login/admin`, `/api/auth/*`, `/api/health`
+- [x] `/login`, `/login/admin`, `/no-access`; security headers (HSTS, CSP, nosniff, Referrer-Policy, frame-ancestors)
+- [x] Boot: break-glass account + bootstrap Entra System Admin
 - **Checkpoint:** unauthenticated → 401/redirect everywhere but the public paths; break-glass sign-in with TOTP works locally; startup guard tests.
 
 ## P2.4 — Enforce on Phase 1 routes and pages

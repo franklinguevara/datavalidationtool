@@ -105,8 +105,16 @@ services:
     environment:
       DATABASE_URL: postgresql://dvt:dvt_app_pw@app-db:5432/dvt
       DVT_ENCRYPTION_KEY: ${DVT_ENCRYPTION_KEY:?set DVT_ENCRYPTION_KEY in .env}
-      DVT_AUTH_USER: ${DVT_AUTH_USER:-admin}
-      DVT_AUTH_PASSWORD: ${DVT_AUTH_PASSWORD:-change-me-locally}
+      # Sign-in (P2 §11): taken from .env. Without ENTRA_* only the break-glass account can sign in,
+      # which production mode refuses, so set a test Entra app registration here (docs/entra-setup.md).
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env}
+      BETTER_AUTH_URL: ${DVT_COMPOSE_URL:-http://localhost:3000}
+      ENTRA_TENANT_ID: ${ENTRA_TENANT_ID:-}
+      ENTRA_CLIENT_ID: ${ENTRA_CLIENT_ID:-}
+      ENTRA_CLIENT_SECRET: ${ENTRA_CLIENT_SECRET:-}
+      DVT_BREAKGLASS_USERNAME: ${DVT_BREAKGLASS_USERNAME:-breakglass}
+      DVT_BREAKGLASS_INITIAL_PASSWORD: ${DVT_BREAKGLASS_INITIAL_PASSWORD:-}
+      DVT_BOOTSTRAP_SYSTEM_ADMIN_OID: ${DVT_BOOTSTRAP_SYSTEM_ADMIN_OID:-}
       DVT_DEFAULT_TIMEZONE: ${DVT_DEFAULT_TIMEZONE:-UTC}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     ports: ["${DVT_PORT:-3000}:3000"]

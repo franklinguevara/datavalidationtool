@@ -1,6 +1,6 @@
 import 'server-only';
 import { z } from 'zod';
-import { authConfigProblem } from './auth';
+import { authConfigProblems } from './auth/config';
 
 const bool = (def: boolean) =>
   z
@@ -32,9 +32,26 @@ export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   DATABASE_URL: z.string({ error: 'DATABASE_URL is required' }).min(1, 'DATABASE_URL is required'),
   DVT_ENCRYPTION_KEY: encryptionKey,
-  DVT_AUTH_USER: z.string().optional(),
-  DVT_AUTH_PASSWORD: z.string().optional(),
-  DVT_AUTH_DISABLED: bool(false),
+  // P2 §11: authentication (checked together by authConfigProblems)
+  BETTER_AUTH_SECRET: z.string().optional(),
+  BETTER_AUTH_URL: z.string().url().optional().or(z.literal('').transform(() => undefined)),
+  ENTRA_TENANT_ID: z.string().optional(),
+  ENTRA_CLIENT_ID: z.string().optional(),
+  ENTRA_CLIENT_SECRET: z.string().optional(),
+  DVT_BREAKGLASS_USERNAME: z.string().optional(),
+  DVT_BREAKGLASS_INITIAL_PASSWORD: z.string().optional(),
+  DVT_BREAKGLASS_ENABLED: bool(true),
+  DVT_BOOTSTRAP_SYSTEM_ADMIN_OID: z
+    .string()
+    .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, 'must be an Entra object ID (GUID)')
+    .optional()
+    .or(z.literal('').transform(() => undefined)),
+  DVT_SESSION_MAX_HOURS: int(12),
+  DVT_SESSION_IDLE_MINUTES: int(60),
+  DVT_ENTRA_SYNC_CRON: z.string().default('15 2 * * *'),
+  DVT_AUDIT_RETENTION_DAYS: int(365),
+  DVT_DELETED_REPORT_RETENTION_DAYS: int(30),
+  DVT_TEST_AUTH: z.string().optional(),
   DVT_PUBLIC_URL: z.string().url().optional().or(z.literal('').transform(() => undefined)),
   DVT_DEFAULT_TIMEZONE: timezone.default('UTC'),
   DVT_WORKER_ENABLED: bool(true),
@@ -57,15 +74,22 @@ export function parseEnv(source: Record<string, string | undefined>): Env {
     const lines = result.error.issues.map((i) => `  - ${i.path.join('.') || '(root)'}: ${i.message}`);
     throw new Error(`Invalid DVT environment configuration:\n${lines.join('\n')}`);
   }
-  // SPEC §9.1 startup guard: production never runs unauthenticated by accident.
+  // P2 §3, §10 startup guard: sign-in must be fully configured; the test bypass never leaves tests.
   const e = result.data;
-  const authProblem = authConfigProblem({
-    user: e.DVT_AUTH_USER || undefined,
-    password: e.DVT_AUTH_PASSWORD || undefined,
-    disabled: e.DVT_AUTH_DISABLED,
-    production: e.NODE_ENV === 'production',
+  const problems = authConfigProblems({
+    nodeEnv: e.NODE_ENV,
+    betterAuthSecret: e.BETTER_AUTH_SECRET || undefined,
+    betterAuthUrl: e.BETTER_AUTH_URL,
+    entraTenantId: e.ENTRA_TENANT_ID || undefined,
+    entraClientId: e.ENTRA_CLIENT_ID || undefined,
+    entraClientSecret: e.ENTRA_CLIENT_SECRET || undefined,
+    breakGlassUsername: e.DVT_BREAKGLASS_USERNAME || undefined,
+    breakGlassInitialPassword: e.DVT_BREAKGLASS_INITIAL_PASSWORD || undefined,
+    testAuth: e.DVT_TEST_AUTH || undefined,
   });
-  if (authProblem) throw new Error(`Invalid DVT environment configuration:\n  - ${authProblem}`);
+  if (problems.length) {
+    throw new Error(`Invalid DVT environment configuration:\n${problems.map((p) => `  - ${p}`).join('\n')}`);
+  }
   return e;
 }
 

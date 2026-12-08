@@ -1,25 +1,29 @@
+import { getSessionCookie } from 'better-auth/cookies';
 import { NextResponse, type NextRequest } from 'next/server';
-import { authMode, authSettingsFromEnv, checkBasicAuth, isPublicPath } from '@/lib/auth';
+import { testAuthEnabled } from '@/lib/auth/config';
+import { isPublicPath } from '@/lib/auth/paths';
 
 /**
- * SPEC §9.1: HTTP Basic Auth on every route except /api/health (D-004: Next 16 "proxy" = middleware).
- * Runs in the Node.js runtime, so env is read per request and node:crypto is available.
+ * P2 §3.5: every page and API route needs a session except /login, /login/admin, /api/auth/*
+ * and /api/health. This is a cheap first gate (cookie present); the session itself, the user's
+ * status and permissions are checked by getActor in each route and page (P2 §4).
+ * Next 16 "proxy" = middleware, Node.js runtime (D-004).
  */
 export function proxy(request: NextRequest) {
-  if (isPublicPath(request.nextUrl.pathname)) return NextResponse.next();
-  const settings = authSettingsFromEnv(process.env);
-  const mode = authMode(settings);
-  if (mode === 'off') return NextResponse.next();
-  if (mode === 'misconfigured') {
-    // The server refuses to boot in this state (instrumentation); this is a second line of defense.
-    return NextResponse.json(
-      { error: { code: 'AUTH_NOT_CONFIGURED', message: 'Authentication is not configured on this server' } },
-      { status: 503 },
-    );
+  const { pathname, search } = request.nextUrl;
+  if (isPublicPath(pathname)) return NextResponse.next();
+  if (getSessionCookie(request)) return NextResponse.next();
+  if (testAuthEnabled() && request.headers.get('x-dvt-test-user')) return NextResponse.next();
+
+  if (pathname.startsWith('/api/')) {
+    return NextResponse.json({ error: { code: 'UNAUTHENTICATED', message: 'Sign in required' } }, { status: 401 });
   }
-  if (checkBasicAuth(request.headers.get('authorization'), settings.user!, settings.password!)) return NextResponse.next();
-  return new NextResponse(JSON.stringify({ error: { code: 'UNAUTHORIZED', message: 'Authentication required' } }), {
-    status: 401,
-    headers: { 'WWW-Authenticate': 'Basic realm="Data Validation Tool", charset="UTF-8"', 'Content-Type': 'application/json' },
-  });
+  const login = new URL('/login', request.url);
+  if (pathname !== '/') login.searchParams.set('next', `${pathname}${search}`);
+  return NextResponse.redirect(login);
 }
+
+export const config = {
+  // Static assets need no session.
+  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
+};

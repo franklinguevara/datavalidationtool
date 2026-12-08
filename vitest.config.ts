@@ -29,6 +29,7 @@ export default defineConfig({
           hookTimeout: 120_000,
           fileParallelism: false,
           setupFiles: ['test/integration/setup.ts'],
+          globalSetup: ['test/integration/global-setup.ts'],
         },
       },
     ],

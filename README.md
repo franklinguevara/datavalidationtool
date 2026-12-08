@@ -56,7 +56,7 @@ docker compose up dvt                          # app DB + DVT container on http:
 
 - Behind a TLS-inspecting proxy (Zscaler), copy its root CA into `docker/certs/` first (`docker/certs/README.md`).
 - The container runs `prisma migrate deploy`, then the server, as non-root user `nextjs`; health check `/api/health`.
-- Compose credentials: Basic Auth `admin` / `change-me-locally` unless `DVT_AUTH_USER` / `DVT_AUTH_PASSWORD` are set
+- Sign-in: Microsoft Entra ID (set `ENTRA_*` in `.env`, docs/entra-setup.md) and the break-glass account at `/login/admin` (`DVT_BREAKGLASS_USERNAME` / `DVT_BREAKGLASS_INITIAL_PASSWORD`, docs/break-glass.md)
   in `.env`. Inside the container the fixtures are reached by service name (`fixture-source-pg:5432`,
   `fixture-target-pg:5432`, `fixture-target-mysql:3306`, SSH `fixture-ssh:2222`), not `localhost`.
 - Stop `npm run dev` first (both use port 3000 and the same app DB), or set `DVT_PORT`.

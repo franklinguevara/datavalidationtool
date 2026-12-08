@@ -2,6 +2,7 @@ import 'server-only';
 import { NextResponse } from 'next/server';
 import type { z } from 'zod';
 import { logger } from '@/lib/logger';
+import { ForbiddenError, NotFoundError, UnauthenticatedError } from '@/lib/authz/errors';
 import { ServiceError } from '@/lib/projects/errors';
 
 /** Route handler failure body (CLAUDE.md conventions, SPEC §12): `{ error: { code, message, details? } }`. */
@@ -69,6 +70,9 @@ export async function handle(fn: () => Promise<Response>): Promise<Response> {
     return await fn();
   } catch (e) {
     if (e instanceof ServiceError) return apiError(e.status, e.code, e.message, e.details);
+    if (e instanceof NotFoundError || e instanceof ForbiddenError || e instanceof UnauthenticatedError) {
+      return apiError(e.status, e.code, e.message);
+    }
     logger.error({ err: e instanceof Error ? e.message : String(e) }, 'unhandled API error');
     return apiError(500, 'INTERNAL_ERROR', 'Something went wrong');
   }

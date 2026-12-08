@@ -14,7 +14,14 @@ export const REDACT_KEYS = [
   'DATABASE_URL',
   'authorization',
   'DVT_ENCRYPTION_KEY',
-  'DVT_AUTH_PASSWORD',
+  'cookie',
+  'secret',
+  'backupCodes',
+  'currentPassword',
+  'newPassword',
+  'BETTER_AUTH_SECRET',
+  'ENTRA_CLIENT_SECRET',
+  'DVT_BREAKGLASS_INITIAL_PASSWORD',
 ];
 
 function redactPaths(keys: string[]): string[] {

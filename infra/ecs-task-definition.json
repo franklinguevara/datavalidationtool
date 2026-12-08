@@ -40,8 +40,24 @@
       "stopTimeout": 120,
       "environment": [
         {
-          "name": "DVT_AUTH_USER",
-          "value": "dvt-admin"
+          "name": "BETTER_AUTH_URL",
+          "value": "https://<DVT_HOSTNAME>"
+        },
+        {
+          "name": "ENTRA_TENANT_ID",
+          "value": "<ENTRA_TENANT_ID>"
+        },
+        {
+          "name": "ENTRA_CLIENT_ID",
+          "value": "<ENTRA_CLIENT_ID>"
+        },
+        {
+          "name": "DVT_BREAKGLASS_USERNAME",
+          "value": "<BREAKGLASS_USERNAME>"
+        },
+        {
+          "name": "DVT_BOOTSTRAP_SYSTEM_ADMIN_OID",
+          "value": "<CIO_ENTRA_OBJECT_ID>"
         },
         {
           "name": "DVT_DEFAULT_TIMEZONE",
@@ -70,8 +86,16 @@
           "valueFrom": "arn:aws:secretsmanager:<REGION>:<ACCOUNT_ID>:secret:dvt/encryption-key-<SUFFIX>"
         },
         {
-          "name": "DVT_AUTH_PASSWORD",
-          "valueFrom": "arn:aws:secretsmanager:<REGION>:<ACCOUNT_ID>:secret:dvt/auth-password-<SUFFIX>"
+          "name": "BETTER_AUTH_SECRET",
+          "valueFrom": "arn:aws:secretsmanager:<REGION>:<ACCOUNT_ID>:secret:dvt/better-auth-secret-<SUFFIX>"
+        },
+        {
+          "name": "ENTRA_CLIENT_SECRET",
+          "valueFrom": "arn:aws:secretsmanager:<REGION>:<ACCOUNT_ID>:secret:dvt/entra-client-secret-<SUFFIX>"
+        },
+        {
+          "name": "DVT_BREAKGLASS_INITIAL_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:<REGION>:<ACCOUNT_ID>:secret:dvt/breakglass-initial-password-<SUFFIX>"
         }
       ],
       "healthCheck": {
