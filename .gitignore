@@ -54,3 +54,6 @@ snowflake.log
 
 # exported images (docker save)
 /dist/
+
+# Windows download metadata
+*:Zone.Identifier

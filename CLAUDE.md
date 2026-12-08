@@ -6,6 +6,7 @@ You are building **DVT**, an internal tool that validates data after a database 
 - `SPEC.md` — what to build. Section numbers (e.g., "SPEC §8.2") are referenced everywhere.
 - `BUILD_PLAN.md` — the order to build it in, with a checkpoint per phase.
 - `examples/` — sample checks files showing the `.sql` format (SPEC §5).
+- **Phase 2 (branch `phase-2`):** `SPEC_PHASE2.md` ("P2 §n") extends SPEC.md and **wins where they differ**. `BUILD_PLAN_PHASE2.md` gives the stages (P2.0–P2.9), `docs/phase2-gap-analysis.md` maps every Phase 1 route/page to its Phase 2 permission.
 
 If SPEC and this file disagree, SPEC wins. If SPEC is ambiguous, pick the simplest option that satisfies the acceptance criteria (SPEC §16), note the decision in `docs/decisions.md`, and keep going — do not stop to ask unless the choice would be hard to undo.
 
@@ -24,7 +25,18 @@ If SPEC and this file disagree, SPEC wins. If SPEC is ambiguous, pick the simple
 - Every connector and SSH tunnel is closed in a `finally` block.
 - One failing check must not abort a run; one failing run must not crash the worker.
 - Keep `src/lib/compare` and `src/lib/sql-parser` free of I/O and framework imports.
-- Check the installed version's docs for Next.js, Prisma and pg-boss APIs — these change between majors.
+- Check the installed version's docs for Next.js, Prisma, pg-boss and Better Auth APIs — these change between majors.
+
+## Authorization hard rules (Phase 2 — the critical path)
+- **Every route handler, page and server action goes through `src/lib/authz`** (`getActor` → `requirePermission`). Hiding a button is never the check.
+- **Resolve the BU and project from the database, never from the client.** Load the run/check result/defect/comment/view/rule/project by ID, read its `buId`/`projectId`, then check. A `buId` in a body is only a *target* to verify against the actor's memberships.
+- **404 for anything outside the actor's reach**; 403 only when they can see it but not do it.
+- Code checks **permissions** (`report:run`), never role names. The matrix in `src/lib/authz/permissions.ts` is the single source of truth (P2 §1.3).
+- Prisma is imported only in `src/lib/repos/**`, `src/lib/jobs/**` and worker/CLI code (ESLint enforced); list queries use actor-scoped repo helpers.
+- **No stage is done until the authorization matrix test covers its routes** (`test/integration/authz-matrix.test.ts`, routes discovered from the filesystem).
+- Every audited action (P2 §6) writes its `AuditEvent` in the same transaction as the change; audit details never contain secrets.
+- The test-only auth bypass works only with `NODE_ENV=test` **and** `DVT_TEST_AUTH=true`; the app refuses to boot otherwise if `DVT_TEST_AUTH` is set.
+- Match Entra users by `oid` + `tid`, never by email.
 
 ## Project layout (target)
 ```
@@ -32,6 +44,9 @@ src/
   app/                      # Next.js routes (UI + /api)
   components/               # UI components (ConnectionForm, ScheduleForm, StatusBadge, DefectTable…)
   lib/
+    authz/                  # P2 §4: permissions matrix, getActor, can, requirePermission, member rules
+    repos/                  # P2 §4: actor-scoped data access (only place routes get data from)
+    audit/                  # P2 §6
     env.ts  logger.ts  crypto.ts  db.ts (Prisma client)
     sql-parser/             # SPEC §5
     compare/                # SPEC §8.2–8.3
@@ -45,6 +60,7 @@ fixtures/                   # seeded source/target DBs + checks + expected.json
 docker/entrypoint.sh
 infra/ecs-task-definition.json
 docs/deploy-aws.md  docs/snowflake-setup.md  docs/decisions.md
+docs/entra-setup.md  docs/roles-and-permissions.md  docs/break-glass.md  docs/data-handling.md   # Phase 2
 ```
 
 ## Commands (create these npm scripts)
@@ -57,6 +73,7 @@ docs/deploy-aws.md  docs/snowflake-setup.md  docs/decisions.md
 | `npm run build` | Production build |
 | `npm run dvt:seed-demo` | Create a demo project pointing at fixtures |
 | `docker compose up -d` | Start app DB + fixture DBs + SSH server |
+| `npm run test:e2e` | Playwright end-to-end tests (Phase 2, test auth bypass) |
 
 ## Conventions
 - TypeScript strict; zod at every API boundary; shared schemas in `src/lib/validation/`.
