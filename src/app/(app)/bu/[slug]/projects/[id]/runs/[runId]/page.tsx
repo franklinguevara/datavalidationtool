@@ -1,37 +1,52 @@
+import { ArrowRight } from 'lucide-react';
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { Suspense } from 'react';
+import { cn } from 'cn';
 import { AutoRefresh } from '@/components/AutoRefresh';
 import { CheckComments } from '@/components/Comments';
-import { DefectReview } from '@/components/DefectReview';
-import { DefectTable, defectTypeLabel } from '@/components/DefectTable';
-import { RunActions } from '@/components/RunActions';
-import { NativeSelect } from '@/components/NativeSelect';
+import { DefectExplorer } from '@/components/defects/DefectExplorer';
+import { defectTypeLabel } from '@/components/defects/values';
+import { DefectTable } from '@/components/DefectTable';
+import { DvtLogo } from '@/components/brand/DvtLogo';
+import { EngineTag } from '@/components/EngineTag';
 import { PrintButton } from '@/components/PrintButton';
-import { Pager } from '@/components/RunsTable';
-import { StatusBadge } from '@/components/StatusBadge';
-import { Button, buttonVariants } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { ExportMenu } from '@/components/report/ExportMenu';
+import { RunActions } from '@/components/RunActions';
+import { Breadcrumbs } from '@/components/shell/Breadcrumbs';
+import { ErrorState } from '@/components/states/ErrorState';
+import { TableSkeleton } from '@/components/states/Skeletons';
+import { byAttention, StatusBadge, StatusIcon, statusMeta } from '@/components/status';
+import { buttonVariants } from '@/components/ui/button';
+import { t } from '@/i18n/en';
 import { DEFECT_TYPES } from '@/lib/compare/types';
 import { connectionTarget, ENGINE_LABELS, formatCount, formatDateTime, formatDuration } from '@/lib/format';
 import { guard, pageActor } from '@/lib/auth/page-guard';
 import { can } from '@/lib/authz/can';
-import { getRun, listDefects } from '@/lib/repos/projects';
+import { getRun, listDefects, type RunDetail } from '@/lib/repos/projects';
 import { authorize, runScope } from '@/lib/repos/scope';
 import type { SnapshotConnection } from '@/lib/runs/snapshot';
-import { defectQuerySchema } from '@/lib/validation/project';
 
 export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: t.report.eyebrow };
 
 const PRINT_DEFECTS = 100;
+/** listDefects returns at most 500 per call; the explorer gets every stored defect of the check. */
+const CHUNK = 500;
 
 const str = (v: string | string[] | undefined) => (typeof v === 'string' ? v : undefined);
 
+type Result = RunDetail['results'][number];
+type Initial = { type?: string; column?: string; q?: string; status?: string };
+
+/** Run report — the most important screen (DESIGN_SPEC §6.4). */
 export default async function RunReportPage({ params, searchParams }: PageProps<'/bu/[slug]/projects/[id]/runs/[runId]'>) {
   const { slug, id, runId } = await params;
   const sp = await searchParams;
   const { actor } = await pageActor();
-  // Scope from the run itself (P2 §4 rule 2); the URL's BU and project must match it.
+  // Scope from the run itself (P2 §4 rule 2); the URL's BU and project must match it. This runs
+  // before any Suspense boundary so out-of-reach runs answer a real 404 (D-080, D-086).
   const scope = await guard(async () => authorize(actor, 'report:read', await runScope(runId)));
   if (scope.projectId !== id || scope.buSlug !== slug) notFound();
   const run = await getRun(scope.runId);
@@ -40,299 +55,417 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
   const tz = run.project.timezone;
   const print = str(sp.print) === '1' && canExport;
 
-  // Selected check: ?check=… or the first failing/erroring one (results are sorted failing first).
-  const selected = run.results.find((r) => r.id === str(sp.check)) ?? run.results.find((r) => r.status !== 'PASS') ?? null;
-  const q = defectQuerySchema.safeParse({ type: str(sp.type), column: str(sp.column), status: str(sp.status), page: str(sp.page) });
-  const filter: { type?: string; column?: string; status?: 'OPEN' | 'ACCEPTED'; page: number } = q.success ? q.data : { page: 1 };
-  // Defects exist for checks that failed when run (their effective status may be ACCEPTED).
-  const defects = !print && selected && selected.rawStatus === 'FAIL' ? await listDefects(run.id, selected.id, filter) : null;
-  const canAccept = can(actor, 'defect:accept', scope);
-  const canComment = can(actor, 'defect:comment', scope);
+  // Failed → couldn't run → accepted → passed (§6.4), then by name.
+  const results = [...run.results].sort((a, b) => byAttention(a.status, b.status) || a.checkName.localeCompare(b.checkName));
+  const selected = results.find((r) => r.id === str(sp.check)) ?? results.find((r) => r.status !== 'PASS') ?? null;
   const canSignOff = can(actor, 'report:signOff', scope);
   // Revoke: the signer, or whoever manages the BU (D-070).
   const canRevoke = Boolean(run.signOff) && canSignOff && (run.signOff?.signedById === actor.user?.id || can(actor, 'member:updateRole', scope));
-  // Print view: every failing/erroring check with its first PRINT_DEFECTS defects.
-  const printDetails = print
-    ? await Promise.all(
-        run.results
-          .filter((r) => r.status !== 'PASS')
-          .map(async (r) => ({ r, defects: r.rawStatus === 'FAIL' ? (await listDefects(run.id, r.id, { pageSize: PRINT_DEFECTS })).defects : [] })),
-      )
-    : [];
 
   const projectPath = `/bu/${slug}/projects/${id}`;
   const base = `${projectPath}/runs/${run.id}`;
-  const checkHref = (checkId: string) => `${base}?check=${checkId}#check-detail`;
-  const pageHref = (page: number) => {
-    const u = new URLSearchParams();
-    if (selected) u.set('check', selected.id);
-    if (filter.type) u.set('type', filter.type);
-    if (filter.column) u.set('column', filter.column);
-    if (filter.status) u.set('status', filter.status);
-    u.set('page', String(page));
-    return `${base}?${u}#check-detail`;
-  };
+  const started = formatDateTime(run.startedAt, tz);
 
   return (
-    <section className="space-y-8">
+    <article className="space-y-8">
       <AutoRefresh active={!print && run.status === 'RUNNING'} />
-      <nav className="text-sm text-muted-foreground print:hidden">
-        <Link href={`/bu/${slug}/projects`} className="underline-offset-4 hover:underline">
-          Projects
-        </Link>{' '}
-        /{' '}
-        <Link href={projectPath} className="underline-offset-4 hover:underline">
-          {run.project.name}
-        </Link>{' '}
-        / Run report
-      </nav>
+      <Breadcrumbs
+        items={[
+          { label: run.project.bu.name, href: `/bu/${slug}/projects` },
+          { label: run.project.name, href: projectPath },
+          { label: started },
+        ]}
+      />
 
-      <header className="space-y-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-semibold">Run report</h1>
-          <StatusBadge status={run.status} className="text-sm" />
-          {run.rawStatus !== run.status ? <span className="text-sm text-muted-foreground">Originally: {run.rawStatus.toLowerCase()}</span> : null}
-        </div>
-        {run.signOff ? (
-          <div role="status" className="rounded-md border border-status-pass/40 bg-status-pass-bg p-3 text-sm text-status-pass">
-            <p className="font-medium">
-              ✓ Signed off by {run.signOff.signedBy} on {formatDateTime(run.signOff.signedAt, tz)}
-            </p>
-            <p className="mt-1 whitespace-pre-wrap">{run.signOff.note}</p>
+      {print ? <PrintHeader project={run.project.name} started={started} /> : null}
+
+      <VerdictBanner run={run} started={started}>
+        {print ? (
+          <div className="flex flex-wrap gap-2 print:hidden">
+            <PrintButton />
+            <Link href={base} className={buttonVariants({ variant: 'outline' })}>
+              {t.report.backToReport}
+            </Link>
           </div>
-        ) : null}
-        {run.statusReason && <p className="text-sm text-muted-foreground">{run.statusReason}</p>}
-        <dl className="grid max-w-3xl grid-cols-[8rem_1fr] gap-x-3 gap-y-1 text-sm">
-          <dt className="text-muted-foreground">Project</dt>
-          <dd>{run.project.name}</dd>
-          <dt className="text-muted-foreground">Trigger</dt>
-          <dd>{run.trigger === 'MANUAL' ? 'Manual' : 'Scheduled'}</dd>
-          <dt className="text-muted-foreground">Started</dt>
-          <dd>{formatDateTime(run.startedAt, tz)}</dd>
-          <dt className="text-muted-foreground">Finished</dt>
-          <dd>{run.status === 'RUNNING' ? 'In progress (refreshing every 5 s)' : formatDateTime(run.finishedAt, tz)}</dd>
-          <dt className="text-muted-foreground">Duration</dt>
-          <dd>{formatDuration(run.durationMs)}</dd>
-          <dt className="text-muted-foreground">Source</dt>
-          <dd>
-            <SnapshotConn c={run.snapshot?.source ?? null} />
-          </dd>
-          <dt className="text-muted-foreground">Target</dt>
-          <dd>
-            <SnapshotConn c={run.snapshot?.target ?? null} />
-          </dd>
-        </dl>
-        <div className="flex flex-wrap gap-3">
-          <Stat label="Checks" value={run.checksTotal} />
-          <Stat label="Passed" value={run.checksPassed} />
-          <Stat label="Failed" value={run.checksFailed} />
-          <Stat label="Errored" value={run.checksErrored} />
-          <Stat label="Defects" value={run.defectsTotal} />
-        </div>
-        <div className="flex flex-wrap gap-2 print:hidden">
-          {print ? (
-            <>
-              <PrintButton />
-              <Link href={base} className={buttonVariants({ variant: 'outline' })}>
-                Back to the interactive report
-              </Link>
-            </>
-          ) : (
-            <>
-              <RunActions
-                runId={run.id}
-                status={run.status}
-                signedOff={Boolean(run.signOff)}
-                canSignOff={canSignOff}
-                canRevoke={canRevoke}
-                canDelete={can(actor, 'report:delete', scope)}
-                afterDelete={projectPath}
-              />
-            </>
-          )}
-          {!print && canExport ? (
-            <>
-              <a href={`/api/runs/${run.id}/defects.csv`} className={buttonVariants({ variant: 'outline' })} download>
-                Download CSV (all defects)
-              </a>
-              <a href={`/api/runs/${run.id}/report.json`} className={buttonVariants({ variant: 'outline' })} download>
-                Download JSON report
-              </a>
-              <Link href={`${base}?print=1`} className={buttonVariants({ variant: 'outline' })}>
-                Print view
-              </Link>
-            </>
-          ) : null}
-        </div>
-        {print && <p className="text-xs text-muted-foreground">Printed {formatDateTime(new Date(), tz)}. Defect lists show the first {PRINT_DEFECTS} per check; the CSV export has all of them.</p>}
-      </header>
-
-      <section className="space-y-3">
-        <h2 className="text-lg font-semibold">Checks</h2>
-        {run.results.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{run.status === 'RUNNING' ? 'No checks have finished yet.' : 'No checks ran.'}</p>
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Check</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="text-right">Source rows</TableHead>
-                <TableHead className="text-right">Target rows</TableHead>
-                <TableHead>Defects</TableHead>
-                <TableHead>Durations (source / target)</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {run.results.map((r) => (
-                <TableRow key={r.id} className={!print && r.id === selected?.id ? 'bg-muted/60' : undefined}>
-                  <TableCell>
-                    {print ? (
-                      <span className="font-mono text-sm">{r.checkName}</span>
-                    ) : (
-                      <Link href={checkHref(r.id)} className="font-mono text-sm underline-offset-4 hover:underline" aria-current={r.id === selected?.id || undefined}>
-                        {r.checkName}
-                      </Link>
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <StatusBadge status={r.status} />
-                  </TableCell>
-                  <TableCell className="text-right text-sm">{formatCount(r.sourceRowCount)}</TableCell>
-                  <TableCell className="text-right text-sm">{formatCount(r.targetRowCount)}</TableCell>
-                  <TableCell className="text-xs">
-                    {r.defectCount === 0
-                      ? '—'
-                      : DEFECT_TYPES.filter((t) => r.defectSummary[t])
-                          .map((t) => `${defectTypeLabel(t)}: ${formatCount(r.defectSummary[t])}`)
-                          .join(' · ')}
-                  </TableCell>
-                  <TableCell className="text-xs whitespace-nowrap">
-                    {formatDuration(r.sourceDurationMs)} / {formatDuration(r.targetDurationMs)}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <div className="flex flex-wrap items-center gap-2">
+            {canExport ? <ExportMenu runId={run.id} printHref={`${base}?print=1`} /> : null}
+            <RunActions
+              runId={run.id}
+              status={run.status}
+              signedOff={Boolean(run.signOff)}
+              canSignOff={canSignOff}
+              canRevoke={canRevoke}
+              canDelete={can(actor, 'report:delete', scope)}
+              afterDelete={projectPath}
+              when={started}
+            />
+          </div>
+        )}
+      </VerdictBanner>
+
+      <Connections source={run.snapshot?.source ?? null} target={run.snapshot?.target ?? null} />
+
+      <section aria-labelledby="checks-heading" className="space-y-3">
+        <div>
+          <h2 id="checks-heading" className="text-lg font-semibold">
+            {t.report.checksHeading}
+          </h2>
+          {!print && results.length > 1 ? <p className="text-sm text-muted-foreground">{t.report.checksCaption}</p> : null}
+        </div>
+        {results.length === 0 ? (
+          <p className="rounded-md border border-dashed bg-surface px-4 py-8 text-center text-sm text-muted-foreground">
+            {run.status === 'RUNNING' ? t.report.noChecksYet : t.report.noChecks}
+          </p>
+        ) : (
+          <CheckSummary results={results} selectedId={print ? null : (selected?.id ?? null)} hrefFor={(checkId) => `${base}?check=${checkId}#check-detail`} linked={!print} />
         )}
       </section>
 
-      {printDetails.map(({ r, defects: list }) => (
+      {print ? (
+        <Suspense fallback={<TableSkeleton />}>
+          <PrintDetails runId={run.id} results={results.filter((r) => r.status !== 'PASS')} />
+          <p className="text-xs text-muted-foreground">{t.report.printed(formatDateTime(new Date(), tz), PRINT_DEFECTS)}</p>
+        </Suspense>
+      ) : selected ? (
+        <section id="check-detail" aria-labelledby="check-detail-heading" className="scroll-mt-20 space-y-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 id="check-detail-heading" className="font-mono text-lg font-semibold">
+              {selected.checkName}
+            </h2>
+            <StatusBadge status={selected.status} />
+            {selected.rawStatus !== selected.status ? <span className="text-sm text-muted-foreground">{t.report.originally(statusMeta(selected.rawStatus).label)}</span> : null}
+          </div>
+          <CheckDetail
+            runId={run.id}
+            result={selected}
+            canAccept={can(actor, 'defect:accept', scope)}
+            canComment={can(actor, 'defect:comment', scope)}
+            finished={run.status !== 'RUNNING'}
+            initial={{ type: str(sp.type), column: str(sp.column), q: str(sp.q), status: str(sp.status) }}
+          />
+        </section>
+      ) : null}
+    </article>
+  );
+}
+
+function verdictText(run: RunDetail): { heading: string; summary: string } {
+  const accepted = run.results.reduce((n, r) => n + (r.defectsAccepted ?? 0), 0);
+  const total = run.checksTotal ?? run.results.length;
+  const v = t.report.verdict;
+  switch (run.status) {
+    case 'PASSED':
+      return { heading: v.PASSED, summary: t.report.summaryPassed(total) };
+    case 'PASSED_WITH_EXCEPTIONS':
+      return { heading: v.PASSED_WITH_EXCEPTIONS, summary: t.report.summary(run.defectsTotal ?? 0, accepted) };
+    case 'FAILED':
+      return { heading: v.FAILED(run.checksFailed ?? 0, total), summary: t.report.summary(run.defectsTotal ?? 0, accepted) };
+    case 'ERROR':
+      return { heading: v.ERROR(run.checksErrored || total, total), summary: t.report.summaryErrored };
+    case 'RUNNING':
+      return { heading: v.RUNNING, summary: t.report.progress(run.results.length, total) };
+    case 'SKIPPED':
+      return { heading: v.SKIPPED, summary: run.statusReason ?? t.report.summarySkipped };
+  }
+}
+
+const BORDER: Record<string, string> = {
+  pass: 'border-l-status-pass',
+  fail: 'border-l-status-fail',
+  error: 'border-l-status-error',
+  running: 'border-l-status-running',
+  accepted: 'border-l-status-accepted',
+  skipped: 'border-l-status-skipped',
+};
+
+/** §6.4 verdict banner: big status, one-sentence outcome, run facts, sign-off, actions. */
+function VerdictBanner({ run, started, children }: { run: RunDetail; started: string; children: React.ReactNode }) {
+  const m = statusMeta(run.status);
+  const { heading, summary } = verdictText(run);
+  const total = run.checksTotal ?? run.results.length;
+  const pct = total ? Math.round((run.results.length / total) * 100) : 0;
+  return (
+    <section aria-labelledby="verdict" className={cn('overflow-hidden rounded-lg border border-l-4 bg-surface', BORDER[m.tone])}>
+      <div className="flex flex-col gap-6 p-6 lg:flex-row lg:items-start lg:justify-between">
+        <div className="flex min-w-0 gap-4">
+          <span className={cn('flex size-12 shrink-0 items-center justify-center rounded-full', m.bg)}>
+            <StatusIcon status={run.status} size={28} />
+          </span>
+          <div className="min-w-0 space-y-1">
+            <p className="text-sm font-medium text-muted-foreground">
+              {t.report.title(run.project.name)} · <span className={m.text}>{m.label}</span>
+              {run.rawStatus !== run.status ? <span> · {t.report.originally(statusMeta(run.rawStatus).label)}</span> : null}
+            </p>
+            <h1 id="verdict" className="text-2xl font-semibold text-balance">
+              {heading}
+            </h1>
+            <p className="text-muted-foreground">{summary}</p>
+          </div>
+        </div>
+        <div className="shrink-0">{children}</div>
+      </div>
+      {run.status === 'RUNNING' ? (
+        <div className="px-6 pb-4">
+          <div
+            role="progressbar"
+            aria-label={t.report.progress(run.results.length, total)}
+            aria-valuemin={0}
+            aria-valuemax={total}
+            aria-valuenow={run.results.length}
+            className="relative h-2 overflow-hidden rounded-full bg-status-running-bg"
+          >
+            <div className="h-full rounded-full bg-status-running transition-[width] duration-300" style={{ width: `${Math.max(pct, 4)}%` }} />
+          </div>
+          <p className="mt-2 text-xs text-muted-foreground" aria-live="polite">
+            {t.report.refreshing}
+          </p>
+        </div>
+      ) : null}
+      {run.statusReason && run.status === 'ERROR' && !run.checksErrored ? (
+        // The run failed before any check (e.g. a connection); errored checks explain themselves below.
+        <div className="px-6 pb-4">
+          <ErrorState title={run.statusReason} />
+        </div>
+      ) : null}
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-3 border-t bg-surface-sunken/60 px-6 py-4 text-sm sm:grid-cols-4">
+        <Fact label={t.report.started}>{started}</Fact>
+        <Fact label={t.report.duration}>{run.status === 'RUNNING' ? statusMeta('RUNNING').label : formatDuration(run.durationMs)}</Fact>
+        <Fact label={t.report.trigger}>{run.trigger === 'MANUAL' ? t.report.manual : t.report.scheduled}</Fact>
+        <Fact label={t.report.signOff}>
+          {run.signOff ? (
+            <span className="text-status-pass">{t.report.signedOff(run.signOff.signedBy.replace(/\s*<.*>$/, ''), formatDateTime(run.signOff.signedAt, run.project.timezone))}</span>
+          ) : (
+            t.report.notSignedOff
+          )}
+        </Fact>
+      </dl>
+      {run.signOff?.note ? <p className="border-t px-6 py-3 text-sm whitespace-pre-wrap">“{run.signOff.note}”</p> : null}
+      <dl className="grid grid-cols-3 divide-x border-t text-center sm:grid-cols-5">
+        <Count label={t.report.checksHeading} value={run.checksTotal} />
+        <Count label={statusMeta('PASS').label} value={run.checksPassed} tone="text-status-pass" />
+        <Count label={statusMeta('FAIL').label} value={run.checksFailed} tone="text-status-fail" />
+        <Count label={statusMeta('ERROR').label} value={run.checksErrored} tone="text-status-error" />
+        <Count label={t.report.col.defects} value={run.defectsTotal} />
+      </dl>
+    </section>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
+      <dd className="mt-0.5 truncate">{children}</dd>
+    </div>
+  );
+}
+
+function Count({ label, value, tone }: { label: string; value: number | null; tone?: string }) {
+  return (
+    <div className="px-3 py-3">
+      <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
+      <dd className={cn('text-xl font-semibold tabular-nums', value ? tone : undefined)}>{formatCount(value)}</dd>
+    </div>
+  );
+}
+
+function Connections({ source, target }: { source: SnapshotConnection | null; target: SnapshotConnection | null }) {
+  const card = (label: string, c: SnapshotConnection | null) => (
+    <div className="min-w-0 flex-1 rounded-md border bg-surface px-4 py-3">
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
+      {c ? (
+        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <EngineTag engine={c.engine} />
+          <span className="truncate font-medium">{c.label}</span>
+          <span className="sr-only">{ENGINE_LABELS[c.engine] ?? c.engine}</span>
+          <span className="truncate font-mono text-xs text-muted-foreground">
+            {connectionTarget(c)}
+            {c.connectionType === 'SSH_TUNNEL' && c.sshHost ? ` · ${t.report.viaSsh(c.sshHost)}` : ''}
+          </span>
+        </div>
+      ) : (
+        <p className="mt-1">{t.common.none}</p>
+      )}
+    </div>
+  );
+  return (
+    <div className="flex flex-col items-stretch gap-2 md:flex-row md:items-center">
+      {card(t.report.source, source)}
+      <ArrowRight className="mx-auto size-5 shrink-0 rotate-90 text-subtle-foreground md:rotate-0" aria-hidden />
+      {card(t.report.target, target)}
+    </div>
+  );
+}
+
+/** §6.4 check summary: failing first; each row links to its detail on the same page. */
+function CheckSummary({ results, selectedId, hrefFor, linked }: { results: Result[]; selectedId: string | null; hrefFor: (id: string) => string; linked: boolean }) {
+  const c = t.report.col;
+  return (
+    <div className="overflow-x-auto rounded-md border bg-surface">
+      <table className="w-full min-w-[44rem] text-sm">
+        <thead className="bg-surface-sunken text-left text-xs text-muted-foreground">
+          <tr>
+            <th scope="col" className="px-4 py-2.5 font-semibold">{c.check}</th>
+            <th scope="col" className="px-4 py-2.5 font-semibold">{c.status}</th>
+            <th scope="col" className="px-4 py-2.5 text-right font-semibold">{c.sourceRows}</th>
+            <th scope="col" className="px-4 py-2.5 text-right font-semibold">{c.targetRows}</th>
+            <th scope="col" className="px-4 py-2.5 font-semibold">{c.defects}</th>
+            <th scope="col" className="px-4 py-2.5 text-right font-semibold">{c.duration}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {results.map((r) => {
+            const active = r.id === selectedId;
+            const rowMismatch = r.sourceRowCount !== null && r.targetRowCount !== null && r.sourceRowCount !== r.targetRowCount;
+            return (
+              <tr key={r.id} className={cn('border-t', active ? 'bg-brand-tint' : 'hover:bg-surface-sunken/60')}>
+                <th scope="row" className="relative px-4 py-2.5 text-left font-normal">
+                  {active ? <span aria-hidden className="absolute inset-y-1.5 left-0 w-1 rounded-r-sm bg-brand" /> : null}
+                  {linked ? (
+                    <Link href={hrefFor(r.id)} aria-current={active || undefined} className="font-mono text-sm font-medium text-brand hover:underline">
+                      {r.checkName}
+                    </Link>
+                  ) : (
+                    <span className="font-mono text-sm">{r.checkName}</span>
+                  )}
+                </th>
+                <td className="px-4 py-2.5">
+                  <StatusBadge status={r.status} />
+                </td>
+                <td className="px-4 py-2.5 text-right tabular-nums">{formatCount(r.sourceRowCount)}</td>
+                <td className={cn('px-4 py-2.5 text-right tabular-nums', rowMismatch && 'font-semibold text-status-fail')}>{formatCount(r.targetRowCount)}</td>
+                <td className="px-4 py-2.5">
+                  {r.defectCount === 0 ? (
+                    <span className="text-muted-foreground">{t.common.none}</span>
+                  ) : (
+                    <ul className="flex flex-wrap gap-1.5">
+                      {DEFECT_TYPES.filter((ty) => r.defectSummary[ty]).map((ty) => (
+                        <li key={ty} className="rounded-sm bg-surface-sunken px-1.5 py-0.5 text-xs whitespace-nowrap">
+                          {defectTypeLabel(ty)} <span className="font-semibold tabular-nums">{formatCount(r.defectSummary[ty])}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </td>
+                <td className="px-4 py-2.5 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+                  {r.sourceDurationMs === null && r.targetDurationMs === null ? t.common.none : formatDuration(Math.max(r.sourceDurationMs ?? 0, r.targetDurationMs ?? 0))}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function CheckDetail({ runId, result, canAccept, canComment, finished, initial }: { runId: string; result: Result; canAccept: boolean; canComment: boolean; finished: boolean; initial: Initial }) {
+  if (result.rawStatus === 'ERROR') {
+    const side = t.report.errorSide[(result.errorSide ?? 'COMPARE') as keyof typeof t.report.errorSide] ?? t.report.errorSide.COMPARE;
+    return (
+      <>
+        <ErrorState title={t.report.errorTitle(side)} detail={result.errorMessage}>
+          <p>{plainError(result.errorMessage)}</p>
+          <p className="mt-1 text-muted-foreground">{t.report.errorHint}</p>
+        </ErrorState>
+        <CheckComments checkResultId={result.id} checkName={result.checkName} canComment={canComment} />
+      </>
+    );
+  }
+  if (result.rawStatus === 'PASS') {
+    return (
+      <>
+        <p className="flex items-center gap-2 text-sm">
+          <StatusIcon status="PASS" />
+          {t.report.checkPassed}
+        </p>
+        <CheckComments checkResultId={result.id} checkName={result.checkName} canComment={canComment} />
+      </>
+    );
+  }
+  return (
+    <>
+      {result.status === 'ACCEPTED' ? (
+        <p className="flex items-center gap-2 text-sm">
+          <StatusIcon status="ACCEPTED" />
+          {t.report.checkAccepted(result.defectsAccepted ?? 0)}
+        </p>
+      ) : null}
+      {result.defectsStored < result.defectCount ? (
+        <p role="status" className="rounded-md border border-status-error/40 bg-status-error-bg px-4 py-3 text-sm text-foreground">
+          {t.defects.capped(result.defectsStored, result.defectCount)}
+        </p>
+      ) : null}
+      <Suspense fallback={<TableSkeleton rows={8} columns={7} />}>
+        <DefectsLoader runId={runId} result={result} canAccept={canAccept} canComment={canComment} finished={finished} initial={initial} />
+      </Suspense>
+    </>
+  );
+}
+
+async function DefectsLoader(props: { runId: string; result: Result; canAccept: boolean; canComment: boolean; finished: boolean; initial: Initial }) {
+  const { runId, result } = props;
+  const defects: Awaited<ReturnType<typeof listDefects>>['defects'] = [];
+  for (let page = 1; ; page++) {
+    const r = await listDefects(runId, result.id, { page, pageSize: CHUNK });
+    defects.push(...r.defects);
+    if (r.defects.length < CHUNK || defects.length >= r.total) break;
+  }
+  return (
+    <DefectExplorer
+      runId={runId}
+      checkResultId={result.id}
+      checkName={result.checkName}
+      defects={defects}
+      canAccept={props.canAccept}
+      canComment={props.canComment}
+      finished={props.finished}
+      initial={props.initial}
+    />
+  );
+}
+
+async function PrintDetails({ runId, results }: { runId: string; results: Result[] }) {
+  const details = await Promise.all(results.map(async (r) => ({ r, defects: r.rawStatus === 'FAIL' ? (await listDefects(runId, r.id, { pageSize: PRINT_DEFECTS })).defects : [] })));
+  return (
+    <>
+      {details.map(({ r, defects }) => (
         <section key={r.id} className="space-y-2 break-inside-avoid-page">
           <h2 className="flex items-center gap-3 text-base font-semibold">
             <span className="font-mono">{r.checkName}</span> <StatusBadge status={r.status} />
           </h2>
           {r.rawStatus === 'ERROR' ? (
-            <p className="text-sm whitespace-pre-wrap">{r.errorMessage ?? 'Unknown error'}</p>
+            <p className="text-sm whitespace-pre-wrap">{r.errorMessage ?? t.common.none}</p>
           ) : (
             <>
-              <p className="text-xs text-muted-foreground">
-                {list.length < r.defectCount
-                  ? `Showing first ${formatCount(list.length)} of ${formatCount(r.defectCount)} defects.`
-                  : `${formatCount(r.defectCount)} defects.`}
-              </p>
-              <DefectTable defects={list} />
+              {defects.length < r.defectCount ? <p className="text-xs text-muted-foreground">{t.report.firstDefects(defects.length, r.defectCount)}</p> : null}
+              <DefectTable defects={defects} />
             </>
           )}
         </section>
       ))}
-
-      {!print && selected && (
-        <section id="check-detail" className="scroll-mt-4 space-y-3">
-          <h2 className="flex items-center gap-3 text-lg font-semibold">
-            <span className="font-mono">{selected.checkName}</span> <StatusBadge status={selected.status} />
-          </h2>
-          {selected.status === 'ERROR' && (
-            <div role="alert" className="rounded-md border border-status-error/40 bg-status-error-bg p-3 text-sm text-status-error">
-              {selected.errorSide && <p className="font-medium">Error on the {selected.errorSide === 'SOURCE' ? 'source' : selected.errorSide === 'TARGET' ? 'target' : 'comparison'} side</p>}
-              <p className="whitespace-pre-wrap">{selected.errorMessage ?? 'Unknown error'}</p>
-            </div>
-          )}
-          {selected.status === 'PASS' && <p className="text-sm text-status-pass">✓ Source and target results match.</p>}
-          {selected.status === 'ACCEPTED' && <p className="text-sm text-status-accepted">≈ Every defect of this check is accepted ({formatCount(selected.defectsAccepted)}).</p>}
-          {!defects && <CheckComments checkResultId={selected.id} checkName={selected.checkName} canComment={canComment} />}
-          {defects && (
-            <>
-              {selected.defectsStored < selected.defectCount && (
-                <p role="status" className="rounded-md border border-status-error/40 bg-status-error-bg p-2 text-sm text-status-error">
-                  Showing first {formatCount(selected.defectsStored)} of {formatCount(selected.defectCount)} defects.
-                </p>
-              )}
-              <form method="get" action={`${base}#check-detail`} className="flex flex-wrap items-end gap-3">
-                <input type="hidden" name="check" value={selected.id} />
-                <div className="space-y-1">
-                  <label htmlFor="defect-type" className="text-xs font-medium">
-                    Type
-                  </label>
-                  <NativeSelect id="defect-type" name="type" defaultValue={filter.type ?? ''} className="w-52">
-                    <option value="">All types</option>
-                    {DEFECT_TYPES.filter((t) => selected.defectSummary[t]).map((t) => (
-                      <option key={t} value={t}>
-                        {defectTypeLabel(t)} ({formatCount(selected.defectSummary[t])})
-                      </option>
-                    ))}
-                  </NativeSelect>
-                </div>
-                <div className="space-y-1">
-                  <label htmlFor="defect-column" className="text-xs font-medium">
-                    Column
-                  </label>
-                  <Input id="defect-column" name="column" defaultValue={filter.column ?? ''} placeholder="Column name contains…" className="w-56" />
-                </div>
-                <div className="space-y-1">
-                  <label htmlFor="defect-status" className="text-xs font-medium">
-                    Status
-                  </label>
-                  <NativeSelect id="defect-status" name="status" defaultValue={filter.status ?? ''} className="w-36">
-                    <option value="">Open and accepted</option>
-                    <option value="OPEN">Open</option>
-                    <option value="ACCEPTED">Accepted</option>
-                  </NativeSelect>
-                </div>
-                <Button type="submit" variant="outline">
-                  Filter
-                </Button>
-                {(filter.type || filter.column || filter.status) && (
-                  <Link href={checkHref(selected.id)} className="pb-1.5 text-sm underline">
-                    Clear filters
-                  </Link>
-                )}
-              </form>
-              <p className="text-xs text-muted-foreground">{formatCount(defects.total)} matching defects</p>
-              <DefectReview
-                runId={run.id}
-                checkResultId={selected.id}
-                checkName={selected.checkName}
-                defects={defects.defects}
-                typeFilter={filter.type ?? null}
-                canAccept={canAccept}
-                canComment={canComment}
-                finished={run.status !== 'RUNNING'}
-              />
-              <Pager page={defects.page} pageSize={defects.pageSize} total={defects.total} href={pageHref} />
-            </>
-          )}
-        </section>
-      )}
-    </section>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: number | null }) {
-  return (
-    <div className="min-w-24 rounded-lg border px-3 py-2">
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="text-xl font-semibold">{formatCount(value)}</p>
-    </div>
-  );
-}
-
-function SnapshotConn({ c }: { c: SnapshotConnection | null }) {
-  if (!c) return <>—</>;
-  return (
-    <>
-      {c.label} · {ENGINE_LABELS[c.engine] ?? c.engine} · <span className="font-mono text-xs">{connectionTarget(c)}</span>
-      {c.connectionType === 'SSH_TUNNEL' && <> · via SSH {c.sshHost}</>}
     </>
   );
+}
+
+/** §4.3 print header: blue DVT wordmark, report title, project, run time with timezone. */
+function PrintHeader({ project, started }: { project: string; started: string }) {
+  return (
+    <header className="flex items-end justify-between gap-6 border-b pb-4">
+      <DvtLogo size={32} tone="onLight" />
+      <div className="text-right text-sm">
+        <p className="font-semibold">{t.report.title(project)}</p>
+        <p className="text-muted-foreground">{started}</p>
+      </div>
+    </header>
+  );
+}
+
+/** Run engine messages read "connection failed: target: Connection refused: …"; lead with the plain part. */
+function plainError(message: string | null): string {
+  if (!message) return t.common.none;
+  const parts = message.split(/:\s+/);
+  const plain = parts.length > 2 ? parts.slice(2).join(': ') : message;
+  return plain.charAt(0).toUpperCase() + plain.slice(1);
 }

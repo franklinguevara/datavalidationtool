@@ -173,3 +173,9 @@ export async function transferOwner(actor: Actor, buId: string, person: Person, 
     });
   });
 }
+
+/** Display name of a BU the caller already authorized (breadcrumbs, page titles). */
+export async function buDisplayName(buId: string): Promise<string> {
+  const b = await prisma.businessUnit.findUnique({ where: { id: buId }, select: { name: true } });
+  return b?.name ?? '';
+}

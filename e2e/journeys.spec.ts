@@ -53,9 +53,9 @@ test('Owner adds a Maintainer and a Reader; the Reader sees only their project, 
 
   await rp.goto(`/bu/${bu.slug}/projects/${ledger}`);
   await expect(rp.getByRole('button', { name: 'Run now' })).toHaveCount(0);
-  await rp.getByRole('link', { name: 'Report' }).first().click();
-  await expect(rp.getByRole('heading', { name: 'Run report' })).toBeVisible();
-  await expect(rp.getByRole('button', { name: /Accept selected/ })).toHaveCount(0);
+  await rp.getByRole('link', { name: /^View report from/ }).first().click();
+  await expect(rp.getByRole('heading', { level: 1, name: /found differences/ })).toBeVisible();
+  await expect(rp.getByRole('checkbox', { name: 'Select all shown defects' })).toHaveCount(0);
   await expect(rp.getByRole('button', { name: /Sign off/ })).toHaveCount(0);
 
   const comment = `Reader note ${Date.now()}`;
@@ -64,7 +64,8 @@ test('Owner adds a Maintainer and a Reader; the Reader sees only their project, 
   await expect(rp.getByText(comment)).toBeVisible();
 
   const download = rp.waitForEvent('download');
-  await rp.getByRole('link', { name: 'Download CSV (all defects)' }).click();
+  await rp.getByRole('button', { name: 'Export' }).click();
+  await rp.getByRole('menuitem', { name: 'Download CSV (all defects)' }).click();
   expect((await download).suggestedFilename()).toMatch(/\.csv$/);
 
   // The API agrees with the UI.
@@ -87,16 +88,16 @@ test('Maintainer accepts all defects with a rule: the run passes with exceptions
   const ctx = await actAs(browser, maintainer);
   const page = await ctx.newPage();
   await page.goto(`/bu/${bu.slug}/projects/${revenue}/runs/${first.id}`);
-  await page.getByRole('checkbox', { name: 'Select all defects on this page' }).check();
-  await page.getByRole('button', { name: /Accept selected/ }).click();
+  await page.getByRole('checkbox', { name: 'Select all shown defects' }).check();
+  await page.getByRole('button', { name: /^Accept \d+ defects?$/ }).click();
   await page.getByLabel('Reason (at least 10 characters)').fill('Rounding difference agreed with Finance');
   await page.getByRole('checkbox', { name: 'Also accept in future runs' }).check();
   await page.getByRole('button', { name: 'Accept', exact: true }).click();
   await expect(page.getByText('Passed with exceptions').first()).toBeVisible();
-  await expect(page.getByText('Originally: failed')).toBeVisible();
+  await expect(page.getByText('Originally: failed').first()).toBeVisible();
 
   await page.goto(`/bu/${bu.slug}/projects/${revenue}`);
-  await expect(page.getByRole('heading', { name: /Accepted differences \(1\)/ })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /Accepted differences\s*1/ })).toBeVisible();
   await page.getByRole('button', { name: 'Run now' }).click();
   await expect.poll(async () => (await call<{ runs: { id: string }[] }>(request, maintainer, 'GET', `/api/projects/${revenue}/runs`)).runs.length).toBe(2);
   const second = await waitForRun(request, maintainer, revenue);
@@ -146,9 +147,10 @@ test('Deleting a report removes it from lists; the System Admin restores it', as
   const ctx = await actAs(browser, maintainer);
   const page = await ctx.newPage();
   await page.goto(`/bu/${bu.slug}/projects/${payroll}/runs/${run.id}`);
-  await page.getByRole('button', { name: 'Delete report' }).click();
-  await page.getByRole('textbox').last().fill('delete');
-  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Delete report' }).click();
+  await page.getByLabel('Type delete to confirm').fill('delete');
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete report' }).click();
   await expect(page).toHaveURL(new RegExp(`/bu/${bu.slug}/projects/${payroll}$`));
   expect(await count()).toBe(0);
   expect((await page.goto(`/bu/${bu.slug}/projects/${payroll}/runs/${run.id}`))?.status()).toBe(404);

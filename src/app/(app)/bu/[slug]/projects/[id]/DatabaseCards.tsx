@@ -1,5 +1,6 @@
 'use client';
 
+import { ArrowRight, CheckCircle2, Pencil, XCircle } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
@@ -11,8 +12,11 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import type { ParseSummary, SqlFileValue } from '@/lib/api-types';
 import { api, detailLines } from '@/lib/client-api';
 import { savedSecretsFromDto, stateFromDto, toConnectionPayload, validateConnectionForm, type ConnectionFormState } from '@/lib/connection-form';
-import { connectionTarget, ENGINE_LABELS, formatDateTime } from '@/lib/format';
+import { connectionTarget, formatDateTime } from '@/lib/format';
 import type { ConnectionDto } from '@/lib/projects/dto';
+import { t } from '@/i18n/en';
+
+const D = t.project.db;
 
 interface Props {
   projectId: string;
@@ -26,43 +30,55 @@ interface Props {
 export function DatabaseCards({ projectId, timezone, connections, checkCounts, oracleEnabled }: Props) {
   const [editing, setEditing] = useState<'SOURCE' | 'TARGET' | null>(null);
   return (
-    <div className="grid gap-4 md:grid-cols-2">
-      {(['SOURCE', 'TARGET'] as const).map((role) => {
+    <div className="grid items-stretch gap-3 md:grid-cols-[1fr_auto_1fr]">
+      {(['SOURCE', 'TARGET'] as const).map((role, i) => {
         const c = connections[role];
         if (!c) return null;
         const count = role === 'TARGET' && c.usesSourceFile ? checkCounts.SOURCE : (checkCounts[role] ?? 0);
+        const roleLabel = role === 'SOURCE' ? D.source : D.target;
         return (
-          <button
-            key={role}
-            type="button"
-            onClick={() => setEditing(role)}
-            className="rounded-xl border bg-card p-4 text-left shadow-xs transition-colors hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
-            aria-label={`Edit ${role === 'SOURCE' ? 'source' : 'target'} database ${c.label}`}
-          >
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{role === 'SOURCE' ? 'Source' : 'Target'}</p>
-              <span className="text-xs text-muted-foreground underline">Edit</span>
-            </div>
-            <p className="mt-1 flex items-center gap-2 text-base font-medium">
-              <EngineTag engine={c.engine} /> {c.label}
-            </p>
-            <dl className="mt-3 grid grid-cols-[7rem_1fr] gap-x-2 gap-y-1 text-sm">
-              <dt className="text-muted-foreground">Engine</dt>
-              <dd>{ENGINE_LABELS[c.engine]}</dd>
-              <dt className="text-muted-foreground">{c.engine === 'SNOWFLAKE' ? 'Account / DB' : 'Host / DB'}</dt>
-              <dd className="truncate font-mono text-xs leading-5">{connectionTarget(c)}</dd>
-              <dt className="text-muted-foreground">Connection</dt>
-              <dd>{c.connectionType === 'SSH_TUNNEL' ? `SSH tunnel via ${c.ssh?.host ?? '?'}` : 'Direct'}</dd>
-              <dt className="text-muted-foreground">Last test</dt>
-              <dd className={c.lastTestOk === null ? 'text-muted-foreground' : c.lastTestOk ? 'text-status-pass' : 'text-status-fail'}>
-                {c.lastTestOk === null ? 'Not tested' : `${c.lastTestOk ? '✓ OK' : '✕ Failed'} · ${formatDateTime(c.lastTestedAt, timezone)}`}
-              </dd>
-              <dt className="text-muted-foreground">Queries file</dt>
-              <dd>
-                {c.usesSourceFile ? 'Same file as source' : (c.sqlFileName ?? '—')} · {count} check{count === 1 ? '' : 's'}
-              </dd>
-            </dl>
-          </button>
+          <div key={role} className="contents">
+            {i === 1 ? <ArrowRight className="hidden size-5 self-center text-muted-foreground md:block" aria-hidden /> : null}
+            <button
+              type="button"
+              onClick={() => setEditing(role)}
+              className="group rounded-md border bg-surface p-4 text-left transition-colors hover:border-brand hover:bg-brand-tint/30"
+              aria-label={D.edit(roleLabel.toLowerCase(), c.label)}
+            >
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{roleLabel}</p>
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-brand">
+                  <Pencil className="size-3.5" aria-hidden />
+                  {D.editLabel}
+                </span>
+              </div>
+              <p className="mt-1 flex items-center gap-2 text-base font-semibold">
+                <EngineTag engine={c.engine} /> {c.label}
+              </p>
+              <dl className="mt-3 grid grid-cols-[8rem_1fr] gap-x-2 gap-y-1.5 text-sm">
+                <dt className="text-muted-foreground">{c.engine === 'SNOWFLAKE' ? D.account : D.host}</dt>
+                <dd className="truncate font-mono text-xs leading-5">{connectionTarget(c)}</dd>
+                <dt className="text-muted-foreground">{D.connection}</dt>
+                <dd>{c.connectionType === 'SSH_TUNNEL' ? D.ssh(c.ssh?.host ?? '?') : D.direct}</dd>
+                <dt className="text-muted-foreground">{D.lastTest}</dt>
+                <dd>
+                  {c.lastTestOk === null ? (
+                    <span className="text-muted-foreground">{D.notTested}</span>
+                  ) : (
+                    <span className={`inline-flex items-center gap-1 ${c.lastTestOk ? 'text-status-pass' : 'text-status-fail'}`}>
+                      {c.lastTestOk ? <CheckCircle2 className="size-4" aria-hidden /> : <XCircle className="size-4" aria-hidden />}
+                      {c.lastTestOk ? D.connected : D.failed}
+                      <span className="text-muted-foreground">· {formatDateTime(c.lastTestedAt, timezone)}</span>
+                    </span>
+                  )}
+                </dd>
+                <dt className="text-muted-foreground">{D.checksFile}</dt>
+                <dd>
+                  {c.usesSourceFile ? D.sameAsSource : (c.sqlFileName ?? t.common.none)} · {D.checks(count)}
+                </dd>
+              </dl>
+            </button>
+          </div>
         );
       })}
       <Sheet open={editing !== null} onOpenChange={(o) => !o && setEditing(null)}>

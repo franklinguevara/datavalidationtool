@@ -16,6 +16,7 @@ export interface Demo {
   broken: string;
   brokenRun: string;
   running: string;
+  runningRun: string;
   view: string;
 }
 
@@ -46,10 +47,11 @@ export async function seedDemo(request: APIRequestContext): Promise<Demo> {
   });
   const brokenRun = (await runAndWait(request, maintainer, broken)).id;
   const running = await createProject(request, maintainer, bu.id, 'Inventory sync', ['orders_by_month']);
-  await sql(`INSERT INTO "Run" (id, "projectId", trigger, status, "rawStatus", snapshot, "startedAt") VALUES ($1, $2, 'MANUAL', 'RUNNING', 'RUNNING', '{}', now())`, [randomUUID(), running]);
+  const runningRun = randomUUID();
+  await sql(`INSERT INTO "Run" (id, "projectId", trigger, status, "rawStatus", snapshot, "startedAt", "checksTotal") VALUES ($1, $2, 'MANUAL', 'RUNNING', 'RUNNING', '{}', now(), 12)`, [runningRun, running]);
 
   await call(request, owner, 'POST', `/api/bus/${bu.id}/members`, { entraOid: PEOPLE.reader.oid, role: 'READER', projectIds: [failing] });
   const reader = await userIdByOid(PEOPLE.reader.oid);
   const view = (await call<{ id: string }>(request, maintainer, 'POST', `/api/bus/${bu.id}/views`, { name: 'Weekly status', description: 'All Finance projects, last 7 days', definition: { projectIds: 'ALL', timeRange: { kind: 'relative', last: '7d' } } })).id;
-  return { sys, owner, maintainer, reader, bu, emptyBu, failing, failingRun, passing, passingRun, broken, brokenRun, running, view };
+  return { sys, owner, maintainer, reader, bu, emptyBu, failing, failingRun, passing, passingRun, broken, brokenRun, running, runningRun, view };
 }

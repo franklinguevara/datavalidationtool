@@ -63,13 +63,23 @@ test('capture', async ({ browser, request }) => {
   await shot(m, '33-run-report-couldnt-run', `${proj(d.broken)}/runs/${d.brokenRun}`);
   await shot(m, '34-run-report-print', `${proj(d.failing)}/runs/${d.failingRun}?print=1`);
   await m.goto(`${proj(d.failing)}/runs/${d.failingRun}`, { waitUntil: 'networkidle' });
-  const selectAll = m.getByRole('checkbox', { name: 'Select all defects on this page' });
+  const selectAll = m.getByRole('checkbox', { name: 'Select all shown defects' });
   if (await selectAll.count()) {
     await selectAll.check();
-    await m.getByRole('button', { name: /Accept selected/ }).click();
+    await shot(m, '36-run-report-bulk-bar');
+    await m.getByRole('button', { name: /^Accept \d+ defects?$/ }).click();
     await shot(m, '35-run-report-accept-dialog');
     await m.keyboard.press('Escape');
+    await selectAll.uncheck();
   }
+  const details = m.getByRole('button', { name: 'Open defect details' });
+  if (await details.count()) {
+    await details.first().click();
+    await m.waitForTimeout(400);
+    await shot(m, '37-run-report-defect-panel');
+    await m.keyboard.press('Escape');
+  }
+  await shot(m, '38-run-report-running', `${proj(d.running)}/runs/${d.runningRun}`);
   await shot(m, '40-new-project', `${bu}/projects/new`);
   await shot(m, '50-saved-views', `${bu}/views`);
   await shot(m, '51-saved-view', `${bu}/views/${d.view}`);

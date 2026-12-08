@@ -31,7 +31,15 @@ function setCollapsed(v: boolean) {
 }
 
 /** The nav links, shared by the desktop sidebar and the mobile sheet. */
-export function NavLinks({ access, collapsed = false, onNavigate }: { access: NavAccess; collapsed?: boolean; onNavigate?: () => void }) {
+export function NavLinks({
+  access,
+  collapsed = false,
+  onNavigate,
+}: {
+  access: NavAccess;
+  collapsed?: boolean;
+  onNavigate?: () => void;
+}) {
   const pathname = usePathname();
   const sections = navSections(buSlugFrom(pathname), access);
   return (
@@ -42,7 +50,9 @@ export function NavLinks({ access, collapsed = false, onNavigate }: { access: Na
             collapsed ? (
               <div className="mx-3 border-t" aria-hidden />
             ) : (
-              <p className="px-3 pb-1 text-xs font-semibold tracking-wide text-subtle-foreground uppercase">{section.label}</p>
+              <p className="px-3 pb-1 text-xs font-semibold tracking-wide text-subtle-foreground uppercase">
+                {section.label}
+              </p>
             )
           ) : null}
           {section.items.map((item) => {
@@ -60,8 +70,14 @@ export function NavLinks({ access, collapsed = false, onNavigate }: { access: Na
                   collapsed && 'justify-center px-0',
                 )}
               >
-                {active ? <span aria-hidden className="absolute inset-y-1.5 left-0 w-1 rounded-r-sm bg-brand" /> : null}
-                <item.Icon className={cn('size-5 shrink-0', active && 'text-brand')} strokeWidth={1.75} aria-hidden />
+                {active ? (
+                  <span aria-hidden className="absolute inset-y-1.5 left-0 w-1 rounded-r-sm bg-brand" />
+                ) : null}
+                <item.Icon
+                  className={cn('size-5 shrink-0', active && 'text-brand')}
+                  strokeWidth={1.75}
+                  aria-hidden
+                />
                 <span className={cn(collapsed && 'sr-only')}>{item.label}</span>
               </Link>
             );
@@ -76,24 +92,38 @@ export function NavLinks({ access, collapsed = false, onNavigate }: { access: Na
 export function Sidebar({ access }: { access: NavAccess }) {
   const collapsed = useSyncExternalStore(subscribe, readCollapsed, () => false);
   return (
-    <nav
-      aria-label={t.shell.mainNav}
+    <div
       className={cn(
-        'sticky top-16 hidden h-[calc(100dvh-4rem)] shrink-0 flex-col justify-between border-r bg-surface py-4 transition-[width] duration-200 md:flex print:hidden',
-        collapsed ? 'w-16 px-2' : 'w-60 px-3',
+        'hidden shrink-0 border-r bg-surface transition-[width] duration-200 md:block print:hidden',
+        collapsed ? 'w-16' : 'w-60',
       )}
     >
-      <NavLinks access={access} collapsed={collapsed} />
-      <button
-        type="button"
-        onClick={() => setCollapsed(!collapsed)}
-        aria-label={collapsed ? t.shell.expandNav : t.shell.collapseNav}
-        title={collapsed ? t.shell.expandNav : t.shell.collapseNav}
-        className={cn('flex h-9 items-center gap-3 rounded-md px-3 text-sm text-muted-foreground hover:bg-surface-sunken hover:text-foreground', collapsed && 'justify-center px-0')}
+      <nav
+        aria-label={t.shell.mainNav}
+        className={cn(
+          'sticky top-16 flex h-[calc(100dvh-4rem)] flex-col justify-between py-4',
+          collapsed ? 'px-2' : 'px-3',
+        )}
       >
-        {collapsed ? <PanelLeftOpen className="size-5" strokeWidth={1.75} aria-hidden /> : <PanelLeftClose className="size-5" strokeWidth={1.75} aria-hidden />}
-        <span className={cn(collapsed && 'sr-only')}>{t.shell.collapseNav}</span>
-      </button>
-    </nav>
+        <NavLinks access={access} collapsed={collapsed} />
+        <button
+          type="button"
+          onClick={() => setCollapsed(!collapsed)}
+          aria-label={collapsed ? t.shell.expandNav : t.shell.collapseNav}
+          title={collapsed ? t.shell.expandNav : t.shell.collapseNav}
+          className={cn(
+            'flex h-9 items-center gap-3 rounded-md px-3 text-sm text-muted-foreground hover:bg-surface-sunken hover:text-foreground',
+            collapsed && 'justify-center px-0',
+          )}
+        >
+          {collapsed ? (
+            <PanelLeftOpen className="size-5" strokeWidth={1.75} aria-hidden />
+          ) : (
+            <PanelLeftClose className="size-5" strokeWidth={1.75} aria-hidden />
+          )}
+          <span className={cn(collapsed && 'sr-only')}>{t.shell.collapseNav}</span>
+        </button>
+      </nav>
+    </div>
   );
 }

@@ -452,6 +452,36 @@ export async function listProjects(scope: { buId: string; projectIds: ReadonlySe
 }
 export type ProjectListItem = Awaited<ReturnType<typeof listProjects>>[number];
 
+/**
+ * Presentation-only extras for the projects home (DESIGN_SPEC §6.1): the last 10 run statuses per
+ * project, open defects of each latest run, and runs started in the last 24 h. Read-only; callers
+ * pass only project IDs they already resolved for the actor (listProjects scope).
+ */
+export async function projectsHomeStats(projectIds: string[], now: Date = new Date()) {
+  if (!projectIds.length) return { recent: new Map<string, { id: string; status: string }[]>(), openDefects: new Map<string, number>(), runsLast24h: 0 };
+  const [recentLists, runsLast24h] = await Promise.all([
+    Promise.all(
+      projectIds.map((projectId) =>
+        prisma.run.findMany({
+          where: { projectId, deletedAt: null },
+          orderBy: { startedAt: 'desc' },
+          take: 10,
+          select: { id: true, status: true },
+        }),
+      ),
+    ),
+    prisma.run.count({ where: { projectId: { in: projectIds }, deletedAt: null, startedAt: { gte: new Date(now.getTime() - 86_400_000) } } }),
+  ]);
+  const recent = new Map(projectIds.map((id, i) => [id, recentLists[i].map((r) => ({ id: r.id, status: r.status as string }))]));
+  const latest = recentLists.map((l) => l[0]?.id).filter((x): x is string => Boolean(x));
+  const sums = latest.length
+    ? await prisma.checkResult.groupBy({ by: ['runId'], where: { runId: { in: latest } }, _sum: { defectCount: true, defectsAccepted: true } })
+    : [];
+  const byRun = new Map(sums.map((r) => [r.runId, (r._sum.defectCount ?? 0) - (r._sum.defectsAccepted ?? 0)]));
+  const openDefects = new Map(projectIds.map((id, i) => [id, byRun.get(recentLists[i][0]?.id ?? '') ?? 0]));
+  return { recent, openDefects, runsLast24h };
+}
+
 export async function getProjectDetail(id: string) {
   const p = await prisma.project.findUnique({
     where: { id },
@@ -677,4 +707,25 @@ export async function listDefects(
 /** Saved connection row (with encrypted secrets) for "Test connection" with blank-keeps-stored secrets. */
 export function storedConnection(projectId: string, role: 'SOURCE' | 'TARGET') {
   return prisma.connection.findUnique({ where: { projectId_role: { projectId, role } } });
+}
+
+/**
+ * Header facts for the project overview (DESIGN_SPEC §6.3): the latest run's effective status and
+ * live progress, and how many runs a delete would remove. Callers pass an authorized project ID.
+ */
+export async function projectOverviewFacts(projectId: string) {
+  const [latest, runCount] = await Promise.all([
+    prisma.run.findFirst({
+      where: { projectId, deletedAt: null },
+      orderBy: { startedAt: 'desc' },
+      select: { id: true, status: true, checksTotal: true, checksPassed: true, checksFailed: true, checksErrored: true },
+    }),
+    prisma.run.count({ where: { projectId, deletedAt: null } }),
+  ]);
+  return {
+    latest: latest
+      ? { id: latest.id, status: latest.status as string, total: latest.checksTotal ?? 0, done: (latest.checksPassed ?? 0) + (latest.checksFailed ?? 0) + (latest.checksErrored ?? 0) }
+      : null,
+    runCount,
+  };
 }

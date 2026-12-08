@@ -28,6 +28,27 @@ export function formatDateTime(iso: string | Date | null | undefined, timeZone: 
   }
 }
 
+/** "5 min ago", "in 3 h" for lists (§6.7); show formatDateTime on hover/focus next to it. */
+export function formatRelative(iso: string | Date | null | undefined, now: Date = new Date()): string {
+  if (!iso) return '—';
+  const d = typeof iso === 'string' ? new Date(iso) : iso;
+  const diff = d.getTime() - now.getTime();
+  const abs = Math.abs(diff);
+  const min = Math.floor(abs / 60_000);
+  const h = Math.floor(abs / 3_600_000);
+  const days = Math.floor(abs / 86_400_000);
+  if (diff <= 0) {
+    if (min < 1) return 'just now';
+    if (min < 60) return `${min} min ago`;
+    if (h < 24) return `${h} h ago`;
+    return `${days} ${days === 1 ? 'day' : 'days'} ago`;
+  }
+  const mins = Math.max(1, Math.round(abs / 60_000));
+  if (mins < 60) return `in ${mins} min`;
+  if (h < 24) return `in ${h} h`;
+  return `in ${days} ${days === 1 ? 'day' : 'days'}`;
+}
+
 export function formatDuration(ms: number | null | undefined): string {
   if (ms === null || ms === undefined) return '—';
   if (ms < 1000) return `${ms} ms`;

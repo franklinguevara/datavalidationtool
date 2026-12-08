@@ -1,5 +1,8 @@
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Delta, DiffValue, defectTypeLabel, pairs } from '@/components/defects/values';
+import { t } from '@/i18n/en';
 import { formatCount } from '@/lib/format';
+
+export { defectTypeLabel };
 
 export interface DefectRow {
   id: string;
@@ -15,70 +18,50 @@ export interface DefectRow {
   acceptanceReason?: string | null;
 }
 
-const TYPE_LABELS: Record<string, string> = {
-  SCHEMA_MISMATCH: 'Schema mismatch',
-  ROW_COUNT_MISMATCH: 'Row count mismatch',
-  MISSING_IN_TARGET: 'Missing in target',
-  MISSING_IN_SOURCE: 'Missing in source',
-  VALUE_MISMATCH: 'Value mismatch',
-  DUPLICATE_KEY: 'Duplicate key',
-};
-export const defectTypeLabel = (t: string) => TYPE_LABELS[t] ?? t;
-
-function Value({ v }: { v: string | null }) {
-  if (v === null) return <span className="text-muted-foreground italic">NULL</span>;
-  if (v === '') return <span className="text-muted-foreground italic">(empty)</span>;
-  return <span className="break-all whitespace-pre-wrap">{v}</span>;
-}
-
-/** `{a: 1, b: 'x'}` → "a=1, b=x" (key columns, or the full row for keyless MISSING_* defects). */
-function pairs(o: unknown): string | null {
-  if (!o || typeof o !== 'object') return null;
-  return Object.entries(o as Record<string, unknown>)
-    .map(([k, v]) => `${k}=${v === null ? 'NULL' : String(v)}`)
-    .join(', ');
-}
-
+/** Static defect table for the print view (§4.3); the interactive report uses DefectExplorer. */
 export function DefectTable({ defects }: { defects: DefectRow[] }) {
-  if (!defects.length) return <p className="text-sm text-muted-foreground">No defects match the filters.</p>;
+  if (!defects.length) return <p className="text-sm text-muted-foreground">{t.defects.noMatch}</p>;
+  const c = t.defects.col;
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead>Type</TableHead>
-          <TableHead>Key</TableHead>
-          <TableHead>Column</TableHead>
-          <TableHead>Source value</TableHead>
-          <TableHead>Target value</TableHead>
-          <TableHead className="text-right">Count</TableHead>
-          <TableHead>Status</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
+    <table className="w-full border-collapse text-xs">
+      <thead>
+        <tr className="border-b-2 text-left">
+          <th scope="col" className="py-1.5 pr-3 font-semibold">{c.type}</th>
+          <th scope="col" className="py-1.5 pr-3 font-semibold">{c.key}</th>
+          <th scope="col" className="py-1.5 pr-3 font-semibold">{c.column}</th>
+          <th scope="col" className="py-1.5 pr-3 font-semibold">{c.source}</th>
+          <th scope="col" className="py-1.5 pr-3 font-semibold">{c.target}</th>
+          <th scope="col" className="py-1.5 pr-3 font-semibold">{c.difference}</th>
+          <th scope="col" className="py-1.5 pr-3 text-right font-semibold">{c.count}</th>
+          <th scope="col" className="py-1.5 font-semibold">{c.status}</th>
+        </tr>
+      </thead>
+      <tbody>
         {defects.map((d) => {
           const key = pairs(d.key);
           const row = pairs(d.row);
           return (
-            <TableRow key={d.id} className="align-top">
-              <TableCell className="text-xs whitespace-nowrap">{defectTypeLabel(d.type)}</TableCell>
-              <TableCell className="max-w-xs font-mono text-xs break-all whitespace-normal">
-                {key ?? (row ? <span title="Full row">row: {row}</span> : '—')}
-              </TableCell>
-              <TableCell className="font-mono text-xs">{d.column ?? '—'}</TableCell>
-              <TableCell className="max-w-xs font-mono text-xs whitespace-normal">
-                <Value v={d.sourceValue} />
-              </TableCell>
-              <TableCell className="max-w-xs font-mono text-xs whitespace-normal">
-                <Value v={d.targetValue} />
-              </TableCell>
-              <TableCell className="text-right text-xs">{formatCount(d.count)}</TableCell>
-              <TableCell className="text-xs">
-                {d.status === 'ACCEPTED' ? `Accepted${d.acceptanceReason ? `: ${d.acceptanceReason}` : ''}` : d.status === 'OPEN' ? 'Open' : '—'}
-              </TableCell>
-            </TableRow>
+            <tr key={d.id} className="break-inside-avoid border-b align-top">
+              <td className="py-1.5 pr-3 whitespace-nowrap">{defectTypeLabel(d.type)}</td>
+              <td className="max-w-48 py-1.5 pr-3 font-mono break-all">{key ?? (row ? `${t.defects.fullRow}: ${row}` : t.common.none)}</td>
+              <td className="py-1.5 pr-3 font-mono">{d.column ?? t.common.none}</td>
+              <td className="max-w-48 py-1.5 pr-3 font-mono">
+                <DiffValue side="source" source={d.sourceValue} target={d.targetValue} />
+              </td>
+              <td className="max-w-48 py-1.5 pr-3 font-mono">
+                <DiffValue side="target" source={d.sourceValue} target={d.targetValue} />
+              </td>
+              <td className="py-1.5 pr-3">
+                <Delta type={d.type} source={d.sourceValue} target={d.targetValue} />
+              </td>
+              <td className="py-1.5 pr-3 text-right tabular-nums">{formatCount(d.count)}</td>
+              <td className="py-1.5">
+                {d.status === 'ACCEPTED' ? `${t.defects.accepted}${d.acceptanceReason ? `: ${d.acceptanceReason}` : ''}` : d.status === 'OPEN' ? t.defects.open : t.common.none}
+              </td>
+            </tr>
           );
         })}
-      </TableBody>
-    </Table>
+      </tbody>
+    </table>
   );
 }
