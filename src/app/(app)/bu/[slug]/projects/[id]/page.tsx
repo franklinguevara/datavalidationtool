@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { AutoRefresh } from '@/components/AutoRefresh';
-import { Pager, RunsTable } from '@/components/RunsTable';
+import { RunsHistory } from '@/components/RunsHistory';
+import { Pager } from '@/components/RunsTable';
 import { IssueList } from '@/components/SqlFilePicker';
 import { oracleEnabled } from '@/lib/connectors/oracle';
 import { formatDateTime } from '@/lib/format';
@@ -9,12 +10,14 @@ import { guard, pageActor } from '@/lib/auth/page-guard';
 import { can } from '@/lib/authz/can';
 import { getProjectDetail, listRuns, readerProjectView } from '@/lib/repos/projects';
 import { projectReaders } from '@/lib/repos/members';
+import { listRules } from '@/lib/repos/reports';
 import { authorize, projectScope } from '@/lib/repos/scope';
 import { pageParam } from '@/lib/validation/project';
 import { ChecksTable } from './ChecksTable';
 import { DatabaseCards } from './DatabaseCards';
 import { ProjectHeader } from './ProjectHeader';
 import { ReadOnlyProject } from './ReadOnlyProject';
+import { AcceptedDifferences } from './AcceptedDifferences';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,6 +39,7 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
   }
   const { SOURCE: source, TARGET: target } = project.connections;
   const readers = can(actor, 'member:read', scope) ? await projectReaders(project.id) : null;
+  const rules = await listRules(project.id);
 
   const allErrors = [
     ...project.parse.source.errors.map((e) => ({ ...e, side: 'SOURCE' as const })),
@@ -95,6 +99,11 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
         <ChecksTable projectId={project.id} checks={project.checks} sourceLabel={source?.label ?? 'Source'} targetLabel={target?.label ?? 'Target'} />
       </section>
 
+      <section className="space-y-3">
+        <h2 className="text-lg font-semibold">Accepted differences ({rules.length})</h2>
+        <AcceptedDifferences projectId={project.id} rules={rules} canManage={can(actor, 'defect:accept', scope)} />
+      </section>
+
       {readers ? (
         <section className="space-y-2">
           <div className="flex items-baseline justify-between">
@@ -126,7 +135,7 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
         </div>
         {runs ? (
           <>
-            <RunsTable basePath={projectPath} runs={runs.runs} timezone={project.timezone} />
+            <RunsHistory basePath={projectPath} runs={runs.runs} timezone={project.timezone} canDelete={can(actor, 'report:delete', scope)} />
             <Pager page={runs.page} pageSize={runs.pageSize} total={runs.total} href={(p) => `${projectPath}?page=${p}`} />
           </>
         ) : null}

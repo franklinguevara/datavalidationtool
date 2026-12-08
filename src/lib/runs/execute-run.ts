@@ -1,4 +1,5 @@
 import 'server-only';
+import { effectiveCheckStatus, effectiveRunStatus, matchingRule } from './effective-status';
 import { audit, SYSTEM_AUDIT } from '@/lib/repos/audit';
 import type { Prisma } from '@/generated/prisma/client';
 import { connectionFromRecord } from '@/lib/connections';
@@ -37,14 +38,30 @@ async function openLane(
   return { ok: false, side: 'TARGET', message: `target: ${msg((t as PromiseRejectedResult).reason)}` };
 }
 
-/** Persists one check result and its (capped) defects immediately, so the report fills in live. */
-async function persistOutcome(runId: string, o: CheckOutcome): Promise<void> {
+type Rule = Awaited<ReturnType<typeof loadRules>>[number];
+
+/** Enabled acceptance rules of the project, oldest first (P2 §5.2: applied to new runs). */
+function loadRules(projectId: string) {
+  return prisma.acceptanceRule.findMany({ where: { projectId, enabled: true }, orderBy: { createdAt: 'asc' } });
+}
+
+/**
+ * Persists one check result and its (capped) defects immediately, so the report fills in live.
+ * Defects matching an active acceptance rule are stored ACCEPTED with the rule's reason; the check's
+ * effective status follows (P2 §5.2).
+ */
+async function persistOutcome(runId: string, o: CheckOutcome, rules: readonly Rule[] = []): Promise<void> {
+  const now = new Date();
+  const ruleFor = o.defects.map((d) => (rules.length ? matchingRule(rules, o.checkName, d, now) : null));
+  const defectsAccepted = ruleFor.filter(Boolean).length;
+  const status = effectiveCheckStatus({ rawStatus: o.status, defectCount: o.defectCount, defectsStored: o.defects.length, defectsAccepted });
   const cr = await prisma.checkResult.create({
     data: {
       runId,
       checkName: o.checkName,
-      status: o.status,
+      status,
       rawStatus: o.status,
+      defectsAccepted,
       errorSide: o.errorSide,
       errorMessage: o.errorMessage,
       sourceRowCount: o.sourceRowCount,
@@ -59,8 +76,11 @@ async function persistOutcome(runId: string, o: CheckOutcome): Promise<void> {
   });
   for (let i = 0; i < o.defects.length; i += DEFECT_BATCH) {
     await prisma.defect.createMany({
-      data: o.defects.slice(i, i + DEFECT_BATCH).map((d) => ({
+      data: o.defects.slice(i, i + DEFECT_BATCH).map((d, j) => ({
         checkResultId: cr.id,
+        ...(ruleFor[i + j]
+          ? { status: 'ACCEPTED' as const, acceptedByRuleId: ruleFor[i + j]!.id, acceptedAt: now, acceptanceReason: ruleFor[i + j]!.reason }
+          : {}),
         type: d.type,
         key: (d.key ?? undefined) as Prisma.InputJsonValue | undefined,
         column: d.column,
@@ -91,22 +111,24 @@ async function finalize(
 ): Promise<void> {
   const results = await prisma.checkResult.findMany({
     where: { runId },
-    select: { status: true, defectCount: true },
+    select: { status: true, rawStatus: true, defectCount: true },
   });
+  // Counters and the raw status come from what the checks found; the effective status applies acceptance rules.
   const counts = {
-    passed: results.filter((r) => r.status === 'PASS').length,
-    failed: results.filter((r) => r.status === 'FAIL').length,
-    errored: results.filter((r) => r.status === 'ERROR').length,
+    passed: results.filter((r) => r.rawStatus === 'PASS').length,
+    failed: results.filter((r) => r.rawStatus === 'FAIL').length,
+    errored: results.filter((r) => r.rawStatus === 'ERROR').length,
   };
   const finishedAt = new Date();
-  const status = statusReason ? 'ERROR' : runStatusFrom(counts);
+  const rawStatus = statusReason ? 'ERROR' : runStatusFrom(counts);
+  const status = effectiveRunStatus(rawStatus, results.map((r) => r.status));
   const defectsTotal = results.reduce((n, r) => n + r.defectCount, 0);
   await prisma.$transaction(async (tx) => {
     await tx.run.update({
       where: { id: runId },
       data: {
         status,
-        rawStatus: status,
+        rawStatus,
         statusReason: statusReason ?? (results.length === 0 ? 'No enabled checks to run' : null),
         finishedAt,
         durationMs: finishedAt.getTime() - startedAt.getTime(),
@@ -125,6 +147,7 @@ async function finalize(
       details: {
         trigger,
         status,
+        rawStatus,
         checksPassed: counts.passed,
         checksFailed: counts.failed,
         checksErrored: counts.errored,
@@ -151,6 +174,10 @@ export async function executeRun(runId: string): Promise<void> {
   const projectLog = log.child({ projectId: run.projectId });
   const snapshot = run.snapshot as unknown as RunSnapshot;
   const checks: SnapshotCheck[] = snapshot.checks ?? [];
+  const rules = await loadRules(run.projectId).catch((err) => {
+    log.error({ err: msg(err) }, 'could not load acceptance rules; defects stay open');
+    return [];
+  });
   const e = env();
   let lane: Lane | null = null;
   let statusReason: string | null = null;
@@ -219,7 +246,7 @@ export async function executeRun(runId: string): Promise<void> {
         'check finished',
       );
       try {
-        await persistOutcome(run.id, outcome);
+        await persistOutcome(run.id, outcome, rules);
       } catch (err) {
         projectLog.error({ checkName: check.name, err: msg(err) }, 'could not persist check result');
       }

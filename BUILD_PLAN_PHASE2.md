@@ -54,10 +54,10 @@ Drafted on the `phase-2` branch from `SPEC_PHASE2.md` §12–13 because no Phase
 - **Checkpoint:** member-rule integration tests; Entra sync with mocked Graph; matrix rows.
 
 ## P2.7 — Reports: annotate and delete
-- [ ] Accept/unaccept (bulk, reason), acceptance rules (+ applied to new runs), effective status
-- [ ] Comments (threads, 15-min edit window), sign-off (+ revoke)
-- [ ] Soft delete, bulk delete, restore (System Admin), purge job
-- [ ] Report UI and exports updated
+- [x] Accept/unaccept (bulk, reason), acceptance rules (+ applied to new runs), effective status
+- [x] Comments (threads, 15-min edit window), sign-off (+ revoke)
+- [x] Soft delete, bulk delete, restore (System Admin), purge job
+- [x] Report UI and exports updated
 - **Checkpoint:** integration tests for each; matrix rows; audit events.
 
 ## P2.8 — Saved views

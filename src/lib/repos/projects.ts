@@ -543,6 +543,8 @@ export async function listRuns(projectId: string, page = 1) {
         checksFailed: true,
         checksErrored: true,
         defectsTotal: true,
+        rawStatus: true,
+        signOff: { select: { revokedAt: true } },
       },
     }),
   ]);
@@ -550,7 +552,12 @@ export async function listRuns(projectId: string, page = 1) {
     page: Math.max(1, page),
     pageSize: RUNS_PAGE_SIZE,
     total,
-    runs: runs.map((r) => ({ ...r, startedAt: r.startedAt.toISOString(), finishedAt: r.finishedAt?.toISOString() ?? null })),
+    runs: runs.map(({ signOff, ...r }) => ({
+      ...r,
+      signedOff: Boolean(signOff && !signOff.revokedAt),
+      startedAt: r.startedAt.toISOString(),
+      finishedAt: r.finishedAt?.toISOString() ?? null,
+    })),
   };
 }
 export type RunListItem = Awaited<ReturnType<typeof listRuns>>['runs'][number];
@@ -564,15 +571,21 @@ export async function getRun(runId: string) {
     include: {
       project: { select: { id: true, name: true, timezone: true, bu: { select: { id: true, slug: true, name: true } } } },
       results: true,
+      signOff: true,
     },
   });
   if (!run || run.deletedAt) return null;
+  const s = run.signOff && !run.signOff.revokedAt ? run.signOff : null;
+  const signer = s ? await prisma.user.findUnique({ where: { id: s.signedById }, select: { name: true, email: true } }) : null;
   const results = [...run.results].sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.checkName.localeCompare(b.checkName));
   return {
     id: run.id,
     project: run.project,
     trigger: run.trigger,
     status: run.status,
+    rawStatus: run.rawStatus,
+    triggeredByUserId: run.triggeredByUserId,
+    signOff: s ? { signedById: s.signedById, signedBy: signer ? `${signer.name} <${signer.email}>` : 'Deleted user', signedAt: s.signedAt.toISOString(), note: s.note } : null,
     statusReason: run.statusReason,
     startedAt: run.startedAt.toISOString(),
     finishedAt: run.finishedAt?.toISOString() ?? null,
@@ -587,6 +600,8 @@ export async function getRun(runId: string) {
       id: r.id,
       checkName: r.checkName,
       status: r.status,
+      rawStatus: r.rawStatus,
+      defectsAccepted: r.defectsAccepted,
       errorSide: r.errorSide,
       errorMessage: r.errorMessage,
       sourceRowCount: r.sourceRowCount,
@@ -606,7 +621,7 @@ export const DEFECTS_PAGE_SIZE = 50;
 export async function listDefects(
   runId: string,
   checkResultId: string,
-  filter: { type?: string; column?: string; page?: number; pageSize?: number },
+  filter: { type?: string; column?: string; status?: 'OPEN' | 'ACCEPTED'; page?: number; pageSize?: number },
 ) {
   const cr = await prisma.checkResult.findFirst({ where: { id: checkResultId, runId }, select: { id: true } });
   if (!cr) throw notFound('Check result');
@@ -614,6 +629,7 @@ export async function listDefects(
     checkResultId,
     ...(filter.type ? { type: filter.type } : {}),
     ...(filter.column ? { column: { contains: filter.column, mode: 'insensitive' } } : {}),
+    ...(filter.status ? { status: filter.status } : {}),
   };
   const page = Math.max(1, filter.page ?? 1);
   const pageSize = Math.min(500, Math.max(1, filter.pageSize ?? DEFECTS_PAGE_SIZE));
@@ -624,10 +640,38 @@ export async function listDefects(
       orderBy: { id: 'asc' },
       skip: (page - 1) * pageSize,
       take: pageSize,
-      select: { id: true, type: true, key: true, column: true, sourceValue: true, targetValue: true, count: true, row: true },
+      select: {
+        id: true,
+        type: true,
+        key: true,
+        column: true,
+        sourceValue: true,
+        targetValue: true,
+        count: true,
+        row: true,
+        status: true,
+        acceptedById: true,
+        acceptedAt: true,
+        acceptanceReason: true,
+        acceptedByRuleId: true,
+        _count: { select: { comments: { where: { deletedAt: null } } } },
+      },
     }),
   ]);
-  return { page, pageSize, total, defects };
+  const acceptors = new Map(
+    (await prisma.user.findMany({ where: { id: { in: [...new Set(defects.map((d) => d.acceptedById).filter((x): x is string => Boolean(x)))] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]),
+  );
+  return {
+    page,
+    pageSize,
+    total,
+    defects: defects.map(({ _count, acceptedById, acceptedAt, ...d }) => ({
+      ...d,
+      acceptedBy: d.acceptedByRuleId ? 'Acceptance rule' : acceptedById ? (acceptors.get(acceptedById) ?? 'Deleted user') : null,
+      acceptedAt: acceptedAt?.toISOString() ?? null,
+      comments: _count.comments,
+    })),
+  };
 }
 
 /** Saved connection row (with encrypted secrets) for "Test connection" with blank-keeps-stored secrets. */

@@ -10,6 +10,9 @@ export interface DefectRow {
   targetValue: string | null;
   count: number;
   row: unknown;
+  /** Phase 2: shown when present (print view). */
+  status?: 'OPEN' | 'ACCEPTED';
+  acceptanceReason?: string | null;
 }
 
 const TYPE_LABELS: Record<string, string> = {
@@ -48,6 +51,7 @@ export function DefectTable({ defects }: { defects: DefectRow[] }) {
           <TableHead>Source value</TableHead>
           <TableHead>Target value</TableHead>
           <TableHead className="text-right">Count</TableHead>
+          <TableHead>Status</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -68,6 +72,9 @@ export function DefectTable({ defects }: { defects: DefectRow[] }) {
                 <Value v={d.targetValue} />
               </TableCell>
               <TableCell className="text-right text-xs">{formatCount(d.count)}</TableCell>
+              <TableCell className="text-xs">
+                {d.status === 'ACCEPTED' ? `Accepted${d.acceptanceReason ? `: ${d.acceptanceReason}` : ''}` : d.status === 'OPEN' ? 'Open' : '—'}
+              </TableCell>
             </TableRow>
           );
         })}

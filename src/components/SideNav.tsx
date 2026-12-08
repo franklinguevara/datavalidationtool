@@ -30,6 +30,7 @@ export function SideNav({ auditBus, memberBus, systemAdmin }: { auditBus: string
           {item('/admin/bus', 'Business units')}
           {item('/admin/users', 'Users')}
           {item('/admin/system-admins', 'System admins')}
+          {item('/admin/deleted-reports', 'Deleted reports')}
           {item('/admin/audit', 'Audit log (all)')}
           <Link href="/admin" aria-current={pathname === '/admin' ? 'page' : undefined} className={cn('block rounded px-2 py-1 text-sm font-medium hover:bg-muted', pathname === '/admin' && 'bg-muted')}>
             Settings and status

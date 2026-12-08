@@ -68,6 +68,16 @@ interface Helpers {
   member: () => Promise<string>;
   /** A new active user with no memberships. */
   user: () => Promise<string>;
+  /** A new finished run in the target project (FAILED, one check result). */
+  run: () => Promise<string>;
+  /** A new run signed off by the calling persona (a System Admin for anonymous callers). */
+  signedRun: () => Promise<string>;
+  /** A new soft-deleted run in the target project. */
+  deletedRun: () => Promise<string>;
+  /** A new acceptance rule in the target project. */
+  rule: () => Promise<string>;
+  /** A new comment by the calling persona on the target check result. */
+  comment: () => Promise<string>;
 }
 
 interface Case {
@@ -155,6 +165,37 @@ const CASES: Case[] = [
     kind: 'projectRead',
     build: async (fx, t) => ({ params: { runId: fx.run[t], checkResultId: fx.checkResult[t] } }),
   },
+  // P2.7: accept, rules, comments, sign-off, delete, restore
+  {
+    method: 'POST',
+    route: 'runs/[runId]/defects/accept',
+    kind: 'projectWrite',
+    build: async (fx, t) => ({ params: { runId: fx.run[t] }, body: { checkResultId: fx.checkResult[t], type: 'VALUE_MISMATCH', reason: 'matrix reason text' } }),
+  },
+  {
+    method: 'POST',
+    route: 'runs/[runId]/defects/unaccept',
+    kind: 'projectWrite',
+    build: async (fx, t) => ({ params: { runId: fx.run[t] }, body: { checkResultId: fx.checkResult[t], type: 'VALUE_MISMATCH' } }),
+  },
+  { method: 'GET', route: 'projects/[id]/acceptance-rules', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
+  {
+    method: 'POST',
+    route: 'projects/[id]/acceptance-rules',
+    kind: 'projectWrite',
+    build: async (fx, t) => ({ params: { id: fx.project[t] }, body: { checkName: 'row_count', defectType: 'VALUE_MISMATCH', reason: 'matrix reason text' } }),
+  },
+  { method: 'PATCH', route: 'projects/[id]/acceptance-rules/[ruleId]', kind: 'projectWrite', build: async (fx, t, h) => ({ params: { id: fx.project[t], ruleId: await h.rule() }, body: { enabled: false } }) },
+  { method: 'DELETE', route: 'projects/[id]/acceptance-rules/[ruleId]', kind: 'projectWrite', build: async (fx, t, h) => ({ params: { id: fx.project[t], ruleId: await h.rule() } }) },
+  { method: 'GET', route: 'check-results/[id]/comments', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.checkResult[t] } }) },
+  { method: 'POST', route: 'check-results/[id]/comments', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.checkResult[t] }, body: { body: 'matrix comment' } }) },
+  { method: 'PATCH', route: 'comments/[id]', kind: 'projectRead', build: async (_fx, _t, h) => ({ params: { id: await h.comment() }, body: { body: 'edited' } }) },
+  { method: 'DELETE', route: 'comments/[id]', kind: 'projectRead', build: async (_fx, _t, h) => ({ params: { id: await h.comment() } }) },
+  { method: 'POST', route: 'runs/[runId]/sign-off', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { runId: await h.run() }, body: { note: 'matrix sign-off', confirmOpenDefects: true } }) },
+  { method: 'DELETE', route: 'runs/[runId]/sign-off', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { runId: await h.signedRun() } }) },
+  { method: 'DELETE', route: 'runs/[runId]', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { runId: await h.run() } }) },
+  { method: 'POST', route: 'runs/bulk-delete', kind: 'projectWrite', build: async (_fx, _t, h) => ({ body: { runIds: [await h.run()] } }) },
+  { method: 'POST', route: 'admin/runs/[runId]/restore', kind: 'sysAdminProject', build: async (_fx, _t, h) => ({ params: { runId: await h.deletedRun() } }) },
 ];
 
 /** Routes that do not go through src/lib/authz, with the reason (each is tested elsewhere). */
@@ -291,6 +332,13 @@ describe('authorization matrix (P2 §4, §10)', () => {
         const handler = mod[c.method];
         const got: Record<string, Expect | number> = {};
         const want: Record<string, Expect> = {};
+        const newRun = async () => {
+          const run = await prisma.run.create({
+            data: { projectId: fx.project[t], trigger: 'MANUAL', status: 'FAILED', rawStatus: 'FAILED', snapshot: {}, startedAt: new Date(), finishedAt: new Date() },
+          });
+          await prisma.checkResult.create({ data: { runId: run.id, checkName: 'row_count', status: 'FAIL', rawStatus: 'FAIL' } });
+          return run.id;
+        };
         for (const p of PERSONAS) {
           const h: Helpers = {
             project: async () => {
@@ -300,6 +348,21 @@ describe('authorization matrix (P2 §4, §10)', () => {
             },
             member: async () => (await prisma.buMembership.create({ data: { buId: fx.bu[t].id, userId: await createUser(`authz member ${tag}`), role: 'MAINTAINER' } })).id,
             user: () => createUser(`authz deletable ${tag}`),
+            run: newRun,
+            signedRun: async () => {
+              const runId = await newRun();
+              await prisma.runSignOff.create({ data: { runId, signedById: fx.users[p] ?? fx.users.SYSADMIN!, note: 'matrix' } });
+              return runId;
+            },
+            deletedRun: async () => {
+              const runId = await newRun();
+              await prisma.run.update({ where: { id: runId }, data: { deletedAt: new Date() } });
+              return runId;
+            },
+            rule: async () =>
+              (await prisma.acceptanceRule.create({ data: { projectId: fx.project[t], checkName: 'row_count', defectType: 'VALUE_MISMATCH', reason: 'matrix', createdById: fx.users.SYSADMIN! } })).id,
+            comment: async () =>
+              (await prisma.defectComment.create({ data: { checkResultId: fx.checkResult[t], authorId: fx.users[p] ?? fx.users.SYSADMIN!, body: 'mine' } })).id,
           };
           const r = await c.build(fx, t, h);
           const url = `http://dvt.test${r.url ?? `/api/${c.route}`}`;

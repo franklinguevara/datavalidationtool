@@ -73,6 +73,18 @@ export async function checkResultScope(checkResultId: string): Promise<CheckResu
  * The single authorization step for a resolved resource: 404 when it does not exist, is outside the
  * actor's reach or is a soft-deleted report (unless `includeDeleted`), 403 when visible but not allowed.
  */
+export type CommentScope = CheckResultScope & { commentId: string; authorId: string; createdAt: Date; deleted: boolean };
+
+/** A comment's scope comes from its check result's run (P2 §4 rule 2). */
+export async function commentScope(commentId: string): Promise<CommentScope | null> {
+  const c = await prisma.defectComment.findUnique({ where: { id: commentId }, select: { id: true, checkResultId: true, authorId: true, createdAt: true, deletedAt: true } });
+  if (!c) return null;
+  const cr = await checkResultScope(c.checkResultId);
+  if (!cr) return null;
+  // A deleted comment counts as deleted; so does a comment on a deleted run.
+  return { ...cr, commentId: c.id, authorId: c.authorId, createdAt: c.createdAt, deleted: cr.deleted || c.deletedAt !== null };
+}
+
 export function authorize<S extends ResolvedScope>(
   actor: Actor,
   permission: Permission,

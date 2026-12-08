@@ -102,5 +102,6 @@ export function pageParam(raw: string | null | undefined): number {
 export const defectQuerySchema = z.object({
   type: z.enum(DEFECT_TYPES).optional(),
   column: z.string().trim().max(200).optional(),
+  status: z.enum(['OPEN', 'ACCEPTED']).optional(),
   page: z.string().optional().transform(pageParam),
 });

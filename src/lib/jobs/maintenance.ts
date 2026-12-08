@@ -56,6 +56,22 @@ export async function deleteExpiredRuns(now = new Date()): Promise<number> {
   return count;
 }
 
+/** Daily: purges soft-deleted reports past DVT_DELETED_REPORT_RETENTION_DAYS (P2 §5.3, A6); one `report.purged` per BU. */
+export async function purgeDeletedRuns(now = new Date()): Promise<number> {
+  const cutoff = new Date(now.getTime() - env().DVT_DELETED_REPORT_RETENTION_DAYS * 86_400_000);
+  return prisma.$transaction(async (tx) => {
+    const expired = await tx.run.findMany({ where: { deletedAt: { lt: cutoff } }, select: { id: true, project: { select: { buId: true } } } });
+    if (!expired.length) return 0;
+    await tx.run.deleteMany({ where: { id: { in: expired.map((r) => r.id) } } });
+    const perBu = new Map<string, number>();
+    for (const r of expired) perBu.set(r.project.buId, (perBu.get(r.project.buId) ?? 0) + 1);
+    for (const [buId, n] of perBu) {
+      await audit(tx, { ...SYSTEM_AUDIT, action: 'report.purged', buId, target: { type: 'run' }, details: { reason: 'deleted report retention', count: n, deletedBefore: cutoff.toISOString() } });
+    }
+    return expired.length;
+  });
+}
+
 /** Daily: deletes audit events older than DVT_AUDIT_RETENTION_DAYS and records one `audit.purged` summary (P2 §6). */
 export async function purgeAuditEvents(now = new Date()): Promise<number> {
   const cutoff = new Date(now.getTime() - env().DVT_AUDIT_RETENTION_DAYS * 86_400_000);

@@ -1,6 +1,20 @@
 /** Pure helpers for the run exports (no I/O). */
 
-export const CSV_COLUMNS = ['check_name', 'type', 'key', 'column', 'source_value', 'target_value', 'count', 'row'] as const;
+/** Phase 1 columns first; Phase 2 acceptance columns are appended so existing imports keep working (gap analysis C-8). */
+export const CSV_COLUMNS = [
+  'check_name',
+  'type',
+  'key',
+  'column',
+  'source_value',
+  'target_value',
+  'count',
+  'row',
+  'status',
+  'accepted_by',
+  'accepted_at',
+  'acceptance_reason',
+] as const;
 
 const PLAIN_NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
 

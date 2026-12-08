@@ -8,9 +8,14 @@ const STYLES: Record<string, string> = {
   ERROR: 'bg-amber-100 text-amber-900 border-amber-300',
   RUNNING: 'bg-blue-100 text-blue-800 border-blue-300',
   SKIPPED: 'bg-gray-100 text-gray-700 border-gray-300',
+  ACCEPTED: 'bg-teal-100 text-teal-900 border-teal-300',
+  PASSED_WITH_EXCEPTIONS: 'bg-teal-100 text-teal-900 border-teal-300',
 };
 
-const ICONS: Record<string, string> = { PASS: '✓', PASSED: '✓', FAIL: '✕', FAILED: '✕', ERROR: '!', SKIPPED: '–' };
+/** Readable text for statuses whose enum name is not a word (P2 §5.2). */
+const LABELS: Record<string, string> = { PASSED_WITH_EXCEPTIONS: 'PASSED WITH EXCEPTIONS' };
+
+const ICONS: Record<string, string> = { PASS: '✓', PASSED: '✓', FAIL: '✕', FAILED: '✕', ERROR: '!', SKIPPED: '–', ACCEPTED: '≈', PASSED_WITH_EXCEPTIONS: '≈' };
 
 /** Run/check status: color plus text and a symbol, never color alone (CLAUDE.md, SPEC §11). */
 export function StatusBadge({ status, className }: { status: string | null | undefined; className?: string }) {
@@ -28,7 +33,7 @@ export function StatusBadge({ status, className }: { status: string | null | und
       ) : (
         <span aria-hidden>{ICONS[status] ?? '•'}</span>
       )}
-      {status}
+      {LABELS[status] ?? status}
     </span>
   );
 }

@@ -1,7 +1,10 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { AutoRefresh } from '@/components/AutoRefresh';
+import { CheckComments } from '@/components/Comments';
+import { DefectReview } from '@/components/DefectReview';
 import { DefectTable, defectTypeLabel } from '@/components/DefectTable';
+import { RunActions } from '@/components/RunActions';
 import { NativeSelect } from '@/components/NativeSelect';
 import { PrintButton } from '@/components/PrintButton';
 import { Pager } from '@/components/RunsTable';
@@ -39,15 +42,21 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
 
   // Selected check: ?check=… or the first failing/erroring one (results are sorted failing first).
   const selected = run.results.find((r) => r.id === str(sp.check)) ?? run.results.find((r) => r.status !== 'PASS') ?? null;
-  const q = defectQuerySchema.safeParse({ type: str(sp.type), column: str(sp.column), page: str(sp.page) });
-  const filter = q.success ? q.data : { page: 1 };
-  const defects = !print && selected && selected.status === 'FAIL' ? await listDefects(run.id, selected.id, filter) : null;
+  const q = defectQuerySchema.safeParse({ type: str(sp.type), column: str(sp.column), status: str(sp.status), page: str(sp.page) });
+  const filter: { type?: string; column?: string; status?: 'OPEN' | 'ACCEPTED'; page: number } = q.success ? q.data : { page: 1 };
+  // Defects exist for checks that failed when run (their effective status may be ACCEPTED).
+  const defects = !print && selected && selected.rawStatus === 'FAIL' ? await listDefects(run.id, selected.id, filter) : null;
+  const canAccept = can(actor, 'defect:accept', scope);
+  const canComment = can(actor, 'defect:comment', scope);
+  const canSignOff = can(actor, 'report:signOff', scope);
+  // Revoke: the signer, or whoever manages the BU (D-070).
+  const canRevoke = Boolean(run.signOff) && canSignOff && (run.signOff?.signedById === actor.user?.id || can(actor, 'member:updateRole', scope));
   // Print view: every failing/erroring check with its first PRINT_DEFECTS defects.
   const printDetails = print
     ? await Promise.all(
         run.results
           .filter((r) => r.status !== 'PASS')
-          .map(async (r) => ({ r, defects: r.status === 'FAIL' ? (await listDefects(run.id, r.id, { pageSize: PRINT_DEFECTS })).defects : [] })),
+          .map(async (r) => ({ r, defects: r.rawStatus === 'FAIL' ? (await listDefects(run.id, r.id, { pageSize: PRINT_DEFECTS })).defects : [] })),
       )
     : [];
 
@@ -59,6 +68,7 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
     if (selected) u.set('check', selected.id);
     if (filter.type) u.set('type', filter.type);
     if (filter.column) u.set('column', filter.column);
+    if (filter.status) u.set('status', filter.status);
     u.set('page', String(page));
     return `${base}?${u}#check-detail`;
   };
@@ -81,7 +91,16 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-2xl font-semibold">Run report</h1>
           <StatusBadge status={run.status} className="text-sm" />
+          {run.rawStatus !== run.status ? <span className="text-sm text-muted-foreground">Originally: {run.rawStatus.toLowerCase()}</span> : null}
         </div>
+        {run.signOff ? (
+          <div role="status" className="rounded-md border border-green-300 bg-green-50 p-3 text-sm text-green-900">
+            <p className="font-medium">
+              ✓ Signed off by {run.signOff.signedBy} on {formatDateTime(run.signOff.signedAt, tz)}
+            </p>
+            <p className="mt-1 whitespace-pre-wrap">{run.signOff.note}</p>
+          </div>
+        ) : null}
         {run.statusReason && <p className="text-sm text-muted-foreground">{run.statusReason}</p>}
         <dl className="grid max-w-3xl grid-cols-[8rem_1fr] gap-x-3 gap-y-1 text-sm">
           <dt className="text-muted-foreground">Project</dt>
@@ -118,7 +137,20 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
                 Back to the interactive report
               </Link>
             </>
-          ) : canExport ? (
+          ) : (
+            <>
+              <RunActions
+                runId={run.id}
+                status={run.status}
+                signedOff={Boolean(run.signOff)}
+                canSignOff={canSignOff}
+                canRevoke={canRevoke}
+                canDelete={can(actor, 'report:delete', scope)}
+                afterDelete={projectPath}
+              />
+            </>
+          )}
+          {!print && canExport ? (
             <>
               <a href={`/api/runs/${run.id}/defects.csv`} className={buttonVariants({ variant: 'outline' })} download>
                 Download CSV (all defects)
@@ -190,7 +222,7 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
           <h2 className="flex items-center gap-3 text-base font-semibold">
             <span className="font-mono">{r.checkName}</span> <StatusBadge status={r.status} />
           </h2>
-          {r.status === 'ERROR' ? (
+          {r.rawStatus === 'ERROR' ? (
             <p className="text-sm whitespace-pre-wrap">{r.errorMessage ?? 'Unknown error'}</p>
           ) : (
             <>
@@ -217,6 +249,8 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
             </div>
           )}
           {selected.status === 'PASS' && <p className="text-sm text-green-700">✓ Source and target results match.</p>}
+          {selected.status === 'ACCEPTED' && <p className="text-sm text-teal-800">≈ Every defect of this check is accepted ({formatCount(selected.defectsAccepted)}).</p>}
+          {!defects && <CheckComments checkResultId={selected.id} checkName={selected.checkName} canComment={canComment} />}
           {defects && (
             <>
               {selected.defectsStored < selected.defectCount && (
@@ -245,17 +279,36 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
                   </label>
                   <Input id="defect-column" name="column" defaultValue={filter.column ?? ''} placeholder="Column name contains…" className="w-56" />
                 </div>
+                <div className="space-y-1">
+                  <label htmlFor="defect-status" className="text-xs font-medium">
+                    Status
+                  </label>
+                  <NativeSelect id="defect-status" name="status" defaultValue={filter.status ?? ''} className="w-36">
+                    <option value="">Open and accepted</option>
+                    <option value="OPEN">Open</option>
+                    <option value="ACCEPTED">Accepted</option>
+                  </NativeSelect>
+                </div>
                 <Button type="submit" variant="outline">
                   Filter
                 </Button>
-                {(filter.type || filter.column) && (
+                {(filter.type || filter.column || filter.status) && (
                   <Link href={checkHref(selected.id)} className="pb-1.5 text-sm underline">
                     Clear filters
                   </Link>
                 )}
               </form>
               <p className="text-xs text-muted-foreground">{formatCount(defects.total)} matching defects</p>
-              <DefectTable defects={defects.defects} />
+              <DefectReview
+                runId={run.id}
+                checkResultId={selected.id}
+                checkName={selected.checkName}
+                defects={defects.defects}
+                typeFilter={filter.type ?? null}
+                canAccept={canAccept}
+                canComment={canComment}
+                finished={run.status !== 'RUNNING'}
+              />
               <Pager page={defects.page} pageSize={defects.pageSize} total={defects.total} href={pageHref} />
             </>
           )}
