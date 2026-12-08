@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server';
+import { requireActor } from '@/lib/auth/actor';
+import { ForbiddenError } from '@/lib/authz/errors';
+import { holdsAnywhere } from '@/lib/repos/scope';
 import { handle, readJson, validationError } from '@/lib/api';
 import { pairStoredFiles } from '@/lib/projects/pairing';
-import { parseSummary } from '@/lib/projects/service';
+import { parseSummary } from '@/lib/repos/projects';
 import type { SqlParseResponse } from '@/lib/api-types';
 import { sqlParseRequestSchema } from '@/lib/validation/project';
 
@@ -13,6 +16,9 @@ export const dynamic = 'force-dynamic';
  */
 export async function POST(req: Request) {
   return handle(async () => {
+    // A form helper without a resource: any BU where the actor may create or edit projects.
+    const { actor } = await requireActor(req);
+    if (!holdsAnywhere(actor, 'project:create') && !holdsAnywhere(actor, 'project:update')) throw new ForbiddenError();
     const json = await readJson(req);
     if (!json.ok) return json.response;
     const parsed = sqlParseRequestSchema.safeParse(json.body);

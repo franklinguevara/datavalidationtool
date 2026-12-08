@@ -32,11 +32,11 @@ Drafted on the `phase-2` branch from `SPEC_PHASE2.md` §12–13 because no Phase
 - **Checkpoint:** unauthenticated → 401/redirect everywhere but the public paths; break-glass sign-in with TOTP works locally; startup guard tests.
 
 ## P2.4 — Enforce on Phase 1 routes and pages
-- [ ] `src/lib/repos/**` (actor-scoped helpers); ESLint `no-restricted-imports` for Prisma
-- [ ] Every Phase 1 route through `src/lib/authz`; scope from the DB; 404 outside reach
-- [ ] BU-scoped pages `/bu/[slug]/…`, Phase 1 URL redirects, top bar (BU switcher, user menu), Reader read-only project view
-- [ ] `GET /api/me`, `GET /api/bus`
-- [ ] Authorization matrix test (route discovery from the filesystem) + IDOR tests
+- [x] `src/lib/repos/**` (actor-scoped helpers); ESLint `no-restricted-imports` for Prisma
+- [x] Every Phase 1 route through `src/lib/authz`; scope from the DB; 404 outside reach
+- [x] BU-scoped pages `/bu/[slug]/…`, Phase 1 URL redirects, top bar (BU switcher, user menu), Reader read-only project view
+- [x] `GET /api/me`, `GET /api/bus`
+- [x] Authorization matrix test (route discovery from the filesystem) + IDOR tests
 - **Checkpoint:** matrix test covers every route; Phase 1 tests pass as System Admin.
 
 ## P2.5 — Audit log

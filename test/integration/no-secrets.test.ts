@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DEFAULT_BU_ID } from '@/lib/bu';
+import { as, systemAdminId } from './personas';
 import { GET as listProjectsRoute } from '@/app/api/projects/route';
 import { GET as getProjectRoute } from '@/app/api/projects/[id]/route';
 import { PUT as putConnectionRoute } from '@/app/api/projects/[id]/connections/[role]/route';
@@ -32,7 +34,8 @@ const logLines: string[] = [];
 const bodies: { where: string; text: string }[] = [];
 
 const ctx = <T extends Record<string, string>>(params: T) => ({ params: Promise.resolve(params) });
-const get = (url = 'http://dvt.test/api') => new Request(url);
+let adminId = '';
+const get = (url = 'http://dvt.test/api') => new Request(url, { headers: as(adminId) });
 
 async function capture(where: string, res: Response): Promise<Response> {
   bodies.push({ where, text: await res.clone().text() });
@@ -41,6 +44,7 @@ async function capture(where: string, res: Response): Promise<Response> {
 
 beforeAll(async () => {
   stopLogCapture = onLogLine((line) => logLines.push(line));
+  adminId = await systemAdminId();
 
   const ids = await seedDemoProjects();
   const conns = await prisma.connection.findMany({ where: { projectId: { in: Object.values(ids) } } });
@@ -72,12 +76,12 @@ beforeAll(async () => {
       await capture(`json ${name}`, await jsonRoute(get(), ctx({ runId: r.id })));
     }
   }
-  await capture('GET /api/projects', await listProjectsRoute());
+  await capture('GET /api/projects', await listProjectsRoute(get('http://dvt.test/api/projects?bu=default')));
 
   // Failing connection tests and saves: the typed password must not come back or be logged.
   const wrongPw = { ...FIXTURES.targetPg, password: LEAK_PW };
-  await capture('test wrong password', await testConnectionRoute(jsonReq({ connection: wrongPw })));
-  await capture('test unreachable', await testConnectionRoute(jsonReq({ connection: { ...wrongPw, host: 'no-such-host.invalid.' } })));
+  await capture('test wrong password', await testConnectionRoute(jsonReq({ buId: DEFAULT_BU_ID, connection: wrongPw })));
+  await capture('test unreachable', await testConnectionRoute(jsonReq({ buId: DEFAULT_BU_ID, connection: { ...wrongPw, host: 'no-such-host.invalid.' } })));
   const firstId = Object.values(ids)[0];
   await capture('test saved', await testConnectionRoute(jsonReq({ projectId: firstId, role: 'SOURCE', connection: { ...FIXTURES.sourcePg, password: null } })));
   await capture(
@@ -87,7 +91,7 @@ beforeAll(async () => {
 }, 120_000);
 
 function jsonReq(body: unknown, method = 'POST') {
-  return new Request('http://dvt.test/api', { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  return new Request('http://dvt.test/api', { method, headers: as(adminId, { 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
 }
 
 afterAll(async () => {

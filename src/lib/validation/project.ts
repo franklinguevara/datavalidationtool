@@ -45,6 +45,8 @@ export const projectNameSchema = z.string().trim().min(1, 'Project name is requi
 
 export const projectCreateSchema = z
   .object({
+    /** Target BU; verified against the actor's memberships (P2 §9). */
+    buId: z.string().min(1).max(64),
     name: projectNameSchema,
     description: z.string().trim().max(2000).nullish(),
     timezone: timezoneSchema,

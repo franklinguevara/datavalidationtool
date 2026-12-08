@@ -11,8 +11,8 @@ export type RunNowResult =
   | { status: 'INVALID'; message: string };
 
 /** "Run now" (SPEC §7.2): blocked while a run is in progress; otherwise creates the run and enqueues it. */
-export async function requestManualRun(projectId: string): Promise<RunNowResult> {
-  const created = await createRun(projectId, 'MANUAL', 'reject');
+export async function requestManualRun(projectId: string, triggeredByUserId: string | null): Promise<RunNowResult> {
+  const created = await createRun(projectId, 'MANUAL', 'reject', triggeredByUserId);
   if (created.status === 'NOT_FOUND' || created.status === 'BUSY') return created;
   if (created.status === 'INVALID') return { status: 'INVALID', message: created.message };
   const runId = created.runId;
@@ -27,6 +27,7 @@ export async function requestManualRun(projectId: string): Promise<RunNowResult>
       where: { id: runId },
       data: {
         status: 'ERROR',
+        rawStatus: 'ERROR',
         statusReason: 'Could not enqueue the run',
         finishedAt: new Date(),
         durationMs: 0,

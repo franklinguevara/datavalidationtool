@@ -23,6 +23,7 @@ interface Props {
     timezone: string;
     schedule: ScheduleConfig;
     scheduleSummary: string;
+    bu: { slug: string };
   };
   snowflake: boolean;
   running: boolean;
@@ -172,7 +173,7 @@ function DeleteDialog({ project, open, onOpenChange }: { project: Props['project
               try {
                 await api(`/api/projects/${project.id}`, { method: 'DELETE' });
                 toast.success(`Deleted ${project.name}`);
-                router.push('/');
+                router.push(`/bu/${project.bu.slug}/projects`);
                 router.refresh();
               } catch (e) {
                 toast.error(e instanceof Error ? e.message : String(e));

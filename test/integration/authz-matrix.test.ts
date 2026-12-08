@@ -1,0 +1,282 @@
+import { randomUUID } from 'node:crypto';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { prisma } from '@/lib/db';
+import { stopBoss } from '@/lib/jobs/boss';
+import { FIXTURES, readFixture, root } from './helpers';
+import { as, createUser, systemAdminId } from './personas';
+
+/**
+ * P2 §4 / §10: the authorization matrix. Every exported handler of every `src/app/api/**\/route.ts`
+ * must have a case here (the route list is discovered from the filesystem), and every case is called
+ * as every persona, against a project in the actor's BU and against one in another BU (IDOR).
+ *
+ *   401 = not signed in (anonymous, disabled user)
+ *   404 = outside the actor's reach (other BU, unassigned project, no membership)
+ *   403 = visible but not allowed (e.g. a Report Reader trying to run a report)
+ *   ok  = any status other than 401/403/404 (the handler ran past authorization)
+ */
+
+const PERSONAS = ['SYSADMIN', 'OWNER', 'ADMIN', 'MAINTAINER', 'READER_ASSIGNED', 'READER_UNASSIGNED', 'OTHER_BU', 'NO_MEMBERSHIP', 'DISABLED', 'ANON'] as const;
+type Persona = (typeof PERSONAS)[number];
+type Expect = 'ok' | 401 | 403 | 404;
+
+/** Which project or BU a case targets: `A` is the personas' BU (project A1 is assigned to READER_ASSIGNED), `B` is another BU. */
+type Target = 'A' | 'B';
+
+interface Fixtures {
+  bu: Record<Target, { id: string; slug: string }>;
+  project: Record<Target, string>;
+  check: Record<Target, string>;
+  run: Record<Target, string>;
+  checkResult: Record<Target, string>;
+  users: Record<Persona, string | null>;
+}
+
+type Kind =
+  | 'projectRead' // project:read / report:read / report:export (Readers: assigned only)
+  | 'projectWrite' // project:update / delete / report:run / connection:test (no Readers)
+  | 'buCreate' // project:create in a BU (Readers see the BU: 403)
+  | 'buList' // project:read at BU level (any member)
+  | 'utility' // holds project:create or project:update somewhere
+  | 'signedIn' // any signed-in user
+  | 'public';
+
+interface Case {
+  method: string;
+  route: string; // path under src/app/api, as in the filesystem
+  kind: Kind;
+  /** Builds the request for a target; `fresh` gives a new project for destructive calls. */
+  build: (fx: Fixtures, t: Target, fresh: () => Promise<string>) => Promise<{ params?: Record<string, string>; url?: string; body?: unknown }>;
+}
+
+const SOURCE_SQL = readFixture('fixtures/checks/source_checks.sql');
+const unreachable = { ...FIXTURES.sourcePg, host: '127.0.0.1', port: 1, label: 'Nowhere' };
+
+const CASES: Case[] = [
+  { method: 'GET', route: 'health', kind: 'public', build: async () => ({}) },
+  { method: 'GET', route: 'me', kind: 'signedIn', build: async (fx, t) => ({ url: `/api/me?bu=${fx.bu[t].slug}` }) },
+  { method: 'GET', route: 'bus', kind: 'signedIn', build: async () => ({}) },
+  { method: 'POST', route: 'sql/parse', kind: 'utility', build: async () => ({ body: { source: SOURCE_SQL, target: null } }) },
+  { method: 'POST', route: 'schedule/preview', kind: 'utility', build: async () => ({ body: { schedule: { type: 'DAILY', time: '06:00' }, timezone: 'UTC' } }) },
+  { method: 'GET', route: 'projects', kind: 'buList', build: async (fx, t) => ({ url: `/api/projects?bu=${fx.bu[t].slug}` }) },
+  {
+    method: 'POST',
+    route: 'projects',
+    kind: 'buCreate',
+    build: async (fx, t) => ({
+      body: {
+        buId: fx.bu[t].id,
+        name: `authz-create-${randomUUID()}`,
+        timezone: 'UTC',
+        schedule: { type: 'MANUAL' },
+        source: { connection: unreachable, sqlFile: { fileName: 's.sql', content: SOURCE_SQL } },
+        target: { connection: unreachable, sqlFile: null },
+      },
+    }),
+  },
+  {
+    method: 'POST',
+    route: 'connections/test',
+    kind: 'buCreate', // unsaved connection: connection:test checked at the target BU
+    build: async (fx, t) => ({ body: { buId: fx.bu[t].id, connection: unreachable } }),
+  },
+  { method: 'GET', route: 'projects/[id]', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
+  { method: 'PATCH', route: 'projects/[id]', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: {} }) },
+  { method: 'DELETE', route: 'projects/[id]', kind: 'projectWrite', build: async (_fx, _t, fresh) => ({ params: { id: await fresh() } }) },
+  { method: 'PUT', route: 'projects/[id]/connections/[role]', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t], role: 'source' }, body: {} }) },
+  { method: 'POST', route: 'projects/[id]/connections/[role]/sql', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t], role: 'target' }, body: {} }) },
+  { method: 'PATCH', route: 'projects/[id]/checks/[checkId]', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t], checkId: fx.check[t] }, body: {} }) },
+  { method: 'POST', route: 'projects/[id]/runs', kind: 'projectWrite', build: async (_fx, _t, fresh) => ({ params: { id: await fresh() } }) },
+  { method: 'GET', route: 'projects/[id]/runs', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
+  { method: 'GET', route: 'runs/[runId]', kind: 'projectRead', build: async (fx, t) => ({ params: { runId: fx.run[t] } }) },
+  { method: 'GET', route: 'runs/[runId]/defects.csv', kind: 'projectRead', build: async (fx, t) => ({ params: { runId: fx.run[t] } }) },
+  { method: 'GET', route: 'runs/[runId]/report.json', kind: 'projectRead', build: async (fx, t) => ({ params: { runId: fx.run[t] } }) },
+  {
+    method: 'GET',
+    route: 'runs/[runId]/checks/[checkResultId]/defects',
+    kind: 'projectRead',
+    build: async (fx, t) => ({ params: { runId: fx.run[t], checkResultId: fx.checkResult[t] } }),
+  },
+];
+
+/** Routes that do not go through src/lib/authz, with the reason (each is tested elsewhere). */
+const EXEMPT: Record<string, string> = {
+  'auth/[...all] GET': 'Better Auth handler: sign-in endpoints are public by design; allowlist and hooks tested in auth.test.ts',
+  'auth/[...all] POST': 'Better Auth handler: sign-in endpoints are public by design; allowlist and hooks tested in auth.test.ts',
+};
+
+/** Expected outcome for a persona, by case kind and target (A = personas' BU, B = another BU). */
+function expected(kind: Kind, p: Persona, t: Target): Expect {
+  if (kind === 'public') return 'ok';
+  if (p === 'ANON' || p === 'DISABLED') return 401;
+  if (kind === 'signedIn' || p === 'SYSADMIN') return 'ok';
+  if (kind === 'utility') return ['OWNER', 'ADMIN', 'MAINTAINER', 'OTHER_BU'].includes(p) ? 'ok' : 403;
+
+  const home: Target | null = p === 'OTHER_BU' ? 'B' : p === 'NO_MEMBERSHIP' ? null : 'A';
+  if (home !== t) return 404;
+  const writer = ['OWNER', 'ADMIN', 'MAINTAINER', 'OTHER_BU'].includes(p);
+  switch (kind) {
+    case 'buList':
+      return 'ok';
+    case 'buCreate':
+      return writer ? 'ok' : 403;
+    case 'projectRead':
+      return writer || p === 'READER_ASSIGNED' ? 'ok' : 404;
+    case 'projectWrite':
+      return writer ? 'ok' : p === 'READER_ASSIGNED' ? 403 : 404;
+  }
+}
+
+function discoverRoutes(): string[] {
+  const apiDir = path.join(root, 'src/app/api');
+  const out: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of readdirSync(dir)) {
+      const full = path.join(dir, name);
+      if (statSync(full).isDirectory()) walk(full);
+      else if (name === 'route.ts') {
+        const rel = path.relative(apiDir, dir).split(path.sep).join('/');
+        for (const m of readFileSync(full, 'utf8').matchAll(/export\s+(?:async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE)\b/g)) out.push(`${rel} ${m[1]}`);
+      }
+    }
+  };
+  walk(apiDir);
+  return out.sort();
+}
+
+const tag = randomUUID().slice(0, 8);
+const fx = {} as Fixtures;
+const createdProjects: string[] = [];
+
+async function makeProject(buId: string, name: string): Promise<{ projectId: string; checkId: string; runId: string; checkResultId: string }> {
+  const project = await prisma.project.create({ data: { buId, name: `${name}-${tag}-${randomUUID().slice(0, 6)}` } });
+  createdProjects.push(project.id);
+  const check = await prisma.check.create({ data: { projectId: project.id, name: 'row_count', sourceSql: 'SELECT 1 AS n', targetSql: 'SELECT 1 AS n', sortOrder: 0 } });
+  const run = await prisma.run.create({
+    data: { projectId: project.id, trigger: 'MANUAL', status: 'FAILED', rawStatus: 'FAILED', snapshot: {}, startedAt: new Date(), finishedAt: new Date() },
+  });
+  const cr = await prisma.checkResult.create({ data: { runId: run.id, checkName: 'row_count', status: 'FAIL', rawStatus: 'FAIL' } });
+  return { projectId: project.id, checkId: check.id, runId: run.id, checkResultId: cr.id };
+}
+
+beforeAll(async () => {
+  for (const t of ['A', 'B'] as const) {
+    const bu = await prisma.businessUnit.create({ data: { name: `Authz ${t} ${tag}`, slug: `authz-${t.toLowerCase()}-${tag}` } });
+    fx.bu = { ...fx.bu, [t]: { id: bu.id, slug: bu.slug } } as Fixtures['bu'];
+    const p = await makeProject(bu.id, `authz-${t}`);
+    fx.project = { ...fx.project, [t]: p.projectId } as Fixtures['project'];
+    fx.check = { ...fx.check, [t]: p.checkId } as Fixtures['check'];
+    fx.run = { ...fx.run, [t]: p.runId } as Fixtures['run'];
+    fx.checkResult = { ...fx.checkResult, [t]: p.checkResultId } as Fixtures['checkResult'];
+  }
+  const users: Partial<Record<Persona, string | null>> = { SYSADMIN: await systemAdminId(), ANON: null };
+  const member = async (p: Persona, buId: string, role: 'OWNER' | 'ADMIN' | 'MAINTAINER' | 'READER', status: 'ACTIVE' | 'DISABLED' = 'ACTIVE') => {
+    users[p] = await createUser(`authz ${p} ${tag}`, status);
+    await prisma.buMembership.create({ data: { buId, userId: users[p]!, role } });
+  };
+  await member('OWNER', fx.bu.A.id, 'OWNER');
+  await member('ADMIN', fx.bu.A.id, 'ADMIN');
+  await member('MAINTAINER', fx.bu.A.id, 'MAINTAINER');
+  await member('READER_ASSIGNED', fx.bu.A.id, 'READER');
+  await prisma.projectAccess.create({ data: { projectId: fx.project.A, userId: users.READER_ASSIGNED! } });
+  await member('READER_UNASSIGNED', fx.bu.A.id, 'READER');
+  await member('OTHER_BU', fx.bu.B.id, 'OWNER');
+  await member('DISABLED', fx.bu.A.id, 'MAINTAINER', 'DISABLED');
+  users.NO_MEMBERSHIP = await createUser(`authz NO_MEMBERSHIP ${tag}`);
+  fx.users = users as Fixtures['users'];
+}, 60_000);
+
+afterAll(async () => {
+  const ids = Object.values(fx.bu ?? {}).map((b) => b.id);
+  await prisma.project.deleteMany({ where: { buId: { in: ids } } });
+  await prisma.businessUnit.deleteMany({ where: { id: { in: ids } } });
+  const userIds = Object.entries(fx.users ?? {})
+    .filter(([p, id]) => id && p !== 'SYSADMIN')
+    .map(([, id]) => id!);
+  await prisma.user.deleteMany({ where: { id: { in: userIds } } });
+  await stopBoss();
+  await prisma.$disconnect();
+});
+
+describe('authorization matrix (P2 §4, §10)', () => {
+  it('covers every API route handler discovered on disk', () => {
+    const covered = new Set([...CASES.map((c) => `${c.route} ${c.method}`), ...Object.keys(EXEMPT)]);
+    const missing = discoverRoutes().filter((r) => !covered.has(r));
+    expect(missing, 'add these handlers to CASES in authz-matrix.test.ts').toEqual([]);
+    const stale = [...covered].filter((r) => !discoverRoutes().includes(r));
+    expect(stale, 'these cases name handlers that no longer exist').toEqual([]);
+  });
+
+  for (const c of CASES) {
+    const targets: Target[] = c.kind === 'public' || c.kind === 'signedIn' || c.kind === 'utility' ? ['A'] : ['A', 'B'];
+    for (const t of targets) {
+      it(`${c.method} /api/${c.route}${targets.length > 1 ? ` (project/BU ${t})` : ''}`, async () => {
+        const mod = (await import(path.join(root, 'src/app/api', c.route, 'route.ts'))) as Record<string, (req: Request, ctx: unknown) => Promise<Response>>;
+        const handler = mod[c.method];
+        const got: Record<string, Expect | number> = {};
+        const want: Record<string, Expect> = {};
+        for (const p of PERSONAS) {
+          // A fresh project is set up like project A1/B1: assigned to READER_ASSIGNED.
+          const fresh = async () => {
+            const { projectId } = await makeProject(fx.bu[t].id, `authz-fresh-${p}`);
+            await prisma.projectAccess.create({ data: { projectId, userId: fx.users.READER_ASSIGNED! } });
+            return projectId;
+          };
+          const r = await c.build(fx, t, fresh);
+          const url = `http://dvt.test${r.url ?? `/api/${c.route}`}`;
+          const headers = as(fx.users[p], r.body !== undefined ? { 'Content-Type': 'application/json' } : {});
+          const req = new Request(url, { method: c.method, headers, body: r.body !== undefined ? JSON.stringify(r.body) : undefined });
+          const res = await handler(req, { params: Promise.resolve(r.params ?? {}) });
+          const s = res.status;
+          got[p] = s === 401 || s === 403 || s === 404 ? s : 'ok';
+          want[p] = expected(c.kind, p, t);
+          if (got[p] === 'ok' && s >= 500) got[p] = s; // a crash is never a pass
+        }
+        expect(got).toEqual(want);
+      }, 60_000);
+    }
+  }
+
+  it('never lets a body buId or a client-supplied project override the stored scope (IDOR)', async () => {
+    // A BU-A Owner names their own BU in the body but a BU-B project in the path: the path's project wins → 404.
+    const owner = fx.users.OWNER;
+    const { PATCH } = await import('@/app/api/projects/[id]/route');
+    const res = await PATCH(
+      new Request('http://dvt.test/api', { method: 'PATCH', headers: as(owner, { 'Content-Type': 'application/json' }), body: JSON.stringify({ buId: fx.bu.A.id, enabled: false }) }),
+      { params: Promise.resolve({ id: fx.project.B }) },
+    );
+    expect(res.status).toBe(404);
+    // A check of project B addressed through project A: no write to B's check.
+    const { PATCH: patchCheck } = await import('@/app/api/projects/[id]/checks/[checkId]/route');
+    const before = await prisma.check.findUniqueOrThrow({ where: { id: fx.check.B } });
+    const r2 = await patchCheck(
+      new Request('http://dvt.test/api', { method: 'PATCH', headers: as(owner, { 'Content-Type': 'application/json' }), body: JSON.stringify({ disabled: !before.disabled }) }),
+      { params: Promise.resolve({ id: fx.project.A, checkId: fx.check.B }) },
+    );
+    expect(r2.status).toBe(404);
+    expect((await prisma.check.findUniqueOrThrow({ where: { id: fx.check.B } })).disabled).toBe(before.disabled);
+    // A check result of run B addressed through run A.
+    const { GET: defects } = await import('@/app/api/runs/[runId]/checks/[checkResultId]/defects/route');
+    const r3 = await defects(new Request('http://dvt.test/api', { headers: as(owner) }), { params: Promise.resolve({ runId: fx.run.A, checkResultId: fx.checkResult.B }) });
+    expect(r3.status).toBe(404);
+    // Testing a saved connection of project B.
+    const { POST: test } = await import('@/app/api/connections/test/route');
+    const r4 = await test(
+      new Request('http://dvt.test/api', { method: 'POST', headers: as(owner, { 'Content-Type': 'application/json' }), body: JSON.stringify({ projectId: fx.project.B, role: 'SOURCE', buId: fx.bu.A.id, connection: unreachable }) }),
+    );
+    expect(r4.status).toBe(404);
+  });
+
+  it('hides deleted runs from everyone except restore (404)', async () => {
+    await prisma.run.update({ where: { id: fx.run.A }, data: { deletedAt: new Date() } });
+    try {
+      const { GET } = await import('@/app/api/runs/[runId]/route');
+      const res = await GET(new Request('http://dvt.test/api', { headers: as(fx.users.SYSADMIN) }), { params: Promise.resolve({ runId: fx.run.A }) });
+      expect(res.status).toBe(404);
+    } finally {
+      await prisma.run.update({ where: { id: fx.run.A }, data: { deletedAt: null } });
+    }
+  });
+});

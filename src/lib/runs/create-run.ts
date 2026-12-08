@@ -25,6 +25,8 @@ export async function createRun(
   projectId: string,
   trigger: 'MANUAL' | 'SCHEDULED',
   onBusy: 'skip' | 'reject',
+  /** The user who pressed "Run now" (P2 §5.1); null for scheduled runs (system actor). */
+  triggeredByUserId: string | null = null,
 ): Promise<CreateRunResult> {
   const e = env();
   return prisma.$transaction(async (tx) => {
@@ -92,6 +94,7 @@ export async function createRun(
         trigger,
         status: 'RUNNING',
         rawStatus: 'RUNNING',
+        triggeredByUserId,
         startedAt: now,
         checksTotal: snapshot.checks.length,
         snapshot: snapshot as unknown as Prisma.InputJsonValue,

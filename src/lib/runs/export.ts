@@ -1,6 +1,6 @@
 import 'server-only';
 import { prisma } from '@/lib/db';
-import type { RunDetail } from '@/lib/projects/service';
+import type { RunDetail } from '@/lib/repos/projects';
 import { CSV_COLUMNS, csvField } from './csv';
 
 export { exportFileName } from './csv';

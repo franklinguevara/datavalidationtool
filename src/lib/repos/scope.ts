@@ -1,0 +1,104 @@
+import 'server-only';
+import type { Actor, Scope } from '@/lib/authz/can';
+import { NotFoundError, requirePermission } from '@/lib/authz/errors';
+import type { Permission } from '@/lib/authz/permissions';
+import { prisma } from '@/lib/db';
+
+/**
+ * P2 §4 rule 2: resolve the BU (and project) of any resource from the database, never from the
+ * client. Every resolver returns null when the record does not exist; `authorize` turns null into
+ * 404, exactly like "outside your reach".
+ */
+export type ResolvedScope = Scope & { buId: string; buSlug: string; archived: boolean };
+export type ProjectScope = ResolvedScope & { projectId: string; projectName: string };
+export type RunScope = ProjectScope & { runId: string; deleted: boolean };
+export type CheckResultScope = RunScope & { checkResultId: string; checkName: string };
+
+const BU_SELECT = { id: true, slug: true, archivedAt: true } as const;
+
+function bu(b: { id: string; slug: string; archivedAt: Date | null }): ResolvedScope {
+  return { buId: b.id, buSlug: b.slug, archived: b.archivedAt !== null };
+}
+
+export async function buScopeById(buId: string): Promise<ResolvedScope | null> {
+  const b = await prisma.businessUnit.findUnique({ where: { id: buId }, select: BU_SELECT });
+  return b ? bu(b) : null;
+}
+
+export async function buScopeBySlug(slug: string): Promise<ResolvedScope | null> {
+  const b = await prisma.businessUnit.findUnique({ where: { slug }, select: BU_SELECT });
+  return b ? bu(b) : null;
+}
+
+export async function projectScope(projectId: string): Promise<ProjectScope | null> {
+  const p = await prisma.project.findUnique({
+    where: { id: projectId },
+    select: { id: true, name: true, bu: { select: BU_SELECT } },
+  });
+  return p ? { ...bu(p.bu), projectId: p.id, projectName: p.name } : null;
+}
+
+export async function runScope(runId: string): Promise<RunScope | null> {
+  const r = await prisma.run.findUnique({
+    where: { id: runId },
+    select: { id: true, deletedAt: true, project: { select: { id: true, name: true, bu: { select: BU_SELECT } } } },
+  });
+  if (!r) return null;
+  return { ...bu(r.project.bu), projectId: r.project.id, projectName: r.project.name, runId: r.id, deleted: r.deletedAt !== null };
+}
+
+export async function checkResultScope(checkResultId: string): Promise<CheckResultScope | null> {
+  const c = await prisma.checkResult.findUnique({
+    where: { id: checkResultId },
+    select: {
+      id: true,
+      checkName: true,
+      run: { select: { id: true, deletedAt: true, project: { select: { id: true, name: true, bu: { select: BU_SELECT } } } } },
+    },
+  });
+  if (!c) return null;
+  const p = c.run.project;
+  return {
+    ...bu(p.bu),
+    projectId: p.id,
+    projectName: p.name,
+    runId: c.run.id,
+    deleted: c.run.deletedAt !== null,
+    checkResultId: c.id,
+    checkName: c.checkName,
+  };
+}
+
+/**
+ * The single authorization step for a resolved resource: 404 when it does not exist, is outside the
+ * actor's reach or is a soft-deleted report (unless `includeDeleted`), 403 when visible but not allowed.
+ */
+export function authorize<S extends ResolvedScope>(
+  actor: Actor,
+  permission: Permission,
+  scope: S | null,
+  opts: { includeDeleted?: boolean } = {},
+): S {
+  if (!scope) throw new NotFoundError();
+  if ('deleted' in scope && scope.deleted && !opts.includeDeleted) throw new NotFoundError();
+  requirePermission(actor, permission, scope);
+  return scope;
+}
+
+/** For BU-less utility endpoints: the permission held in at least one BU (or as System Admin). */
+export function holdsAnywhere(actor: Actor, permission: Permission, buIds: Iterable<string> = actor.memberships.keys()): boolean {
+  if (actor.isSystemAdmin) return true;
+  for (const buId of buIds) {
+    if (requireSafe(actor, permission, buId)) return true;
+  }
+  return false;
+}
+
+function requireSafe(actor: Actor, permission: Permission, buId: string): boolean {
+  try {
+    requirePermission(actor, permission, { buId });
+    return true;
+  } catch {
+    return false;
+  }
+}

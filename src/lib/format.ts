@@ -52,3 +52,11 @@ export function connectionTarget(c: {
   if (c.engine === 'SNOWFLAKE') return `${c.sfAccount ?? '?'} / ${c.database}`;
   return `${c.host ?? '?'}${c.port ? `:${c.port}` : ''} / ${c.database}`;
 }
+
+/** Role names shown to people (P2 §1.1). */
+export const ROLE_LABELS = {
+  OWNER: 'BU Owner',
+  ADMIN: 'BU Admin',
+  MAINTAINER: 'Project Maintainer',
+  READER: 'Report Reader',
+} as const;

@@ -1,15 +1,20 @@
-import { apiError, handle } from '@/lib/api';
-import { getRun } from '@/lib/projects/service';
-import { defectsCsv, exportFileName } from '@/lib/runs/export';
+import { handle } from '@/lib/api';
+import { requireActor } from '@/lib/auth/actor';
+import { NotFoundError } from '@/lib/authz/errors';
+import { getRun } from '@/lib/repos/projects';
+import { authorize, runScope } from '@/lib/repos/scope';
+import { exportFileName, defectsCsv } from '@/lib/runs/export';
 
 export const dynamic = 'force-dynamic';
 
-/** SPEC §11.4: all defects of the run as CSV, streamed. */
-export async function GET(_req: Request, ctx: RouteContext<'/api/runs/[runId]/defects.csv'>) {
+/** SPEC §11.4 export, streamed. Needs `report:export` (P2 §1.3). */
+export async function GET(req: Request, ctx: RouteContext<'/api/runs/[runId]/defects.csv'>) {
   return handle(async () => {
+    const { actor } = await requireActor(req);
     const { runId } = await ctx.params;
-    const run = await getRun(runId);
-    if (!run) return apiError(404, 'NOT_FOUND', 'Run not found');
+    const scope = authorize(actor, 'report:export', await runScope(runId));
+    const run = await getRun(scope.runId);
+    if (!run) throw new NotFoundError();
     return new Response(defectsCsv(run), {
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',

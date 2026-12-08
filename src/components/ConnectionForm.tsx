@@ -34,13 +34,15 @@ interface Props {
   saved: SavedSecrets;
   /** Edit mode: tests use stored secrets for blank fields. */
   projectId?: string;
+  /** BU an unsaved connection is tested for (P2 §4: checked against the actor). */
+  buId?: string;
   lastTest: LastTest;
   onTested: (result: LastTest) => void;
   oracleEnabled: boolean;
 }
 
 /** The one connection form used by "New project" and the edit sheet (BUILD_PLAN Phase 4). */
-export function ConnectionForm({ role, value: s, onChange, errors, showErrors, saved, projectId, lastTest, onTested, oracleEnabled }: Props) {
+export function ConnectionForm({ role, value: s, onChange, errors, showErrors, saved, projectId, buId, lastTest, onTested, oracleEnabled }: Props) {
   const id = useId();
   const [testing, setTesting] = useState(false);
   const sf = s.engine === 'SNOWFLAKE';
@@ -62,7 +64,7 @@ export function ConnectionForm({ role, value: s, onChange, errors, showErrors, s
     setTesting(true);
     try {
       const r = await api<TestResponse>('/api/connections/test', {
-        body: { connection: toConnectionPayload(s), ...(projectId ? { projectId, role } : {}) },
+        body: { connection: toConnectionPayload(s), ...(projectId ? { projectId, role } : { buId }) },
       });
       onTested(
         r.ok

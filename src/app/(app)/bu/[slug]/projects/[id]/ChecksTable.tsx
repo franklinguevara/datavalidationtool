@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Switch } from '@/components/ui/switch';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { api } from '@/lib/client-api';
-import type { ProjectDetail } from '@/lib/projects/service';
+import type { ProjectDetail } from '@/lib/repos/projects';
 
 type Check = ProjectDetail['checks'][number];
 

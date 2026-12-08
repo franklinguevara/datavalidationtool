@@ -34,6 +34,8 @@ const nextConfig: NextConfig = {
   // DVT pages are fully dynamic admin screens; see docs/decisions.md.
   cacheComponents: false,
   poweredByHeader: false,
+  // forbidden() renders src/app/forbidden.tsx with HTTP 403 (P2 §4 rule 3: 403 when visible but not allowed).
+  experimental: { authInterrupts: true },
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }];
   },

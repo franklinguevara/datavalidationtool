@@ -13,9 +13,9 @@ import type { PairedCheck } from '@/lib/sql-parser';
 import type { ConnectionInput } from '@/lib/validation/connection';
 import type { ProjectCreateInput, ProjectPatchInput, SqlFileInput } from '@/lib/validation/project';
 import type { ParseSummary } from '@/lib/api-types';
-import { toConnectionDto } from './dto';
-import { notFound, ServiceError } from './errors';
-import { pairStoredFiles, type StoredPairing } from './pairing';
+import { toConnectionDto } from '@/lib/projects/dto';
+import { notFound, ServiceError } from '@/lib/projects/errors';
+import { pairStoredFiles, type StoredPairing } from '@/lib/projects/pairing';
 
 type Role = 'SOURCE' | 'TARGET';
 type LastTest = { ok: boolean; message: string } | null | undefined;
@@ -304,12 +304,17 @@ function scheduleInfo(p: { enabled: boolean; scheduleConfig: unknown; scheduleTy
   return { config, summary, nextRuns: next };
 }
 
-export async function listProjects() {
+/**
+ * Projects of one BU (P2 §4 rule 4). `projectIds` limits the list to a Report Reader's assignments;
+ * null means every project of the BU. Callers resolve both from the actor, never from the client.
+ */
+export async function listProjects(scope: { buId: string; projectIds: ReadonlySet<string> | null }) {
   const projects = await prisma.project.findMany({
+    where: { buId: scope.buId, ...(scope.projectIds ? { id: { in: [...scope.projectIds] } } : {}) },
     orderBy: { name: 'asc' },
     include: {
       connections: { select: { role: true, label: true, engine: true } },
-      runs: { orderBy: { startedAt: 'desc' }, take: 1, select: { id: true, status: true, startedAt: true } },
+      runs: { where: { deletedAt: null }, orderBy: { startedAt: 'desc' }, take: 1, select: { id: true, status: true, startedAt: true } },
     },
   });
   return projects.map((p) => {
@@ -333,7 +338,7 @@ export type ProjectListItem = Awaited<ReturnType<typeof listProjects>>[number];
 export async function getProjectDetail(id: string) {
   const p = await prisma.project.findUnique({
     where: { id },
-    include: { connections: true, checks: { orderBy: { sortOrder: 'asc' } } },
+    include: { connections: true, checks: { orderBy: { sortOrder: 'asc' } }, bu: { select: { id: true, slug: true, name: true } } },
   });
   if (!p) return null;
   const source = p.connections.find((c) => c.role === 'SOURCE');
@@ -341,16 +346,17 @@ export async function getProjectDetail(id: string) {
   const pairing = pairStoredFiles(source?.sqlFileContent, target?.sqlFileContent);
 
   const lastRun = await prisma.run.findFirst({
-    where: { projectId: id, status: { not: 'SKIPPED' } },
+    where: { projectId: id, status: { not: 'SKIPPED' }, deletedAt: null },
     orderBy: { startedAt: 'desc' },
     include: { results: { select: { checkName: true, status: true } } },
   });
   const lastStatus = new Map(lastRun?.results.map((r) => [r.checkName, r.status]) ?? []);
-  const running = await prisma.run.findFirst({ where: { projectId: id, status: 'RUNNING' }, select: { id: true } });
+  const running = await prisma.run.findFirst({ where: { projectId: id, status: 'RUNNING', deletedAt: null }, select: { id: true } });
   const s = scheduleInfo(p, 5);
 
   return {
     id: p.id,
+    bu: p.bu,
     name: p.name,
     description: p.description,
     enabled: p.enabled,
@@ -382,10 +388,24 @@ export async function getProjectDetail(id: string) {
 }
 export type ProjectDetail = NonNullable<Awaited<ReturnType<typeof getProjectDetail>>>;
 
+/**
+ * Read-only project overview for Report Readers (P2 §1.3 note, C8): checks without SQL and the
+ * connection summary (label, engine, host, database) only.
+ */
+export function readerProjectView(p: ProjectDetail) {
+  const summary = (c: ProjectDetail['connections']['SOURCE']) =>
+    c ? { label: c.label, engine: c.engine, host: c.host, database: c.database } : null;
+  return {
+    ...p,
+    connections: { SOURCE: summary(p.connections.SOURCE), TARGET: summary(p.connections.TARGET) },
+    checks: p.checks.map((c) => ({ ...c, sourceSql: null, targetSql: null })),
+  };
+}
+
 export const RUNS_PAGE_SIZE = 20;
 
 export async function listRuns(projectId: string, page = 1) {
-  const where = { projectId };
+  const where = { projectId, deletedAt: null };
   const [total, runs] = await Promise.all([
     prisma.run.count({ where }),
     prisma.run.findMany({
@@ -420,12 +440,16 @@ export type RunListItem = Awaited<ReturnType<typeof listRuns>>['runs'][number];
 
 const STATUS_ORDER = { ERROR: 0, FAIL: 1, ACCEPTED: 2, PASS: 3 } as const;
 
+/** A run report; soft-deleted runs are not returned (P2 §5.3). */
 export async function getRun(runId: string) {
   const run = await prisma.run.findUnique({
     where: { id: runId },
-    include: { project: { select: { id: true, name: true, timezone: true } }, results: true },
+    include: {
+      project: { select: { id: true, name: true, timezone: true, bu: { select: { id: true, slug: true, name: true } } } },
+      results: true,
+    },
   });
-  if (!run) return null;
+  if (!run || run.deletedAt) return null;
   const results = [...run.results].sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.checkName.localeCompare(b.checkName));
   return {
     id: run.id,
@@ -487,4 +511,9 @@ export async function listDefects(
     }),
   ]);
   return { page, pageSize, total, defects };
+}
+
+/** Saved connection row (with encrypted secrets) for "Test connection" with blank-keeps-stored secrets. */
+export function storedConnection(projectId: string, role: 'SOURCE' | 'TARGET') {
+  return prisma.connection.findUnique({ where: { projectId_role: { projectId, role } } });
 }

@@ -1,14 +1,7 @@
-import { oracleEnabled } from '@/lib/connectors/oracle';
-import { env } from '@/lib/env';
-import { NewProjectForm } from './NewProjectForm';
+import { redirect } from 'next/navigation';
+import { DEFAULT_BU_SLUG } from '@/lib/bu';
 
-export const dynamic = 'force-dynamic';
-
-export default function NewProjectPage() {
-  return (
-    <section className="mx-auto max-w-6xl space-y-6">
-      <h1 className="text-2xl font-semibold">New project</h1>
-      <NewProjectForm defaultTimezone={env().DVT_DEFAULT_TIMEZONE} oracleEnabled={oracleEnabled()} />
-    </section>
-  );
+/** Phase 1 URL → Default BU equivalent (P2 §8.1). */
+export default function LegacyNewProject() {
+  redirect(`/bu/${DEFAULT_BU_SLUG}/projects/new`);
 }

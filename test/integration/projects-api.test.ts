@@ -1,4 +1,6 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DEFAULT_BU_ID } from '@/lib/bu';
+import { as, systemAdminId } from './personas';
 import { POST as createProjectRoute, GET as listProjectsRoute } from '@/app/api/projects/route';
 import { DELETE as deleteProjectRoute, GET as getProjectRoute, PATCH as patchProjectRoute } from '@/app/api/projects/[id]/route';
 import { PUT as putConnectionRoute } from '@/app/api/projects/[id]/connections/[role]/route';
@@ -24,9 +26,11 @@ const SOURCE_SQL = readFixture('fixtures/checks/source_checks.sql');
 const TARGET_SQL = readFixture('fixtures/checks/target_checks.sql');
 const SSH_KEY = readFixture('fixtures/ssh/id_ed25519');
 
+// Phase 1 API tests act as the Entra System Admin through the test bypass (P2 §10, gap analysis C-7).
+let adminId = '';
 const json = (body: unknown, method = 'POST') =>
-  new Request('http://dvt.test/api', { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-const get = (url = 'http://dvt.test/api') => new Request(url);
+  new Request('http://dvt.test/api', { method, headers: as(adminId, { 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
+const get = (url = 'http://dvt.test/api') => new Request(url, { headers: as(adminId) });
 const ctx = <T extends Record<string, string>>(params: T) => ({ params: Promise.resolve(params) });
 
 const sourceConnection = { ...FIXTURES.sourcePg, label: 'Fixture source' };
@@ -34,6 +38,7 @@ const targetConnection = { ...FIXTURES.targetPg, label: 'Fixture target' };
 
 function createBody(name: string, overrides: Record<string, unknown> = {}) {
   return {
+    buId: DEFAULT_BU_ID,
     name: `${PREFIX}${name}-${Date.now()}`,
     description: 'created by projects-api.test.ts',
     timezone: 'America/Guatemala',
@@ -49,6 +54,10 @@ async function create(name: string, overrides: Record<string, unknown> = {}): Pr
   expect(res.status, await res.clone().text()).toBe(201);
   return ((await res.json()) as { id: string }).id;
 }
+
+beforeAll(async () => {
+  adminId = await systemAdminId();
+});
 
 afterAll(async () => {
   const projects = await prisma.project.findMany({ where: { name: { startsWith: PREFIX } }, select: { id: true } });
@@ -76,7 +85,7 @@ describe('projects API (SPEC §12)', () => {
     expect(stored.passwordEnc).not.toContain(FIXTURES.sourcePg.password);
     expect(decrypt(stored.passwordEnc!)).toBe(FIXTURES.sourcePg.password);
 
-    const list = await (await listProjectsRoute()).json();
+    const list = await (await listProjectsRoute(get('http://dvt.test/api/projects?bu=default'))).json();
     expect(list.projects.find((p: { id: string }) => p.id === id)).toMatchObject({ scheduleSummary: 'Manual only', lastRun: null });
   });
 

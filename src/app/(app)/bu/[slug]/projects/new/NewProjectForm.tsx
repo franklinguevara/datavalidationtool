@@ -23,7 +23,17 @@ import type { ScheduleConfig } from '@/lib/schedule';
 import { scheduleConfigSchema } from '@/lib/validation/schedule';
 import { isValidTimezone } from '@/lib/validation/project';
 
-export function NewProjectForm({ defaultTimezone, oracleEnabled }: { defaultTimezone: string; oracleEnabled: boolean }) {
+export function NewProjectForm({
+  buId,
+  buSlug,
+  defaultTimezone,
+  oracleEnabled,
+}: {
+  buId: string;
+  buSlug: string;
+  defaultTimezone: string;
+  oracleEnabled: boolean;
+}) {
   const router = useRouter();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -85,6 +95,7 @@ export function NewProjectForm({ defaultTimezone, oracleEnabled }: { defaultTime
     try {
       const { id } = await api<{ id: string }>('/api/projects', {
         body: {
+          buId,
           name,
           description: description || null,
           timezone,
@@ -93,7 +104,7 @@ export function NewProjectForm({ defaultTimezone, oracleEnabled }: { defaultTime
           target: { connection: toConnectionPayload(target), sqlFile: sameFile ? null : targetFile, lastTest: tests.TARGET },
         },
       });
-      router.push(`/projects/${id}`);
+      router.push(`/bu/${buSlug}/projects/${id}`);
       router.refresh();
     } catch (e) {
       setSubmitError({
@@ -148,6 +159,7 @@ export function NewProjectForm({ defaultTimezone, oracleEnabled }: { defaultTime
                 </CardHeader>
                 <CardContent className="space-y-5">
                   <ConnectionForm
+                    buId={buId}
                     role={role}
                     value={value}
                     onChange={(v) => {
@@ -240,7 +252,7 @@ export function NewProjectForm({ defaultTimezone, oracleEnabled }: { defaultTime
           <Button type="submit" disabled={!canSubmit}>
             {submitting ? 'Creating…' : 'Create project'}
           </Button>
-          <Button type="button" variant="ghost" onClick={() => router.push('/')}>
+          <Button type="button" variant="ghost" onClick={() => router.push(`/bu/${buSlug}/projects`)}>
             Cancel
           </Button>
         </div>

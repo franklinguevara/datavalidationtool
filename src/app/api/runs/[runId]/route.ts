@@ -1,14 +1,19 @@
 import { NextResponse } from 'next/server';
-import { apiError, handle } from '@/lib/api';
-import { getRun } from '@/lib/projects/service';
+import { handle } from '@/lib/api';
+import { requireActor } from '@/lib/auth/actor';
+import { NotFoundError } from '@/lib/authz/errors';
+import { getRun } from '@/lib/repos/projects';
+import { authorize, runScope } from '@/lib/repos/scope';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(_req: Request, ctx: RouteContext<'/api/runs/[runId]'>) {
+export async function GET(req: Request, ctx: RouteContext<'/api/runs/[runId]'>) {
   return handle(async () => {
+    const { actor } = await requireActor(req);
     const { runId } = await ctx.params;
-    const run = await getRun(runId);
-    if (!run) return apiError(404, 'NOT_FOUND', 'Run not found');
+    const scope = authorize(actor, 'report:read', await runScope(runId));
+    const run = await getRun(scope.runId);
+    if (!run) throw new NotFoundError();
     return NextResponse.json(run);
   });
 }
