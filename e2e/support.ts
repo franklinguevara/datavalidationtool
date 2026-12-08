@@ -15,7 +15,7 @@ export const PEOPLE = {
   newOwner: { name: 'Nora Newowner', oid: oid('Nora Newowner') },
 };
 
-async function sql<T = Record<string, unknown>>(text: string, values: unknown[] = []): Promise<T[]> {
+export async function sql<T = Record<string, unknown>>(text: string, values: unknown[] = []): Promise<T[]> {
   const c = new Client({ connectionString: e2eDatabaseUrl() });
   await c.connect();
   try {
@@ -70,7 +70,7 @@ const fixtureConn = (port: number, database: string, password: string, label: st
 });
 
 /** The `-- @check: name` blocks of a fixture checks file (all when `names` is omitted). */
-function checksFrom(file: string, names?: string[]): string {
+export function checksFrom(file: string, names?: string[]): string {
   const blocks = readFileSync(file, 'utf8').split(/(?=^-- @check:)/m).filter((b) => b.startsWith('-- @check:'));
   return blocks.filter((b) => !names || names.includes(/^-- @check:\s*(\S+)/.exec(b)![1])).join('\n');
 }
