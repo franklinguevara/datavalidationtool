@@ -1,8 +1,10 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { BuSwitcher } from '@/components/BuSwitcher';
+import { SideNav } from '@/components/SideNav';
 import { UserMenu } from '@/components/UserMenu';
 import { currentSignedIn } from '@/lib/auth/actor';
+import { can } from '@/lib/authz/can';
 import { listBusForActor } from '@/lib/repos/bus';
 
 /** Signed-in application shell (P2 §8.1). Pages inside still check their own permissions. */
@@ -26,11 +28,7 @@ export default async function AppLayout({ children }: LayoutProps<'/'>) {
         <UserMenu name={user.name} email={user.email} breakGlass={user.authType === 'LOCAL'} />
       </header>
       <div className="flex flex-1">
-        <nav aria-label="Main" className="w-48 shrink-0 border-r px-4 py-6 print:hidden">
-          <Link href="/" className="block rounded px-2 py-1 text-sm font-medium hover:bg-muted">
-            Projects
-          </Link>
-        </nav>
+        <SideNav auditBus={bus.filter((b) => can(actor, 'audit:read', { buId: b.id, archived: b.archived })).map((b) => b.slug)} systemAdmin={actor.isSystemAdmin} />
         <main className="min-w-0 flex-1 p-6 print:p-0">{children}</main>
       </div>
     </>

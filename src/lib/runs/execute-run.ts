@@ -1,4 +1,5 @@
 import 'server-only';
+import { audit, SYSTEM_AUDIT } from '@/lib/repos/audit';
 import type { Prisma } from '@/generated/prisma/client';
 import { connectionFromRecord } from '@/lib/connections';
 import { openConnector, type ConnectionConfig, type OpenConnector } from '@/lib/connectors';
@@ -81,7 +82,13 @@ async function persistOutcome(runId: string, o: CheckOutcome): Promise<void> {
   });
 }
 
-async function finalize(runId: string, startedAt: Date, statusReason: string | null): Promise<void> {
+async function finalize(
+  runId: string,
+  startedAt: Date,
+  statusReason: string | null,
+  project: { buId: string; name: string },
+  trigger: string,
+): Promise<void> {
   const results = await prisma.checkResult.findMany({
     where: { runId },
     select: { status: true, defectCount: true },
@@ -93,19 +100,37 @@ async function finalize(runId: string, startedAt: Date, statusReason: string | n
   };
   const finishedAt = new Date();
   const status = statusReason ? 'ERROR' : runStatusFrom(counts);
-  await prisma.run.update({
-    where: { id: runId },
-    data: {
-      status,
-      rawStatus: status,
-      statusReason: statusReason ?? (results.length === 0 ? 'No enabled checks to run' : null),
-      finishedAt,
-      durationMs: finishedAt.getTime() - startedAt.getTime(),
-      checksPassed: counts.passed,
-      checksFailed: counts.failed,
-      checksErrored: counts.errored,
-      defectsTotal: results.reduce((n, r) => n + r.defectCount, 0),
-    },
+  const defectsTotal = results.reduce((n, r) => n + r.defectCount, 0);
+  await prisma.$transaction(async (tx) => {
+    await tx.run.update({
+      where: { id: runId },
+      data: {
+        status,
+        rawStatus: status,
+        statusReason: statusReason ?? (results.length === 0 ? 'No enabled checks to run' : null),
+        finishedAt,
+        durationMs: finishedAt.getTime() - startedAt.getTime(),
+        checksPassed: counts.passed,
+        checksFailed: counts.failed,
+        checksErrored: counts.errored,
+        defectsTotal,
+      },
+    });
+    // P2 §6 run.completed (system actor). No status reason: it can carry driver error text.
+    await audit(tx, {
+      ...SYSTEM_AUDIT,
+      action: 'run.completed',
+      buId: project.buId,
+      target: { type: 'run', id: runId, label: project.name },
+      details: {
+        trigger,
+        status,
+        checksPassed: counts.passed,
+        checksFailed: counts.failed,
+        checksErrored: counts.errored,
+        defectsTotal,
+      },
+    });
   });
 }
 
@@ -205,7 +230,7 @@ export async function executeRun(runId: string): Promise<void> {
   } finally {
     if (lane) await Promise.all([lane.source.release(), lane.target.release()]);
     try {
-      await finalize(run.id, run.startedAt, statusReason);
+      await finalize(run.id, run.startedAt, statusReason, run.project, run.trigger);
     } catch (err) {
       projectLog.error({ err: msg(err) }, 'could not finalize run');
     }

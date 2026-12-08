@@ -29,6 +29,40 @@ export interface AuditInput {
 
 type Db = Pick<Prisma.TransactionClient, 'auditEvent'>;
 
+/** Who did it and from where: passed by route handlers to every audited repository command. */
+export interface AuditCtx {
+  actor: AuditInput['actor'];
+  request: RequestInfo | null;
+}
+
+/** The system actor, for scheduled work (P2 §6 `actorType: SYSTEM`). */
+export const SYSTEM_AUDIT: AuditCtx = { actor: { label: 'system', userId: null }, request: null };
+
+/** Audit context for a route handler's request. */
+export function auditCtx(actor: AuditInput['actor'], req: Request | Headers | null): AuditCtx {
+  return { actor, request: req ? requestInfo(req instanceof Request ? req.headers : req) : null };
+}
+
+/**
+ * Field-level diff for `details` (P2 §6 "before/after"): only fields that changed. Keys listed in
+ * `secretKeys` are never shown, only reported as "changed".
+ */
+export function diff(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  secretKeys: readonly string[] = [],
+): Record<string, { before: unknown; after: unknown } | 'changed'> {
+  const out: Record<string, { before: unknown; after: unknown } | 'changed'> = {};
+  for (const k of Object.keys(after)) {
+    if (after[k] === undefined) continue;
+    const a = before[k] ?? null;
+    const b = after[k] ?? null;
+    if (JSON.stringify(a) === JSON.stringify(b)) continue;
+    out[k] = secretKeys.includes(k) ? 'changed' : { before: a, after: b };
+  }
+  return out;
+}
+
 export function requestInfo(headers: Headers | null | undefined): RequestInfo {
   const forwarded = headers?.get('x-forwarded-for')?.split(',')[0]?.trim();
   const rid = headers?.get('x-request-id') ?? headers?.get('x-amzn-trace-id');

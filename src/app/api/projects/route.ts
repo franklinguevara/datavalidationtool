@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { apiError, handle, readJson, validationError } from '@/lib/api';
 import { requireActor } from '@/lib/auth/actor';
+import { auditCtx } from '@/lib/repos/audit';
 import { createProject, listProjects } from '@/lib/repos/projects';
 import { authorize, buScopeById, buScopeBySlug } from '@/lib/repos/scope';
 import { projectCreateSchema } from '@/lib/validation/project';
@@ -29,6 +30,6 @@ export async function POST(req: Request) {
     const parsed = projectCreateSchema.safeParse(json.body);
     if (!parsed.success) return validationError(parsed.error);
     const scope = authorize(actor, 'project:create', await buScopeById(parsed.data.buId));
-    return NextResponse.json(await createProject(parsed.data, scope.buId), { status: 201 });
+    return NextResponse.json(await createProject(parsed.data, scope.buId, auditCtx(actor, req)), { status: 201 });
   });
 }

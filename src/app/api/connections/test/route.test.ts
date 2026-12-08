@@ -27,6 +27,8 @@ vi.mock('@/lib/repos/scope', async () => {
   };
 });
 vi.mock('@/lib/connectors', () => ({ testConnection: mocks.testConnection }));
+// The audit event itself is covered by test/integration/audit.test.ts.
+vi.mock('@/lib/repos/audit', () => ({ auditCtx: () => ({ actor: { label: 'u' }, request: null }), auditNow: async () => undefined }));
 
 process.env.DVT_ENCRYPTION_KEY = randomBytes(32).toString('base64');
 const { POST } = await import('./route');

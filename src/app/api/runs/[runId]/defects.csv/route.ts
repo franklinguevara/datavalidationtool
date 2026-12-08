@@ -1,5 +1,6 @@
 import { handle } from '@/lib/api';
 import { requireActor } from '@/lib/auth/actor';
+import { auditCtx, auditNow } from '@/lib/repos/audit';
 import { NotFoundError } from '@/lib/authz/errors';
 import { getRun } from '@/lib/repos/projects';
 import { authorize, runScope } from '@/lib/repos/scope';
@@ -15,6 +16,14 @@ export async function GET(req: Request, ctx: RouteContext<'/api/runs/[runId]/def
     const scope = authorize(actor, 'report:export', await runScope(runId));
     const run = await getRun(scope.runId);
     if (!run) throw new NotFoundError();
+    // Audited before the file is sent (P2 §6 report.exported).
+    await auditNow({
+      ...auditCtx(actor, req),
+      action: 'report.exported',
+      buId: scope.buId,
+      target: { type: 'run', id: scope.runId, label: `${scope.projectName} / ${run.startedAt}` },
+      details: { format: 'csv' },
+    });
     return new Response(defectsCsv(run), {
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',

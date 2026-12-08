@@ -2,6 +2,7 @@ import 'server-only';
 import { prisma } from '@/lib/db';
 import { env } from '@/lib/env';
 import { logger } from '@/lib/logger';
+import { audit, SYSTEM_AUDIT } from '@/lib/repos/audit';
 
 export const STALE_REASON = 'worker interrupted';
 
@@ -10,18 +11,23 @@ export async function recoverStaleRuns(now = new Date()): Promise<number> {
   const cutoff = new Date(now.getTime() - env().DVT_RUN_STALE_MINUTES * 60_000);
   const stale = await prisma.run.findMany({
     where: { status: 'RUNNING', startedAt: { lt: cutoff } },
-    select: { id: true, startedAt: true },
+    select: { id: true, startedAt: true, trigger: true, project: { select: { buId: true, name: true } } },
   });
   for (const r of stale) {
-    await prisma.run.updateMany({
-      where: { id: r.id, status: 'RUNNING' },
-      data: {
-        status: 'ERROR',
-        rawStatus: 'ERROR',
-        statusReason: STALE_REASON,
-        finishedAt: now,
-        durationMs: now.getTime() - r.startedAt.getTime(),
-      },
+    await prisma.$transaction(async (tx) => {
+      const { count } = await tx.run.updateMany({
+        where: { id: r.id, status: 'RUNNING' },
+        data: {
+          status: 'ERROR',
+          rawStatus: 'ERROR',
+          statusReason: STALE_REASON,
+          finishedAt: now,
+          durationMs: now.getTime() - r.startedAt.getTime(),
+        },
+      });
+      if (count) {
+        await audit(tx, { ...SYSTEM_AUDIT, action: 'run.completed', buId: r.project.buId, target: { type: 'run', id: r.id, label: r.project.name }, details: { trigger: r.trigger, status: 'ERROR', reason: STALE_REASON } });
+      }
     });
   }
   if (stale.length) logger.warn({ count: stale.length }, 'stale runs marked ERROR');
@@ -31,9 +37,31 @@ export async function recoverStaleRuns(now = new Date()): Promise<number> {
 /** Daily cleanup: deletes runs (and, by cascade, results and defects) older than DVT_RUN_RETENTION_DAYS. */
 export async function deleteExpiredRuns(now = new Date()): Promise<number> {
   const cutoff = new Date(now.getTime() - env().DVT_RUN_RETENTION_DAYS * 86_400_000);
-  const { count } = await prisma.run.deleteMany({
-    where: { startedAt: { lt: cutoff }, status: { not: 'RUNNING' } },
+  const count = await prisma.$transaction(async (tx) => {
+    const expired = await tx.run.findMany({
+      where: { startedAt: { lt: cutoff }, status: { not: 'RUNNING' } },
+      select: { id: true, project: { select: { buId: true } } },
+    });
+    if (!expired.length) return 0;
+    await tx.run.deleteMany({ where: { id: { in: expired.map((r) => r.id) } } });
+    // One summary event per BU (P2 §6 report.purged).
+    const perBu = new Map<string, number>();
+    for (const r of expired) perBu.set(r.project.buId, (perBu.get(r.project.buId) ?? 0) + 1);
+    for (const [buId, n] of perBu) {
+      await audit(tx, { ...SYSTEM_AUDIT, action: 'report.purged', buId, target: { type: 'run' }, details: { reason: 'run retention', count: n, before: cutoff.toISOString() } });
+    }
+    return expired.length;
   });
   if (count) logger.info({ count, cutoff }, 'expired runs deleted');
   return count;
+}
+
+/** Daily: deletes audit events older than DVT_AUDIT_RETENTION_DAYS and records one `audit.purged` summary (P2 §6). */
+export async function purgeAuditEvents(now = new Date()): Promise<number> {
+  const cutoff = new Date(now.getTime() - env().DVT_AUDIT_RETENTION_DAYS * 86_400_000);
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.auditEvent.deleteMany({ where: { occurredAt: { lt: cutoff } } });
+    if (count) await audit(tx, { ...SYSTEM_AUDIT, action: 'audit.purged', details: { count, before: cutoff.toISOString() } });
+    return count;
+  });
 }

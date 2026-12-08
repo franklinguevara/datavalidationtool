@@ -40,9 +40,9 @@ Drafted on the `phase-2` branch from `SPEC_PHASE2.md` §12–13 because no Phase
 - **Checkpoint:** matrix test covers every route; Phase 1 tests pass as System Admin.
 
 ## P2.5 — Audit log
-- [ ] `audit()` writer inside the same transaction + stdout; events for every Phase 1 action
-- [ ] `GET /api/audit`, `GET /api/audit/export.csv`; `/admin/audit`, `/bu/[slug]/audit`
-- [ ] Retention + `audit.purged`
+- [x] `audit()` writer inside the same transaction + stdout; events for every Phase 1 action
+- [x] `GET /api/audit`, `GET /api/audit/export.csv`; `/admin/audit`, `/bu/[slug]/audit`
+- [x] Retention + `audit.purged`
 - **Checkpoint:** each action produces exactly one event with the right actor/BU; no seeded secret appears in any event.
 
 ## P2.6 — BUs, members, directory, admin

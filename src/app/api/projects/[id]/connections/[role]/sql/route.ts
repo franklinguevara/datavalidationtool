@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { apiError, handle, readJson, validationError } from '@/lib/api';
 import { requireActor } from '@/lib/auth/actor';
+import { auditCtx } from '@/lib/repos/audit';
 import { authorize, projectScope } from '@/lib/repos/scope';
 import { uploadSql } from '@/lib/repos/projects';
 import { roleParamSchema, sqlUploadSchema } from '@/lib/validation/project';
@@ -19,6 +20,6 @@ export async function POST(req: Request, ctx: RouteContext<'/api/projects/[id]/c
     if (!json.ok) return json.response;
     const parsed = sqlUploadSchema.safeParse(json.body);
     if (!parsed.success) return validationError(parsed.error);
-    return NextResponse.json(await uploadSql(scope.projectId, role.data, parsed.data.sqlFile));
+    return NextResponse.json(await uploadSql(scope.projectId, role.data, parsed.data.sqlFile, auditCtx(actor, req)));
   });
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { apiError, handle, readJson, validationError } from '@/lib/api';
 import { requireActor } from '@/lib/auth/actor';
+import { auditCtx } from '@/lib/repos/audit';
 import { authorize, projectScope } from '@/lib/repos/scope';
 import { updateConnection } from '@/lib/repos/projects';
 import { connectionUpdateSchema, roleParamSchema } from '@/lib/validation/project';
@@ -19,7 +20,7 @@ export async function PUT(req: Request, ctx: RouteContext<'/api/projects/[id]/co
     if (!json.ok) return json.response;
     const parsed = connectionUpdateSchema.safeParse(json.body);
     if (!parsed.success) return validationError(parsed.error);
-    await updateConnection(scope.projectId, role.data, parsed.data.connection, parsed.data.lastTest);
+    await updateConnection(scope.projectId, role.data, parsed.data.connection, parsed.data.lastTest, auditCtx(actor, req));
     return NextResponse.json({ ok: true });
   });
 }

@@ -123,7 +123,7 @@ describe('overlap guard (SPEC §7.2)', () => {
         trigger: 'SCHEDULED',
       });
     }
-    const manual = await requestManualRun(p.id, null);
+    const manual = await requestManualRun(p.id);
     expect(manual).toEqual({ status: 'BUSY', runningRunId: first.status === 'RUNNING' ? first.runId : '' });
   });
 
@@ -346,7 +346,7 @@ describe('pg-boss schedules and jobs', () => {
     expect(runs).toHaveLength(1);
     expect(runs[0]).toMatchObject({ trigger: 'SCHEDULED', status: 'FAILED', defectsTotal: 21 });
 
-    const queued = await requestManualRun(p.id, null);
+    const queued = await requestManualRun(p.id);
     expect(queued.status).toBe('QUEUED');
     if (queued.status !== 'QUEUED') return;
     await handleRunJob({ projectId: p.id, trigger: 'MANUAL', runId: queued.runId });

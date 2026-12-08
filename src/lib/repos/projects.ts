@@ -1,5 +1,4 @@
 import 'server-only';
-import { DEFAULT_BU_ID } from '@/lib/bu';
 import type { Prisma } from '@/generated/prisma/client';
 import { decrypt, encrypt } from '@/lib/crypto';
 import { sanitize } from '@/lib/connectors/errors';
@@ -8,6 +7,7 @@ import { DEFAULT_PORTS } from '@/lib/connectors/types';
 import { prisma } from '@/lib/db';
 import { syncProjectSchedules } from '@/lib/jobs/schedules';
 import { logger } from '@/lib/logger';
+import { audit, diff, type AuditCtx } from './audit';
 import { describeSchedule, nextRunTimes, toCronExpressions, type ScheduleConfig } from '@/lib/schedule';
 import type { PairedCheck } from '@/lib/sql-parser';
 import type { ConnectionInput } from '@/lib/validation/connection';
@@ -160,7 +160,26 @@ function scheduleColumns(schedule: ScheduleConfig) {
 
 // ── Commands ────────────────────────────────────────────────────────────────
 
-export async function createProject(input: ProjectCreateInput, buId: string = DEFAULT_BU_ID): Promise<{ id: string }> {
+const SECRET_COLUMNS = [
+  'passwordEnc',
+  'privateKeyEnc',
+  'privateKeyPassphraseEnc',
+  'tokenEnc',
+  'caCertEnc',
+  'sshPasswordEnc',
+  'sshPrivateKeyEnc',
+  'sshPassphraseEnc',
+] as const;
+/** Connection columns that describe it in audit details (no test bookkeeping). */
+const AUDITED_CONNECTION_COLUMNS = [
+  'label', 'engine', 'connectionType', 'host', 'port', 'database', 'username', 'authMethod', 'sfAccount', 'sfWarehouse',
+  'sfSchema', 'sfRole', 'sslMode', 'options', 'queryTimeoutSec', 'sshHost', 'sshPort', 'sshUsername', 'sshAuthMethod',
+  ...SECRET_COLUMNS,
+] as const;
+const pick = (o: Record<string, unknown>, keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, o[k]]));
+const roleLabel = (role: Role) => (role === 'SOURCE' ? 'source' : 'target');
+
+export async function createProject(input: ProjectCreateInput, buId: string, by: AuditCtx): Promise<{ id: string }> {
   const pairing = pairStoredFiles(input.source.sqlFile?.content, input.target.sqlFile?.content);
   assertParses(pairing);
   if (pairing.pairing.errors.length) {
@@ -179,15 +198,18 @@ export async function createProject(input: ProjectCreateInput, buId: string = DE
         },
         select: { id: true },
       });
+      const connections: Record<string, unknown> = {};
       for (const [role, side] of [
         ['SOURCE', input.source],
         ['TARGET', input.target],
       ] as const) {
+        const data = connectionData(side.connection, role, side.lastTest);
+        connections[roleLabel(role)] = { label: data.label, engine: data.engine, host: data.host, database: data.database };
         await tx.connection.create({
           data: {
             projectId: p.id,
             role,
-            ...connectionData(side.connection, role, side.lastTest),
+            ...data,
             sqlFileName: side.sqlFile?.fileName ?? null,
             sqlFileContent: side.sqlFile?.content ?? null,
             sqlUploadedAt: side.sqlFile ? now : null,
@@ -195,6 +217,18 @@ export async function createProject(input: ProjectCreateInput, buId: string = DE
         });
       }
       await tx.check.createMany({ data: checkRows(p.id, pairing.pairing.checks) });
+      await audit(tx, {
+        ...by,
+        action: 'project.created',
+        buId,
+        target: { type: 'project', id: p.id, label: input.name },
+        details: {
+          timezone: input.timezone,
+          schedule: describeSchedule(input.schedule, input.timezone),
+          checks: pairing.pairing.checks.length,
+          connections,
+        } as Prisma.InputJsonValue,
+      });
       return p;
     });
     await syncSchedulesSafely(project.id);
@@ -205,19 +239,36 @@ export async function createProject(input: ProjectCreateInput, buId: string = DE
   }
 }
 
-export async function updateProject(id: string, input: ProjectPatchInput): Promise<void> {
-  const existing = await prisma.project.findUnique({ where: { id }, select: { id: true } });
-  if (!existing) throw notFound();
+/**
+ * PATCH a project. Name, description and enabled changes are `project.updated`; schedule and
+ * timezone changes are `schedule.updated`; each with a field-level diff, and only when something changed.
+ */
+export async function updateProject(id: string, input: ProjectPatchInput, by: AuditCtx): Promise<void> {
   try {
-    await prisma.project.update({
-      where: { id },
-      data: {
-        ...(input.name !== undefined ? { name: input.name } : {}),
-        ...(input.description !== undefined ? { description: input.description || null } : {}),
-        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
-        ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
-        ...(input.schedule ? scheduleColumns(input.schedule) : {}),
-      },
+    await prisma.$transaction(async (tx) => {
+      const before = await tx.project.findUnique({ where: { id } });
+      if (!before) throw notFound();
+      const after = await tx.project.update({
+        where: { id },
+        data: {
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.description !== undefined ? { description: input.description || null } : {}),
+          ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+          ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
+          ...(input.schedule ? scheduleColumns(input.schedule) : {}),
+        },
+      });
+      const target = { type: 'project', id, label: after.name };
+      const general = diff(
+        { name: before.name, description: before.description, enabled: before.enabled },
+        { name: after.name, description: after.description, enabled: after.enabled },
+      );
+      if (Object.keys(general).length) await audit(tx, { ...by, action: 'project.updated', buId: before.buId, target, details: general as Prisma.InputJsonValue });
+      const sched = diff(
+        { schedule: describeSchedule(before.scheduleConfig as unknown as ScheduleConfig, before.timezone), timezone: before.timezone },
+        { schedule: describeSchedule(after.scheduleConfig as unknown as ScheduleConfig, after.timezone), timezone: after.timezone },
+      );
+      if (Object.keys(sched).length) await audit(tx, { ...by, action: 'schedule.updated', buId: before.buId, target, details: sched as Prisma.InputJsonValue });
     });
   } catch (e) {
     if (isUniqueViolation(e)) throw new ServiceError(409, 'NAME_TAKEN', `A project named "${input.name}" already exists`);
@@ -226,17 +277,32 @@ export async function updateProject(id: string, input: ProjectPatchInput): Promi
   await syncSchedulesSafely(id);
 }
 
-export async function deleteProject(id: string): Promise<void> {
-  const { count } = await prisma.project.deleteMany({ where: { id } });
-  if (!count) throw notFound();
+export async function deleteProject(id: string, by: AuditCtx): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    const p = await tx.project.findUnique({ where: { id }, select: { name: true, buId: true, _count: { select: { runs: true } } } });
+    if (!p) throw notFound();
+    await tx.project.delete({ where: { id } });
+    await audit(tx, { ...by, action: 'project.deleted', buId: p.buId, target: { type: 'project', id, label: p.name }, details: { runs: p._count.runs } });
+  });
   await syncSchedulesSafely(id); // no project → its schedules are removed
 }
 
-/** PUT /api/projects/:id/connections/:role — blank secrets keep the stored values. */
-export async function updateConnection(projectId: string, role: Role, input: ConnectionInput, lastTest: LastTest): Promise<void> {
-  const existing = await prisma.connection.findUnique({ where: { projectId_role: { projectId, role } } });
-  if (!existing) throw notFound('Connection');
-  await prisma.connection.update({ where: { id: existing.id }, data: connectionData(input, role, lastTest, existing) });
+/** PUT /api/projects/:id/connections/:role — blank secrets keep the stored values. Secrets appear in the audit only as "changed". */
+export async function updateConnection(projectId: string, role: Role, input: ConnectionInput, lastTest: LastTest, by: AuditCtx): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    const existing = await tx.connection.findUnique({ where: { projectId_role: { projectId, role } }, include: { project: { select: { name: true, buId: true } } } });
+    if (!existing) throw notFound('Connection');
+    const data = connectionData(input, role, lastTest, existing);
+    await tx.connection.update({ where: { id: existing.id }, data });
+    const changes = diff(pick(existing, AUDITED_CONNECTION_COLUMNS), pick(data, AUDITED_CONNECTION_COLUMNS), SECRET_COLUMNS);
+    await audit(tx, {
+      ...by,
+      action: 'connection.updated',
+      buId: existing.project.buId,
+      target: { type: 'connection', id: existing.id, label: `${existing.project.name} / ${roleLabel(role)}` },
+      details: { role: roleLabel(role), changes } as Prisma.InputJsonValue,
+    });
+  });
 }
 
 /**
@@ -244,9 +310,9 @@ export async function updateConnection(projectId: string, role: Role, input: Con
  * A file that does not parse is rejected; pairing errors are saved and shown (the project cannot
  * run until they are fixed, SPEC §5.3), so files can be updated one side at a time.
  */
-export async function uploadSql(projectId: string, role: Role, file: SqlFileInput | null) {
+export async function uploadSql(projectId: string, role: Role, file: SqlFileInput | null, by: AuditCtx) {
   if (role === 'SOURCE' && !file) throw new ServiceError(400, 'VALIDATION_ERROR', 'The source queries file is required');
-  const conns = await prisma.connection.findMany({ where: { projectId } });
+  const conns = await prisma.connection.findMany({ where: { projectId }, include: { project: { select: { name: true, buId: true } } } });
   const me = conns.find((c) => c.role === role);
   const other = conns.find((c) => c.role !== role);
   if (!me || !other) throw notFound('Connection');
@@ -256,28 +322,49 @@ export async function uploadSql(projectId: string, role: Role, file: SqlFileInpu
   const p = pairStoredFiles(sourceContent, targetContent);
   assertParses(p, [role]);
 
-  const saveFile = prisma.connection.update({
-    where: { id: me.id },
-    data: { sqlFileName: file?.fileName ?? null, sqlFileContent: file?.content ?? null, sqlUploadedAt: new Date() },
-  });
-  if (p.pairing.errors.length) {
+  await prisma.$transaction(async (tx) => {
+    await tx.connection.update({
+      where: { id: me.id },
+      data: { sqlFileName: file?.fileName ?? null, sqlFileContent: file?.content ?? null, sqlUploadedAt: new Date() },
+    });
     // Runs are blocked until the files pair; keep the last good checks (and their toggles) meanwhile (D-031).
-    await saveFile;
-    return parseSummary(p);
-  }
-  const previous = await prisma.check.findMany({ where: { projectId }, select: { name: true, disabled: true } });
-  const previouslyDisabled = new Map(previous.map((c) => [c.name, c.disabled]));
-  await prisma.$transaction([
-    saveFile,
-    prisma.check.deleteMany({ where: { projectId } }),
-    prisma.check.createMany({ data: checkRows(projectId, p.pairing.checks, previouslyDisabled) }),
-  ]);
+    if (!p.pairing.errors.length) {
+      const previous = await tx.check.findMany({ where: { projectId }, select: { name: true, disabled: true } });
+      const previouslyDisabled = new Map(previous.map((c) => [c.name, c.disabled]));
+      await tx.check.deleteMany({ where: { projectId } });
+      await tx.check.createMany({ data: checkRows(projectId, p.pairing.checks, previouslyDisabled) });
+    }
+    await audit(tx, {
+      ...by,
+      action: 'checks.fileUploaded',
+      buId: me.project.buId,
+      target: { type: 'project', id: projectId, label: me.project.name },
+      details: {
+        role: roleLabel(role),
+        fileName: file?.fileName ?? null,
+        previousFileName: me.sqlFileName,
+        checks: p.pairing.errors.length ? null : p.pairing.checks.length,
+        pairingErrors: p.pairing.errors.length,
+      },
+    });
+  });
   return parseSummary(p);
 }
 
-export async function setCheckDisabled(projectId: string, checkId: string, disabled: boolean): Promise<void> {
-  const { count } = await prisma.check.updateMany({ where: { id: checkId, projectId }, data: { disabled } });
-  if (!count) throw notFound('Check');
+export async function setCheckDisabled(projectId: string, checkId: string, disabled: boolean, by: AuditCtx): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    const check = await tx.check.findFirst({ where: { id: checkId, projectId }, include: { project: { select: { name: true, buId: true } } } });
+    if (!check) throw notFound('Check');
+    if (check.disabled === disabled) return;
+    await tx.check.update({ where: { id: checkId }, data: { disabled } });
+    await audit(tx, {
+      ...by,
+      action: 'check.toggled',
+      buId: check.project.buId,
+      target: { type: 'check', id: checkId, label: `${check.project.name} / ${check.name}` },
+      details: { disabled: { before: !disabled, after: disabled } },
+    });
+  });
 }
 
 // ── Queries ─────────────────────────────────────────────────────────────────

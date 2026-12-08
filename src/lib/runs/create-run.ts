@@ -1,4 +1,5 @@
 import 'server-only';
+import { actorFields, audit, SYSTEM_AUDIT, type AuditCtx } from '@/lib/repos/audit';
 import { prisma } from '@/lib/db';
 import { env } from '@/lib/env';
 import type { Prisma } from '@/generated/prisma/client';
@@ -25,10 +26,11 @@ export async function createRun(
   projectId: string,
   trigger: 'MANUAL' | 'SCHEDULED',
   onBusy: 'skip' | 'reject',
-  /** The user who pressed "Run now" (P2 §5.1); null for scheduled runs (system actor). */
-  triggeredByUserId: string | null = null,
+  /** Who started it (P2 §5.1, §6 run.started): the user who pressed "Run now", or the system actor. */
+  by: AuditCtx = SYSTEM_AUDIT,
 ): Promise<CreateRunResult> {
   const e = env();
+  const triggeredByUserId = actorFields(by.actor).actorUserId;
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`dvt-run:${projectId}`}))`;
     const project = await tx.project.findUnique({
@@ -69,6 +71,7 @@ export async function createRun(
         },
         select: { id: true },
       });
+      await audit(tx, { ...by, action: 'run.completed', buId: project.buId, target: { type: 'run', id: run.id, label: project.name }, details: { trigger, status: 'ERROR', reason: message } });
       return { status: 'INVALID', message, runId: run.id } as const;
     }
     if (running) {
@@ -86,6 +89,7 @@ export async function createRun(
         },
         select: { id: true },
       });
+      await audit(tx, { ...by, action: 'run.completed', buId: project.buId, target: { type: 'run', id: run.id, label: project.name }, details: { trigger, status: 'SKIPPED', reason: OVERLAP_REASON } });
       return { status: 'SKIPPED', runId: run.id } as const;
     }
     const run = await tx.run.create({
@@ -101,6 +105,7 @@ export async function createRun(
       },
       select: { id: true },
     });
+    await audit(tx, { ...by, action: 'run.started', buId: project.buId, target: { type: 'run', id: run.id, label: project.name }, details: { trigger, checks: snapshot.checks.length } });
     return { status: 'RUNNING', runId: run.id } as const;
   });
 }

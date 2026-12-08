@@ -41,6 +41,8 @@ type Kind =
   | 'buList' // project:read at BU level (any member)
   | 'utility' // holds project:create or project:update somewhere
   | 'signedIn' // any signed-in user
+  | 'buAudit' // audit:read / audit:export in a BU (BU Owner/Admin)
+  | 'globalAudit' // the whole audit log (System Admin)
   | 'public';
 
 interface Case {
@@ -60,6 +62,10 @@ const CASES: Case[] = [
   { method: 'GET', route: 'bus', kind: 'signedIn', build: async () => ({}) },
   { method: 'POST', route: 'sql/parse', kind: 'utility', build: async () => ({ body: { source: SOURCE_SQL, target: null } }) },
   { method: 'POST', route: 'schedule/preview', kind: 'utility', build: async () => ({ body: { schedule: { type: 'DAILY', time: '06:00' }, timezone: 'UTC' } }) },
+  { method: 'GET', route: 'audit', kind: 'buAudit', build: async (fx, t) => ({ url: `/api/audit?bu=${fx.bu[t].slug}` }) },
+  { method: 'GET', route: 'audit', kind: 'globalAudit', build: async () => ({ url: '/api/audit' }) },
+  { method: 'GET', route: 'audit/export.csv', kind: 'buAudit', build: async (fx, t) => ({ url: `/api/audit/export.csv?bu=${fx.bu[t].slug}` }) },
+  { method: 'GET', route: 'audit/export.csv', kind: 'globalAudit', build: async () => ({ url: '/api/audit/export.csv' }) },
   { method: 'GET', route: 'projects', kind: 'buList', build: async (fx, t) => ({ url: `/api/projects?bu=${fx.bu[t].slug}` }) },
   {
     method: 'POST',
@@ -112,6 +118,7 @@ function expected(kind: Kind, p: Persona, t: Target): Expect {
   if (kind === 'public') return 'ok';
   if (p === 'ANON' || p === 'DISABLED') return 401;
   if (kind === 'signedIn' || p === 'SYSADMIN') return 'ok';
+  if (kind === 'globalAudit') return 403;
   if (kind === 'utility') return ['OWNER', 'ADMIN', 'MAINTAINER', 'OTHER_BU'].includes(p) ? 'ok' : 403;
 
   const home: Target | null = p === 'OTHER_BU' ? 'B' : p === 'NO_MEMBERSHIP' ? null : 'A';
@@ -122,6 +129,8 @@ function expected(kind: Kind, p: Persona, t: Target): Expect {
       return 'ok';
     case 'buCreate':
       return writer ? 'ok' : 403;
+    case 'buAudit':
+      return p === 'OWNER' || p === 'ADMIN' || p === 'OTHER_BU' ? 'ok' : 403;
     case 'projectRead':
       return writer || p === 'READER_ASSIGNED' ? 'ok' : 404;
     case 'projectWrite':
@@ -210,9 +219,9 @@ describe('authorization matrix (P2 §4, §10)', () => {
   });
 
   for (const c of CASES) {
-    const targets: Target[] = c.kind === 'public' || c.kind === 'signedIn' || c.kind === 'utility' ? ['A'] : ['A', 'B'];
+    const targets: Target[] = c.kind === 'public' || c.kind === 'signedIn' || c.kind === 'utility' || c.kind === 'globalAudit' ? ['A'] : ['A', 'B'];
     for (const t of targets) {
-      it(`${c.method} /api/${c.route}${targets.length > 1 ? ` (project/BU ${t})` : ''}`, async () => {
+      it(`${c.method} /api/${c.route} [${c.kind}]${targets.length > 1 ? ` (project/BU ${t})` : ''}`, async () => {
         const mod = (await import(path.join(root, 'src/app/api', c.route, 'route.ts'))) as Record<string, (req: Request, ctx: unknown) => Promise<Response>>;
         const handler = mod[c.method];
         const got: Record<string, Expect | number> = {};

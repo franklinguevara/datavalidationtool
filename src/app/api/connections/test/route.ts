@@ -4,6 +4,7 @@ import { toConnectionConfig } from '@/lib/connections';
 import { testConnection } from '@/lib/connectors';
 import { oracleEnabled } from '@/lib/connectors/oracle';
 import { requireActor } from '@/lib/auth/actor';
+import { auditCtx, auditNow } from '@/lib/repos/audit';
 import { storedConnection } from '@/lib/repos/projects';
 import { authorize, buScopeById, projectScope } from '@/lib/repos/scope';
 import { logger } from '@/lib/logger';
@@ -39,11 +40,12 @@ async function testRoute(req: Request): Promise<Response> {
   }
   // P2 §4: a saved connection takes its BU from the project; an unsaved one (new project form)
   // names the BU it is tested for, which must be one where the actor may test connections.
+  let scope: { buId: string; projectId?: string; projectName?: string };
   if (projectId) {
-    authorize(actor, 'connection:test', await projectScope(projectId));
+    scope = authorize(actor, 'connection:test', await projectScope(projectId));
   } else {
     if (!buId) return apiError(400, 'VALIDATION_ERROR', 'buId is required to test an unsaved connection');
-    authorize(actor, 'connection:test', await buScopeById(buId));
+    scope = authorize(actor, 'connection:test', await buScopeById(buId));
   }
 
   let stored = null;
@@ -73,5 +75,15 @@ async function testRoute(req: Request): Promise<Response> {
     },
     'connection test',
   );
+  // P2 §6 connection.tested: engine, host and outcome only (the error text may echo user input).
+  await auditNow({
+    ...auditCtx(actor, req),
+    action: 'connection.tested',
+    buId: scope.buId,
+    target: scope.projectId
+      ? { type: 'connection', id: stored?.id ?? null, label: `${scope.projectName} / ${role === 'SOURCE' ? 'source' : 'target'}` }
+      : { type: 'connection', label: 'unsaved connection' },
+    details: { engine: config.engine, host: 'host' in config ? (config.host ?? null) : null, ok: result.ok },
+  });
   return NextResponse.json(result);
 }

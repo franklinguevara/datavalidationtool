@@ -6,7 +6,7 @@ import { createRun } from '@/lib/runs/create-run';
 import { executeRun } from '@/lib/runs/execute-run';
 import { setWorkerRunning } from '@/lib/worker-state';
 import { getBoss, MAINTENANCE_QUEUE, RUN_QUEUE, stopBoss } from './boss';
-import { deleteExpiredRuns, recoverStaleRuns } from './maintenance';
+import { deleteExpiredRuns, purgeAuditEvents, recoverStaleRuns } from './maintenance';
 import { reconcileSchedules } from './schedules';
 
 const runJobSchema = z.object({
@@ -53,6 +53,7 @@ async function handleMaintenance(): Promise<void> {
   try {
     await recoverStaleRuns();
     await deleteExpiredRuns();
+    await purgeAuditEvents();
   } catch (err) {
     logger.error({ err: err instanceof Error ? err.message : String(err) }, 'maintenance failed');
   }

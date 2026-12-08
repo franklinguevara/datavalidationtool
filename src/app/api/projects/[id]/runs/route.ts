@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { apiError, handle } from '@/lib/api';
 import { requireActor } from '@/lib/auth/actor';
+import { auditCtx } from '@/lib/repos/audit';
 import { requestManualRun } from '@/lib/jobs/run-now';
 import { listRuns } from '@/lib/repos/projects';
 import { authorize, projectScope } from '@/lib/repos/scope';
@@ -14,7 +15,7 @@ export async function POST(req: Request, ctx: RouteContext<'/api/projects/[id]/r
     const { actor } = await requireActor(req);
     const { id } = await ctx.params;
     const scope = authorize(actor, 'report:run', await projectScope(id));
-    const r = await requestManualRun(scope.projectId, actor.user.id);
+    const r = await requestManualRun(scope.projectId, auditCtx(actor, req));
     switch (r.status) {
       case 'QUEUED':
         return NextResponse.json({ runId: r.runId }, { status: 202 });

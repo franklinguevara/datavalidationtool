@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { handle, readJson, validationError } from '@/lib/api';
 import { requireActor } from '@/lib/auth/actor';
+import { auditCtx } from '@/lib/repos/audit';
 import { can } from '@/lib/authz/can';
 import { NotFoundError } from '@/lib/authz/errors';
 import { deleteProject, getProjectDetail, readerProjectView, updateProject } from '@/lib/repos/projects';
@@ -30,7 +31,7 @@ export async function PATCH(req: Request, ctx: RouteContext<'/api/projects/[id]'
     if (!json.ok) return json.response;
     const parsed = projectPatchSchema.safeParse(json.body);
     if (!parsed.success) return validationError(parsed.error);
-    await updateProject(scope.projectId, parsed.data);
+    await updateProject(scope.projectId, parsed.data, auditCtx(actor, req));
     return NextResponse.json({ ok: true });
   });
 }
@@ -40,7 +41,7 @@ export async function DELETE(req: Request, ctx: RouteContext<'/api/projects/[id]
     const { actor } = await requireActor(req);
     const { id } = await ctx.params;
     const scope = authorize(actor, 'project:delete', await projectScope(id));
-    await deleteProject(scope.projectId);
+    await deleteProject(scope.projectId, auditCtx(actor, req));
     return new Response(null, { status: 204 });
   });
 }
