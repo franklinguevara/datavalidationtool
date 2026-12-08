@@ -61,8 +61,8 @@ Drafted on the `phase-2` branch from `SPEC_PHASE2.md` §12–13 because no Phase
 - **Checkpoint:** integration tests for each; matrix rows; audit events.
 
 ## P2.8 — Saved views
-- [ ] `SavedView` API (definition validated by zod), data endpoint, CSV export, Reader filtering
-- [ ] `/bu/[slug]/views`, `/bu/[slug]/views/[id]` with the 5 widgets, print view
+- [x] `SavedView` API (definition validated by zod), data endpoint, CSV export, Reader filtering
+- [x] `/bu/[slug]/views`, `/bu/[slug]/views/[id]` with the 5 widgets, print view
 - **Checkpoint:** view tests incl. Reader "N of M"; matrix rows.
 
 ## P2.9 — E2E, docs, release

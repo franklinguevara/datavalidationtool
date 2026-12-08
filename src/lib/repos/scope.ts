@@ -85,6 +85,18 @@ export async function commentScope(commentId: string): Promise<CommentScope | nu
   return { ...cr, commentId: c.id, authorId: c.authorId, createdAt: c.createdAt, deleted: cr.deleted || c.deletedAt !== null };
 }
 
+export type ViewScope = ResolvedScope & { viewId: string; viewName: string; visibility: 'PRIVATE' | 'BU'; createdById: string };
+
+/**
+ * A saved view as `viewerId` may see it: a PRIVATE view of someone else does not exist for them
+ * (404 for everyone but its creator, System Admins included).
+ */
+export async function viewScope(viewId: string, viewerId: string | null): Promise<ViewScope | null> {
+  const v = await prisma.savedView.findUnique({ where: { id: viewId }, select: { id: true, name: true, visibility: true, createdById: true, bu: { select: BU_SELECT } } });
+  if (!v || (v.visibility === 'PRIVATE' && v.createdById !== viewerId)) return null;
+  return { ...bu(v.bu), viewId: v.id, viewName: v.name, visibility: v.visibility, createdById: v.createdById };
+}
+
 export function authorize<S extends ResolvedScope>(
   actor: Actor,
   permission: Permission,

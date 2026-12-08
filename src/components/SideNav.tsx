@@ -21,6 +21,7 @@ export function SideNav({ auditBus, memberBus, systemAdmin }: { auditBus: string
     <nav aria-label="Main" className="w-48 shrink-0 space-y-4 border-r px-4 py-6 print:hidden">
       <div className="space-y-1">
         {slug ? item(`/bu/${slug}/projects`, 'Projects') : item('/', 'Projects')}
+        {slug ? item(`/bu/${slug}/views`, 'Saved views') : null}
         {slug && memberBus.includes(slug) ? item(`/bu/${slug}/members`, 'Members') : null}
         {slug && auditBus.includes(slug) ? item(`/bu/${slug}/audit`, 'Audit log') : null}
       </div>

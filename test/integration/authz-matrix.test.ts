@@ -37,6 +37,8 @@ interface Fixtures {
   check: Record<Target, string>;
   run: Record<Target, string>;
   checkResult: Record<Target, string>;
+  /** A BU-visible saved view in each BU. */
+  view: Record<Target, string>;
   users: Record<Persona, string | null>;
   /** A user who is a MAINTAINER in both BUs (target of member changes) and one with no memberships. */
   memberOf: Record<Target, string>;
@@ -78,6 +80,8 @@ interface Helpers {
   rule: () => Promise<string>;
   /** A new comment by the calling persona on the target check result. */
   comment: () => Promise<string>;
+  /** A new BU-visible saved view in the target BU. */
+  view: () => Promise<string>;
 }
 
 interface Case {
@@ -88,6 +92,7 @@ interface Case {
   build: (fx: Fixtures, t: Target, h: Helpers) => Promise<{ params?: Record<string, string>; url?: string; body?: unknown }>;
 }
 
+const VIEW_DEF = { projectIds: 'ALL', timeRange: { kind: 'relative', last: '30d' } };
 const SOURCE_SQL = readFixture('fixtures/checks/source_checks.sql');
 const unreachable = { ...FIXTURES.sourcePg, host: '127.0.0.1', port: 1, label: 'Nowhere' };
 
@@ -195,6 +200,19 @@ const CASES: Case[] = [
   { method: 'DELETE', route: 'runs/[runId]/sign-off', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { runId: await h.signedRun() } }) },
   { method: 'DELETE', route: 'runs/[runId]', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { runId: await h.run() } }) },
   { method: 'POST', route: 'runs/bulk-delete', kind: 'projectWrite', build: async (_fx, _t, h) => ({ body: { runIds: [await h.run()] } }) },
+  // P2.8: saved views (view:read for every member; create/update/delete for Maintainers and above)
+  { method: 'GET', route: 'bus/[id]/views', kind: 'buList', build: async (fx, t) => ({ params: { id: fx.bu[t].id } }) },
+  {
+    method: 'POST',
+    route: 'bus/[id]/views',
+    kind: 'buCreate',
+    build: async (fx, t) => ({ params: { id: fx.bu[t].id }, body: { name: `matrix view ${randomUUID().slice(0, 8)}`, definition: { projectIds: 'ALL', timeRange: { kind: 'relative', last: '7d' } } } }),
+  },
+  { method: 'GET', route: 'views/[id]', kind: 'buList', build: async (fx, t) => ({ params: { id: fx.view[t] } }) },
+  { method: 'PATCH', route: 'views/[id]', kind: 'buCreate', build: async (fx, t) => ({ params: { id: fx.view[t] }, body: { description: 'matrix' } }) },
+  { method: 'DELETE', route: 'views/[id]', kind: 'buCreate', build: async (_fx, _t, h) => ({ params: { id: await h.view() } }) },
+  { method: 'GET', route: 'views/[id]/data', kind: 'buList', build: async (fx, t) => ({ params: { id: fx.view[t] } }) },
+  { method: 'GET', route: 'views/[id]/export.csv', kind: 'buList', build: async (fx, t) => ({ params: { id: fx.view[t] }, url: `/api/views/${fx.view[t]}/export.csv?widget=runsList` }) },
   { method: 'POST', route: 'admin/runs/[runId]/restore', kind: 'sysAdminProject', build: async (_fx, _t, h) => ({ params: { runId: await h.deletedRun() } }) },
 ];
 
@@ -294,6 +312,10 @@ beforeAll(async () => {
   await member('DISABLED', fx.bu.A.id, 'MAINTAINER', 'DISABLED');
   users.NO_MEMBERSHIP = await createUser(`authz NO_MEMBERSHIP ${tag}`);
   fx.users = users as Fixtures['users'];
+  for (const t of ['A', 'B'] as const) {
+    const v = await prisma.savedView.create({ data: { buId: fx.bu[t].id, name: `matrix view ${t}`, definition: VIEW_DEF, createdById: users.SYSADMIN! } });
+    fx.view = { ...fx.view, [t]: v.id } as Fixtures['view'];
+  }
   fx.owner = { A: users.OWNER!, B: users.OTHER_BU! };
   fx.candidate = await createUser(`authz candidate ${tag}`);
   const both = await createUser(`authz member-of-both ${tag}`);
@@ -361,6 +383,8 @@ describe('authorization matrix (P2 §4, §10)', () => {
             },
             rule: async () =>
               (await prisma.acceptanceRule.create({ data: { projectId: fx.project[t], checkName: 'row_count', defectType: 'VALUE_MISMATCH', reason: 'matrix', createdById: fx.users.SYSADMIN! } })).id,
+            view: async () =>
+              (await prisma.savedView.create({ data: { buId: fx.bu[t].id, name: `matrix fresh ${randomUUID()}`, definition: VIEW_DEF, createdById: fx.users.SYSADMIN! } })).id,
             comment: async () =>
               (await prisma.defectComment.create({ data: { checkResultId: fx.checkResult[t], authorId: fx.users[p] ?? fx.users.SYSADMIN!, body: 'mine' } })).id,
           };
