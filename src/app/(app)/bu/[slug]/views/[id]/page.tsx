@@ -2,8 +2,14 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { PrintButton } from '@/components/PrintButton';
 import { StackedBars } from '@/components/StackedBars';
-import { StatusBadge } from '@/components/StatusBadge';
-import { ViewEditorButton, WIDGET_LABELS } from '@/components/ViewEditor';
+import { CheckCircle2, Minus } from 'lucide-react';
+import type { Metadata } from 'next';
+import { ViewExportMenu } from '@/components/report/ViewExportMenu';
+import { Breadcrumbs } from '@/components/shell/Breadcrumbs';
+import { StatusBadge, statusMeta } from '@/components/status';
+import { t } from '@/i18n/en';
+import { buDisplayName } from '@/lib/repos/bus';
+import { ViewEditorButton } from '@/components/ViewEditor';
 import { buttonVariants } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { guard, pageActor } from '@/lib/auth/page-guard';
@@ -19,14 +25,17 @@ import { ServiceError } from '@/lib/projects/errors';
 import { DeleteViewButton } from './ViewActions';
 
 export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: 'Saved view' };
+const V = t.views;
+const C2 = t.views.col2;
 
 const STATUS_SERIES = [
-  { key: 'PASSED', label: 'Passed', className: 'bg-status-pass' },
-  { key: 'PASSED_WITH_EXCEPTIONS', label: 'Passed with exceptions', className: 'bg-status-accepted' },
-  { key: 'FAILED', label: 'Failed', className: 'bg-status-fail' },
-  { key: 'ERROR', label: 'Error', className: 'bg-status-error' },
-  { key: 'SKIPPED', label: 'Skipped', className: 'bg-status-skipped' },
-  { key: 'RUNNING', label: 'Running', className: 'bg-status-running' },
+  { key: 'PASSED', label: statusMeta('PASSED').label, className: 'bg-status-pass' },
+  { key: 'PASSED_WITH_EXCEPTIONS', label: statusMeta('PASSED_WITH_EXCEPTIONS').label, className: 'bg-status-accepted' },
+  { key: 'FAILED', label: statusMeta('FAILED').label, className: 'bg-status-fail' },
+  { key: 'ERROR', label: statusMeta('ERROR').label, className: 'bg-status-error' },
+  { key: 'SKIPPED', label: statusMeta('SKIPPED').label, className: 'bg-status-skipped' },
+  { key: 'RUNNING', label: statusMeta('RUNNING').label, className: 'bg-status-running' },
 ];
 const TYPE_COLORS = ['bg-chart-1', 'bg-chart-2', 'bg-chart-3', 'bg-chart-4', 'bg-chart-5', 'bg-status-skipped', 'bg-status-accepted', 'bg-status-error'];
 const TYPE_SERIES = DEFECT_TYPES.map((t, i) => ({ key: t, label: defectTypeLabel(t), className: TYPE_COLORS[i % TYPE_COLORS.length] }));
@@ -44,7 +53,11 @@ export default async function ViewPage({ params, searchParams }: PageProps<'/bu/
     result = await viewForActor(actor, scope);
   } catch (e) {
     if (e instanceof ServiceError && e.code === 'INVALID_DEFINITION') {
-      return <p role="alert" className="text-sm">{e.message}</p>;
+      return (
+        <p role="alert" className="rounded-md border border-l-4 border-l-status-fail bg-status-fail-bg p-4 text-sm">
+          {e.message}
+        </p>
+      );
     }
     throw e;
   }
@@ -54,39 +67,37 @@ export default async function ViewPage({ params, searchParams }: PageProps<'/bu/
   const base = `/bu/${slug}/views/${view.id}`;
   const editorProjects = canEdit && !print ? (await listProjects({ buId: scope.buId, projectIds: null })).map((p) => ({ id: p.id, name: p.name })) : [];
   const runHref = (projectId: string, runId: string) => `/bu/${slug}/projects/${projectId}/runs/${runId}`;
+  const buName = (await buDisplayName(scope.buId)) || slug;
 
   return (
     <section className="space-y-6">
-      <nav className="text-sm text-muted-foreground print:hidden">
-        <Link href={`/bu/${slug}/views`} className="underline-offset-4 hover:underline">
-          Saved views
-        </Link>{' '}
-        / {view.name}
-      </nav>
-      <header className="space-y-2">
+      <div className="print:hidden">
+        <Breadcrumbs items={[{ label: buName, href: `/bu/${slug}/projects` }, { label: V.title, href: `/bu/${slug}/views` }, { label: view.name }]} />
+      </div>
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="space-y-1">
         <h1 className="text-2xl font-semibold">{view.name}</h1>
-        {view.description ? <p className="text-sm text-muted-foreground">{view.description}</p> : null}
-        <p className="text-sm text-muted-foreground">
-          {formatDateTime(data.range.from, tz)} – {formatDateTime(data.range.to, tz)} · {formatCount(data.runsTotal)} runs
-        </p>
+        {view.description ? <p className="max-w-prose text-sm text-muted-foreground">{view.description}</p> : null}
+        <p className="text-sm text-muted-foreground tabular-nums">{V.range(formatDateTime(data.range.from, tz), formatDateTime(data.range.to, tz), V.runsCount(data.runsTotal))}</p>
         {projects.shown < projects.total ? (
           <p role="status" className="text-sm">
-            Showing {projects.shown} of {projects.total} projects you have access to.
+            {V.partial(projects.shown, projects.total)}
           </p>
         ) : null}
-        <div className="flex flex-wrap gap-2 print:hidden">
+        </div>
+        <div className="flex shrink-0 flex-wrap gap-2 print:hidden">
           {print ? (
             <>
               <PrintButton />
               <Link href={base} className={buttonVariants({ variant: 'outline' })}>
-                Back to the view
+                {V.backToView}
               </Link>
             </>
           ) : (
             <>
               {canEdit ? (
                 <ViewEditorButton
-                  label="Edit view"
+                  label={V.editView}
                   variant="outline"
                   buId={scope.buId}
                   buSlug={slug}
@@ -94,15 +105,7 @@ export default async function ViewPage({ params, searchParams }: PageProps<'/bu/
                   view={{ id: view.id, name: view.name, description: view.description, visibility: view.visibility, definition: def }}
                 />
               ) : null}
-              <a href={`/api/views/${view.id}/export.csv?widget=latestStatus`} className={buttonVariants({ variant: 'outline' })} download>
-                CSV: latest status
-              </a>
-              <a href={`/api/views/${view.id}/export.csv?widget=runsList`} className={buttonVariants({ variant: 'outline' })} download>
-                CSV: runs
-              </a>
-              <Link href={`${base}?print=1`} className={buttonVariants({ variant: 'outline' })}>
-                Print view
-              </Link>
+              <ViewExportMenu viewId={view.id} printHref={`${base}?print=1`} />
               {can(actor, 'view:delete', scope) ? <DeleteViewButton viewId={view.id} name={view.name} afterDelete={`/bu/${slug}/views`} /> : null}
             </>
           )}
@@ -110,20 +113,20 @@ export default async function ViewPage({ params, searchParams }: PageProps<'/bu/
       </header>
 
       {def.layout.latestStatus ? (
-        <section className="space-y-2 break-inside-avoid-page">
-          <h2 className="text-lg font-semibold">{WIDGET_LABELS.latestStatus}</h2>
+        <section className="space-y-3 rounded-md border bg-surface p-5 break-inside-avoid-page">
+          <h2 className="text-lg font-semibold">{V.widgets.latestStatus}</h2>
           {data.latest.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No projects.</p>
+            <p className="text-sm text-muted-foreground">{V.noProjects}</p>
           ) : (
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Project</TableHead>
-                  <TableHead>Last run</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Open defects</TableHead>
-                  <TableHead className="text-right">Accepted</TableHead>
-                  <TableHead>Signed off</TableHead>
+                  <TableHead>{C2.project}</TableHead>
+                  <TableHead>{C2.lastRun}</TableHead>
+                  <TableHead>{C2.status}</TableHead>
+                  <TableHead className="text-right">{C2.open}</TableHead>
+                  <TableHead className="text-right">{C2.accepted}</TableHead>
+                  <TableHead>{C2.signedOff}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -132,11 +135,11 @@ export default async function ViewPage({ params, searchParams }: PageProps<'/bu/
                     <TableCell className="font-medium">{l.project}</TableCell>
                     <TableCell className="text-sm">
                       {l.runId && l.startedAt ? (
-                        <Link href={runHref(l.projectId, l.runId)} className="underline-offset-4 hover:underline">
+                        <Link href={runHref(l.projectId, l.runId)} className="font-medium text-brand hover:underline">
                           {formatDateTime(l.startedAt, tz)}
                         </Link>
                       ) : (
-                        'No run in range'
+                        V.noRunInRange
                       )}
                     </TableCell>
                     <TableCell>
@@ -144,7 +147,7 @@ export default async function ViewPage({ params, searchParams }: PageProps<'/bu/
                     </TableCell>
                     <TableCell className="text-right text-sm">{formatCount(l.defectsOpen)}</TableCell>
                     <TableCell className="text-right text-sm">{formatCount(l.defectsAccepted)}</TableCell>
-                    <TableCell className="text-sm">{l.signedOff === null ? '—' : l.signedOff ? '✓ Yes' : 'No'}</TableCell>
+                    <TableCell className="text-sm">{l.signedOff === null ? <Minus className="size-4 text-muted-foreground" aria-label={t.common.none} /> : <SignedOff yes={l.signedOff} />}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -154,33 +157,33 @@ export default async function ViewPage({ params, searchParams }: PageProps<'/bu/
       ) : null}
 
       {def.layout.statusOverTime ? (
-        <section className="space-y-2 break-inside-avoid-page">
-          <h2 className="text-lg font-semibold">{WIDGET_LABELS.statusOverTime}</h2>
-          <StackedBars rows={data.statusOverTime.map((r) => ({ label: `${r.day} · ${r.project}`, counts: r.counts }))} series={STATUS_SERIES} emptyText="No runs in range." />
+        <section className="space-y-3 rounded-md border bg-surface p-5 break-inside-avoid-page">
+          <h2 className="text-lg font-semibold">{V.widgets.statusOverTime}</h2>
+          <StackedBars rows={data.statusOverTime.map((r) => ({ label: `${r.day} · ${r.project}`, counts: r.counts }))} series={STATUS_SERIES} emptyText={V.noRuns} />
         </section>
       ) : null}
 
       {def.layout.defectsOverTime ? (
-        <section className="space-y-2 break-inside-avoid-page">
-          <h2 className="text-lg font-semibold">{WIDGET_LABELS.defectsOverTime}</h2>
-          <StackedBars rows={data.defectsOverTime.map((r) => ({ label: r.day, counts: r.counts }))} series={TYPE_SERIES} emptyText="No defects in range." />
+        <section className="space-y-3 rounded-md border bg-surface p-5 break-inside-avoid-page">
+          <h2 className="text-lg font-semibold">{V.widgets.defectsOverTime}</h2>
+          <StackedBars rows={data.defectsOverTime.map((r) => ({ label: r.day, counts: r.counts }))} series={TYPE_SERIES} emptyText={V.noDefects} />
         </section>
       ) : null}
 
       {def.layout.topFailingChecks ? (
-        <section className="space-y-2 break-inside-avoid-page">
-          <h2 className="text-lg font-semibold">{WIDGET_LABELS.topFailingChecks}</h2>
+        <section className="space-y-3 rounded-md border bg-surface p-5 break-inside-avoid-page">
+          <h2 className="text-lg font-semibold">{V.widgets.topFailingChecks}</h2>
           {data.topFailingChecks.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No failing checks in range.</p>
+            <p className="text-sm text-muted-foreground">{V.noFailing}</p>
           ) : (
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Check</TableHead>
-                  <TableHead>Project</TableHead>
-                  <TableHead className="text-right">Failed runs</TableHead>
-                  <TableHead className="text-right">Errored runs</TableHead>
-                  <TableHead>Last failure</TableHead>
+                  <TableHead>{C2.check}</TableHead>
+                  <TableHead>{C2.project}</TableHead>
+                  <TableHead className="text-right">{C2.failedRuns}</TableHead>
+                  <TableHead className="text-right">{C2.erroredRuns}</TableHead>
+                  <TableHead>{C2.lastFailure}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -200,44 +203,44 @@ export default async function ViewPage({ params, searchParams }: PageProps<'/bu/
       ) : null}
 
       {def.layout.runsList ? (
-        <section className="space-y-2">
-          <h2 className="text-lg font-semibold">{WIDGET_LABELS.runsList}</h2>
+        <section className="space-y-3 rounded-md border bg-surface p-5">
+          <h2 className="text-lg font-semibold">{V.widgets.runsList}</h2>
           {data.runsList.length < data.runsTotal ? (
             <p className="text-xs text-muted-foreground">
-              Showing the latest {formatCount(data.runsList.length)} of {formatCount(data.runsTotal)} runs; the CSV has all of them.
+              {V.runsCapped(formatCount(data.runsList.length), formatCount(data.runsTotal))}
             </p>
           ) : null}
           {data.runsList.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No runs in range.</p>
+            <p className="text-sm text-muted-foreground">{V.noRuns}</p>
           ) : (
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Started</TableHead>
-                  <TableHead>Project</TableHead>
-                  <TableHead>Trigger</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Open defects</TableHead>
-                  <TableHead className="text-right">Accepted</TableHead>
-                  <TableHead>Signed off</TableHead>
+                  <TableHead>{C2.started}</TableHead>
+                  <TableHead>{C2.project}</TableHead>
+                  <TableHead>{C2.trigger}</TableHead>
+                  <TableHead>{C2.status}</TableHead>
+                  <TableHead className="text-right">{C2.open}</TableHead>
+                  <TableHead className="text-right">{C2.accepted}</TableHead>
+                  <TableHead>{C2.signedOff}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {data.runsList.map((r) => (
                   <TableRow key={r.id}>
                     <TableCell className="text-sm whitespace-nowrap">
-                      <Link href={runHref(r.projectId, r.id)} className="underline-offset-4 hover:underline">
+                      <Link href={runHref(r.projectId, r.id)} className="font-medium text-brand hover:underline">
                         {formatDateTime(r.startedAt, tz)}
                       </Link>
                     </TableCell>
                     <TableCell className="text-sm">{r.project}</TableCell>
-                    <TableCell className="text-xs">{r.trigger === 'MANUAL' ? 'Manual' : 'Scheduled'}</TableCell>
+                    <TableCell className="text-xs">{r.trigger === 'MANUAL' ? t.report.manual : t.report.scheduled}</TableCell>
                     <TableCell>
                       <StatusBadge status={r.status} />
                     </TableCell>
                     <TableCell className="text-right text-sm">{formatCount(r.defectsOpen)}</TableCell>
                     <TableCell className="text-right text-sm">{formatCount(r.defectsAccepted)}</TableCell>
-                    <TableCell className="text-sm">{r.signedOff ? '✓ Yes' : 'No'}</TableCell>
+                    <TableCell className="text-sm"><SignedOff yes={r.signedOff} /></TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -246,5 +249,16 @@ export default async function ViewPage({ params, searchParams }: PageProps<'/bu/
         </section>
       ) : null}
     </section>
+  );
+}
+
+function SignedOff({ yes }: { yes: boolean }) {
+  return yes ? (
+    <span className="inline-flex items-center gap-1 text-status-pass">
+      <CheckCircle2 className="size-4" aria-hidden />
+      {V.signedOffYes}
+    </span>
+  ) : (
+    <span className="text-muted-foreground">{V.signedOffNo}</span>
   );
 }

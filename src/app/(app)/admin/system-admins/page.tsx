@@ -1,3 +1,6 @@
+import type { Metadata } from 'next';
+import { PageHeader } from '@/components/shell/PageHeader';
+import { t } from '@/i18n/en';
 import { guard, pageActor } from '@/lib/auth/page-guard';
 import { can } from '@/lib/authz/can';
 import { requirePermission } from '@/lib/authz/errors';
@@ -8,6 +11,7 @@ import { EmergencyAccountSecurity } from './EmergencyAccountSecurity';
 import { TransferEntraAdmin } from './TransferEntraAdmin';
 
 export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: t.admin.systemAdmins };
 
 /** Admin → System admins (P2 §1.5): two fixed slots; only the break-glass admin can transfer the Entra slot. */
 export default async function SystemAdminsPage() {
@@ -36,8 +40,8 @@ export default async function SystemAdminsPage() {
     </div>
   );
   return (
-    <section className="max-w-4xl space-y-4">
-      <h1 className="text-2xl font-semibold">System admins</h1>
+    <section className="max-w-4xl space-y-6">
+      <PageHeader crumbs={[{ label: t.admin.title, href: '/admin' }, { label: t.admin.systemAdmins }]} title={t.admin.systemAdmins} subtitle={t.admin.subtitles.systemAdmins} />
       <p className="text-sm text-muted-foreground">DVT has exactly two System Admin slots. There is no way to add a third.</p>
       <div className="grid gap-4 md:grid-cols-2">
         {card('Break-glass (emergency) account', slots.breakGlass, <p className="text-xs text-muted-foreground">Signs in at /login/admin with a password and an authenticator app.</p>)}

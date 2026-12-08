@@ -68,6 +68,15 @@
   --chart-4: #7a5c00;
   --chart-5: #8a4fbf;
 
+  /* Microsoft identity button (Microsoft's sign-in branding guidelines, light theme) */
+  --ms-button-bg: #ffffff;
+  --ms-button-text: #5e5e5e;
+  --ms-button-border: #8c8c8c;
+  --ms-logo-red: #f25022;
+  --ms-logo-green: #7fba00;
+  --ms-logo-blue: #00a4ef;
+  --ms-logo-yellow: #ffb900;
+
   /* Typography (§3.2). The families come from next/font (src/app/fonts.ts). */
   --font-sans-stack: var(--font-inter), system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; /* TODO(brand): official Crowley typeface */
   --font-mono-stack: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -145,6 +154,15 @@
   --chart-3: #4cc9d3;
   --chart-4: #e0b341;
   --chart-5: #c49bea;
+
+  /* Microsoft identity button, dark theme */
+  --ms-button-bg: #2f2f2f;
+  --ms-button-text: #ffffff;
+  --ms-button-border: #2f2f2f;
+  --ms-logo-red: #f25022;
+  --ms-logo-green: #7fba00;
+  --ms-logo-blue: #00a4ef;
+  --ms-logo-yellow: #ffb900;
 
   --elevation-popover: 0 8px 24px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.3);
   --elevation-sticky: 0 2px 4px rgb(0 0 0 / 0.3);

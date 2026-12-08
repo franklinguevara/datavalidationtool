@@ -1,13 +1,14 @@
 'use client';
 
-import { ArrowRight, CheckCircle2, Pencil, XCircle } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Loader2, Pencil, XCircle } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { ConnectionForm, type LastTest } from '@/components/ConnectionForm';
+import { ConnectionForm, storedTest, type LastTest } from '@/components/ConnectionForm';
 import { EngineTag } from '@/components/EngineTag';
 import { SqlFilePicker } from '@/components/SqlFilePicker';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import type { ParseSummary, SqlFileValue } from '@/lib/api-types';
 import { api, detailLines } from '@/lib/client-api';
@@ -82,7 +83,7 @@ export function DatabaseCards({ projectId, timezone, connections, checkCounts, o
         );
       })}
       <Sheet open={editing !== null} onOpenChange={(o) => !o && setEditing(null)}>
-        <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
+        <SheetContent className="w-full gap-0 overflow-y-auto data-[side=right]:sm:max-w-2xl">
           {editing && connections[editing] && (
             <EditConnection
               key={editing}
@@ -145,13 +146,13 @@ function EditConnection({
       if (formDirty) {
         await api(`/api/projects/${projectId}/connections/${role.toLowerCase()}`, {
           method: 'PUT',
-          body: { connection: toConnectionPayload(form), lastTest },
+          body: { connection: toConnectionPayload(form), lastTest: storedTest(lastTest) },
         });
       }
       if (lines.length) {
-        setResult({ ok: false, lines: ['Saved, but source and target checks do not pair — runs are blocked until fixed:', ...lines] });
+        setResult({ ok: false, lines: [D.savedUnpaired, ...lines] });
       } else {
-        toast.success('Database saved');
+        toast.success(D.saved);
         onDone();
       }
       router.refresh();
@@ -164,11 +165,11 @@ function EditConnection({
 
   return (
     <>
-      <SheetHeader>
-        <SheetTitle>{role === 'SOURCE' ? 'Source database' : 'Target database'}</SheetTitle>
-        <SheetDescription>Secret fields are never shown; leave them blank to keep the saved values.</SheetDescription>
+      <SheetHeader className="px-6 pt-6">
+        <SheetTitle>{role === 'SOURCE' ? t.wizard.steps[1] : t.wizard.steps[2]}</SheetTitle>
+        <SheetDescription>{D.sheetIntro}</SheetDescription>
       </SheetHeader>
-      <div className="space-y-5 px-4">
+      <div className="space-y-6 px-6 pb-6">
         <ConnectionForm
           role={role}
           value={form}
@@ -177,7 +178,7 @@ function EditConnection({
             setFormDirty(true);
           }}
           errors={errors}
-          showErrors={showErrors || formDirty}
+          showErrors={showErrors}
           saved={saved}
           projectId={projectId}
           lastTest={lastTest}
@@ -189,9 +190,12 @@ function EditConnection({
         />
         <hr />
         {role === 'TARGET' && (
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={sameFile} onChange={(e) => setSameFile(e.target.checked)} />
-            Use the same queries file as source
+          <label className="flex items-start gap-2 text-sm">
+            <Checkbox checked={sameFile} onCheckedChange={(v) => setSameFile(Boolean(v))} className="mt-0.5" />
+            <span>
+              <span className="font-medium">{t.wizard.sameFile}</span>
+              <span className="block text-xs text-muted-foreground">{t.wizard.sameFileHint}</span>
+            </span>
           </label>
         )}
         {!(role === 'TARGET' && sameFile) && (
@@ -202,23 +206,24 @@ function EditConnection({
             current={connection.usesSourceFile ? null : { fileName: connection.sqlFileName, checks: currentChecks }}
           />
         )}
-        {showErrors && needsTargetFile && <p className="text-xs text-status-fail">Upload the target queries file, or tick the box above.</p>}
+        {showErrors && needsTargetFile && <p className="text-xs font-medium text-status-fail">{D.needTargetFile}</p>}
         {result && (
-          <div role="alert" className="rounded-md border border-status-fail/40 bg-status-fail-bg p-3 text-xs text-status-fail">
+          <div role="alert" className="rounded-md border border-l-4 border-l-status-fail bg-status-fail-bg p-3 text-sm">
             {result.lines.map((l, i) => (
-              <p key={i} className={i === 0 ? 'font-medium' : undefined}>
+              <p key={i} className={i === 0 ? 'font-semibold text-status-fail' : 'text-xs'}>
                 {l}
               </p>
             ))}
           </div>
         )}
       </div>
-      <SheetFooter className="flex-row justify-end gap-2 border-t">
+      <SheetFooter className="sticky bottom-0 flex-row justify-end gap-2 border-t bg-surface px-6 py-4">
         <Button variant="outline" onClick={onDone}>
-          {result ? 'Close' : 'Cancel'}
+          {result ? t.common.close : t.common.cancel}
         </Button>
         <Button onClick={save} disabled={saving || (!formDirty && !sqlChanged)}>
-          {saving ? 'Saving…' : 'Save'}
+          {saving ? <Loader2 className="animate-spin" aria-hidden /> : null}
+          {saving ? D.saving : D.save}
         </Button>
       </SheetFooter>
     </>

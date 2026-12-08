@@ -74,6 +74,13 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-ms-button: var(--ms-button-bg);
+  --color-ms-button-text: var(--ms-button-text);
+  --color-ms-button-border: var(--ms-button-border);
+  --color-ms-red: var(--ms-logo-red);
+  --color-ms-green: var(--ms-logo-green);
+  --color-ms-blue: var(--ms-logo-blue);
+  --color-ms-yellow: var(--ms-logo-yellow);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
@@ -116,6 +123,16 @@
     0%, 100% { opacity: 1; }
     50% { opacity: 0.45; }
   }
+}
+
+/* Sign-in motion pattern (§3.4, §4.2): a slow drift, disabled with reduced motion. */
+@keyframes motion-drift {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(-24px); }
+}
+.motion-drift { animation: motion-drift 24s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .motion-drift { animation: none; }
 }
 
 /* shadcn/ui theme variables mapped onto DVT tokens (both themes follow automatically). */

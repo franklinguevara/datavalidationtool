@@ -2,7 +2,9 @@
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import Link from 'next/link';
+import { AlertCircle, ArrowLeft } from 'lucide-react';
+import { t } from '@/i18n/en';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { authClient } from '@/lib/auth/client';
@@ -114,22 +116,21 @@ export function BreakGlassForm({ setup }: { setup: Setup }) {
   };
 
   return (
-    <Card className="w-full max-w-sm">
-      <CardHeader>
-        <CardTitle className="text-xl">Emergency admin sign-in</CardTitle>
-        <CardDescription>
-          For emergencies only. Every sign-in is recorded and reported to the System Admin.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
+    <div className="w-full max-w-sm space-y-6">
+      <div className="space-y-2">
+        <h1 className="text-2xl font-semibold">{t.auth.breakGlassTitle}</h1>
+        <p className="text-sm text-muted-foreground">{t.auth.breakGlassIntro}</p>
+      </div>
+      <div className="flex flex-col gap-4">
         {error ? (
-          <p role="alert" className="rounded border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
+          <p role="alert" className="flex items-start gap-2 rounded-md border border-l-4 border-l-status-fail bg-status-fail-bg p-3 text-sm">
+            <AlertCircle className="mt-px size-4 shrink-0 text-status-fail" aria-hidden />
             {error}
           </p>
         ) : null}
 
         {step === 'credentials' ? (
-          <form onSubmit={onCredentials} className="flex flex-col gap-3">
+          <form onSubmit={onCredentials} className="flex flex-col gap-4">
             <Labeled id="username" label="Username">
               <Input id="username" name="username" autoComplete="username" required />
             </Labeled>
@@ -141,7 +142,7 @@ export function BreakGlassForm({ setup }: { setup: Setup }) {
         ) : null}
 
         {step === 'totp' ? (
-          <form onSubmit={onTotp} className="flex flex-col gap-3">
+          <form onSubmit={onTotp} className="flex flex-col gap-4">
             <Labeled id="code" label="Authenticator code">
               <Input id="code" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,7}" required autoFocus />
             </Labeled>
@@ -150,7 +151,7 @@ export function BreakGlassForm({ setup }: { setup: Setup }) {
         ) : null}
 
         {step === 'password' ? (
-          <form onSubmit={onPassword} className="flex flex-col gap-3">
+          <form onSubmit={onPassword} className="flex flex-col gap-4">
             <p className="text-sm">First sign-in: choose a new password (at least {MIN} characters).</p>
             <Labeled id="currentPassword" label="Current (initial) password">
               <Input id="currentPassword" name="currentPassword" type="password" autoComplete="current-password" required />
@@ -166,7 +167,7 @@ export function BreakGlassForm({ setup }: { setup: Setup }) {
         ) : null}
 
         {step === 'enroll' ? (
-          <form onSubmit={onEnroll} className="flex flex-col gap-3">
+          <form onSubmit={onEnroll} className="flex flex-col gap-4">
             <p className="text-sm">Set up an authenticator app (TOTP). It will be required at every emergency sign-in.</p>
             {password ? null : (
               <Labeled id="enroll-password" label="Password">
@@ -178,9 +179,9 @@ export function BreakGlassForm({ setup }: { setup: Setup }) {
         ) : null}
 
         {step === 'enroll-verify' ? (
-          <form onSubmit={onEnrollVerify} className="flex flex-col gap-3">
+          <form onSubmit={onEnrollVerify} className="flex flex-col gap-4">
             <p className="text-sm">In your authenticator app, add an account with this setup key, then enter the code it shows.</p>
-            <code className="break-all rounded border bg-muted p-2 text-sm" aria-label="Setup key">
+            <code className="rounded-sm border bg-surface-sunken p-3 font-mono text-sm break-all" aria-label="Setup key">
               {secret}
             </code>
             <Labeled id="enroll-code" label="Authenticator code">
@@ -189,8 +190,16 @@ export function BreakGlassForm({ setup }: { setup: Setup }) {
             <Button type="submit" disabled={busy}>Finish setup</Button>
           </form>
         ) : null}
-      </CardContent>
-    </Card>
+      </div>
+      {step === 'credentials' ? (
+        <p className="border-t pt-6 text-center">
+          <Link href="/login" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground hover:underline">
+            <ArrowLeft className="size-3.5" aria-hidden />
+            {t.auth.backToSignIn}
+          </Link>
+        </p>
+      ) : null}
+    </div>
   );
 }
 

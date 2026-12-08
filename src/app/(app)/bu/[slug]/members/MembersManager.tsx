@@ -1,15 +1,20 @@
 'use client';
+import { Ban, CheckCircle2, Lock, MailQuestion, Pencil, UserMinus, UserPlus } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { cn } from 'cn';
+import { t } from '@/i18n/en';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { NativeSelect } from '@/components/NativeSelect';
 import { PeoplePicker, type DirectoryPerson } from '@/components/PeoplePicker';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { api } from '@/lib/client-api';
-import { ROLE_LABELS } from '@/lib/format';
+import { formatDateTime, formatRelative, ROLE_LABELS } from '@/lib/format';
+
+const M = t.members;
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join('');
 
 type Role = 'ADMIN' | 'MAINTAINER' | 'READER';
 interface Member {
@@ -55,72 +60,96 @@ export function MembersManager({
 
   return (
     <>
-      {canManage ? (
-        <div className="flex justify-end">
-          <Button onClick={() => setAdding(true)}>Add people</Button>
-        </div>
-      ) : null}
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Name</TableHead>
-            <TableHead>Role</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead>Assigned projects</TableHead>
-            <TableHead>Last sign-in</TableHead>
-            <TableHead>Added by</TableHead>
-            {canManage ? <TableHead className="text-right">Actions</TableHead> : null}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {members.map((m) => {
-            const locked = m.role === 'OWNER' || m.userId === selfId;
-            return (
-              <TableRow key={m.id}>
-                <TableCell>
-                  <span className="font-medium">{m.name}</span>
-                  <p className="text-xs text-muted-foreground">
-                    {m.email}
-                    {m.jobTitle ? ` · ${m.jobTitle}` : ''}
-                  </p>
-                </TableCell>
-                <TableCell className="text-sm">
-                  {ROLE_LABELS[m.role]}
-                  {m.role === 'OWNER' ? (
-                    <span className="ml-1" role="img" aria-label="Locked: only a System Admin can change the Owner" title="Only a System Admin can change the BU Owner">
-                      🔒
-                    </span>
-                  ) : null}
-                </TableCell>
-                <TableCell>
-                  <Badge variant={m.status === 'DISABLED' ? 'destructive' : m.status === 'INVITED' ? 'outline' : 'secondary'}>{STATUS_LABEL[m.status]}</Badge>
-                </TableCell>
-                <TableCell className="max-w-56 text-sm">{m.role === 'READER' ? m.projectIds.map((p) => projectName.get(p) ?? p).join(', ') || '—' : '—'}</TableCell>
-                <TableCell className="text-sm">{m.lastSignInAt ? new Date(m.lastSignInAt).toLocaleString() : 'Never'}</TableCell>
-                <TableCell className="text-sm">{m.addedBy ?? '—'}</TableCell>
-                {canManage ? (
-                  <TableCell className="space-x-2 text-right">
-                    {locked ? (
-                      <span className="text-xs text-muted-foreground">
-                        {m.userId === selfId ? 'You' : systemAdmin ? 'Use Admin → Transfer ownership' : 'Owner'}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-muted-foreground">{M.count(members.length)}</p>
+        {canManage ? (
+          <Button onClick={() => setAdding(true)}>
+            <UserPlus aria-hidden />
+            {M.add}
+          </Button>
+        ) : null}
+      </div>
+      <div className="overflow-x-auto rounded-md border bg-surface">
+        <table className="w-full min-w-[56rem] text-sm">
+          <thead className="bg-surface-sunken text-left text-xs text-muted-foreground">
+            <tr>
+              <th scope="col" className="px-4 py-2.5 font-semibold">{M.col.name}</th>
+              <th scope="col" className="px-4 py-2.5 font-semibold">{M.col.role}</th>
+              <th scope="col" className="px-4 py-2.5 font-semibold">{M.col.status}</th>
+              <th scope="col" className="px-4 py-2.5 font-semibold">{M.col.projects}</th>
+              <th scope="col" className="px-4 py-2.5 font-semibold">{M.col.lastSignIn}</th>
+              <th scope="col" className="px-4 py-2.5 font-semibold">{M.col.addedBy}</th>
+              {canManage ? <th scope="col" className="px-4 py-2.5 text-right font-semibold">{M.col.actions}</th> : null}
+            </tr>
+          </thead>
+          <tbody>
+            {members.map((m) => {
+              const locked = m.role === 'OWNER' || m.userId === selfId;
+              const StatusIcon = m.status === 'ACTIVE' ? CheckCircle2 : m.status === 'INVITED' ? MailQuestion : Ban;
+              return (
+                <tr key={m.id} className="border-t align-top hover:bg-surface-sunken/50">
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-3">
+                      <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brand-tint text-xs font-semibold text-brand">
+                        {initials(m.name)}
                       </span>
-                    ) : (
-                      <>
-                        <Button size="sm" variant="outline" onClick={() => setEditing(m)}>
-                          Edit
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => setRemoving(m)}>
-                          Remove
-                        </Button>
-                      </>
-                    )}
-                  </TableCell>
-                ) : null}
-              </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
+                      <div className="min-w-0">
+                        <p className="font-medium">
+                          {m.name}
+                          {m.userId === selfId ? <span className="ml-1.5 text-xs font-normal text-muted-foreground">({M.you})</span> : null}
+                        </p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {m.email}
+                          {m.jobTitle ? ` · ${m.jobTitle}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="px-4 py-3">
+                    <span className="inline-flex items-center gap-1.5">
+                      {ROLE_LABELS[m.role]}
+                      {m.role === 'OWNER' ? (
+                        <span role="img" aria-label={M.ownerLocked} title={M.ownerLocked} className="inline-flex text-muted-foreground">
+                          <Lock className="size-3.5" aria-hidden />
+                        </span>
+                      ) : null}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3">
+                    <span className={cn('inline-flex items-center gap-1.5', m.status === 'DISABLED' ? 'text-status-fail' : m.status === 'INVITED' ? 'text-muted-foreground' : 'text-status-pass')}>
+                      <StatusIcon className="size-4" aria-hidden />
+                      {STATUS_LABEL[m.status]}
+                    </span>
+                  </td>
+                  <td className="max-w-56 px-4 py-3">{m.role === 'READER' ? m.projectIds.map((p) => projectName.get(p) ?? p).join(', ') || t.common.none : <span className="text-muted-foreground">{M.allProjects}</span>}</td>
+                  <td className="px-4 py-3 whitespace-nowrap">
+                    {m.lastSignInAt ? <span title={formatDateTime(m.lastSignInAt, 'UTC')}>{formatRelative(m.lastSignInAt)}</span> : <span className="text-muted-foreground">{M.never}</span>}
+                  </td>
+                  <td className="px-4 py-3">{m.addedBy ?? t.common.none}</td>
+                  {canManage ? (
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      {locked ? (
+                        <span className="text-xs text-muted-foreground">{m.userId === selfId ? M.cantEditSelf : systemAdmin ? M.useTransfer : M.ownerShort}</span>
+                      ) : (
+                        <span className="inline-flex gap-1">
+                          <Button size="sm" variant="outline" onClick={() => setEditing(m)} aria-label={M.editOne(m.name)}>
+                            <Pencil aria-hidden />
+                            {M.edit}
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => setRemoving(m)} aria-label={M.removeOne(m.name)}>
+                            <UserMinus aria-hidden />
+                            {M.remove}
+                          </Button>
+                        </span>
+                      )}
+                    </td>
+                  ) : null}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
       {canManage ? <AddDialog open={adding} onOpenChange={setAdding} buId={buId} grantable={grantable} projects={projects} /> : null}
       {editing ? <EditDialog member={editing} onClose={() => setEditing(null)} buId={buId} grantable={grantable} projects={projects} /> : null}
       {removing ? <RemoveDialog member={removing} onClose={() => setRemoving(null)} buId={buId} /> : null}
@@ -135,7 +164,7 @@ function ProjectChecklist({ projects, value, onChange }: { projects: Project[]; 
       <legend className="px-1 text-sm font-medium">Projects this Report Reader can see</legend>
       {projects.map((p) => (
         <label key={p.id} className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={value.includes(p.id)} onChange={(e) => onChange(e.target.checked ? [...value, p.id] : value.filter((x) => x !== p.id))} />
+          <Checkbox checked={value.includes(p.id)} onCheckedChange={(c) => onChange(c ? [...value, p.id] : value.filter((x) => x !== p.id))} />
           {p.name}
         </label>
       ))}

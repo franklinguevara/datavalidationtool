@@ -1,7 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { AlertTriangle, FileCode2, FileUp, XCircle } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
 import { cn } from 'cn';
+import { Button } from '@/components/ui/button';
+import { t } from '@/i18n/en';
 import { api } from '@/lib/client-api';
 import type { Issue, SqlFileValue, SqlParseResponse } from '@/lib/api-types';
 import { MAX_SQL_FILE_BYTES } from '@/lib/validation/project';
@@ -14,10 +17,15 @@ interface Props {
   current?: { fileName: string | null; checks: number } | null;
   /** Reports whether the chosen file parses (parent gates saving on it). */
   onParsed?: (ok: boolean | null) => void;
+  /** Error shown under the drop zone by the parent (e.g. "Add a checks file."). */
+  error?: string;
 }
 
-/** Drag & drop `.sql` upload with an inline parse preview (SPEC §11.2). */
-export function SqlFilePicker({ label = 'Queries file', value, onChange, current, onParsed }: Props) {
+const S = t.sqlFile;
+
+/** Checks file upload (DESIGN_SPEC §6.2): large drop zone, then a parsed preview with errors and warnings by line. */
+export function SqlFilePicker({ label = t.wizard.checksFile, value, onChange, current, onParsed, error }: Props) {
+  const inputId = useId();
   const [dragging, setDragging] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   // A parse result only describes the file it was computed for.
@@ -50,19 +58,25 @@ export function SqlFilePicker({ label = 'Queries file', value, onChange, current
 
   async function take(file: File | undefined) {
     if (!file) return;
-    if (!file.name.toLowerCase().endsWith('.sql')) return setFileError('Only .sql files are accepted');
-    if (file.size > MAX_SQL_FILE_BYTES) return setFileError('The .sql file must be at most 2 MB');
+    if (!file.name.toLowerCase().endsWith('.sql')) return setFileError(S.onlySql);
+    if (file.size > MAX_SQL_FILE_BYTES) return setFileError(S.tooBig);
     setFileError(null);
     change({ fileName: file.name, content: await file.text() });
   }
 
+  const shownError = fileError ?? error;
   return (
-    <div className="space-y-2">
-      <p className="text-sm font-medium">{label}</p>
+    <div className="space-y-3">
+      <p className="text-sm font-medium" id={`${inputId}-label`}>
+        {label}
+      </p>
       <label
+        htmlFor={inputId}
         className={cn(
-          'flex cursor-pointer flex-col items-center justify-center gap-1 rounded-md border-2 border-dashed p-4 text-center text-sm text-muted-foreground transition-colors hover:bg-muted/40',
-          dragging && 'border-primary bg-muted/60',
+          'flex cursor-pointer flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed border-border-strong bg-surface px-4 py-8 text-center text-sm transition-colors hover:border-brand hover:bg-brand-tint/30',
+          'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-brand',
+          dragging && 'border-brand bg-brand-tint',
+          shownError && 'border-status-fail',
         )}
         onDragOver={(e) => {
           e.preventDefault();
@@ -75,24 +89,29 @@ export function SqlFilePicker({ label = 'Queries file', value, onChange, current
           void take(e.dataTransfer.files?.[0]);
         }}
       >
-        <span>
-          {value ? (
-            <>
-              <strong className="text-foreground">{value.fileName}</strong> — drop another file to replace it
-            </>
-          ) : current?.fileName ? (
-            <>
-              Current: <strong className="text-foreground">{current.fileName}</strong> ({current.checks} checks) — drop a new
-              .sql file to replace it
-            </>
-          ) : (
-            'Drop a .sql file here, or click to choose one'
-          )}
-        </span>
+        {value ? <FileCode2 className="size-8 text-brand" strokeWidth={1.5} aria-hidden /> : <FileUp className="size-8 text-muted-foreground" strokeWidth={1.5} aria-hidden />}
+        {value ? (
+          <>
+            <span className="font-mono font-semibold">{value.fileName}</span>
+            <span className="text-xs text-muted-foreground">{S.replace}</span>
+          </>
+        ) : current?.fileName ? (
+          <>
+            <span>{S.current(current.fileName, current.checks)}</span>
+            <span className="text-xs text-muted-foreground">{S.replace}</span>
+          </>
+        ) : (
+          <span>
+            <span className="font-medium">{S.drop}</span> <span className="text-muted-foreground">{S.or}</span> <span className="font-medium text-brand underline">{S.choose}</span>
+          </span>
+        )}
         <input
+          id={inputId}
           type="file"
           accept=".sql"
           className="sr-only"
+          aria-labelledby={`${inputId}-label`}
+          aria-describedby={shownError ? `${inputId}-error` : undefined}
           onChange={(e) => {
             void take(e.target.files?.[0]);
             e.target.value = '';
@@ -100,12 +119,21 @@ export function SqlFilePicker({ label = 'Queries file', value, onChange, current
         />
       </label>
       {value && (
-        <button type="button" className="text-xs underline" onClick={() => change(null)}>
-          {current?.fileName ? 'Keep the current file' : 'Remove file'}
-        </button>
+        <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => change(null)}>
+          {current?.fileName ? S.keepCurrent : S.remove}
+        </Button>
       )}
-      {fileError && <p className="text-xs text-status-fail">{fileError}</p>}
-      {loading && <p className="text-xs text-muted-foreground">Parsing…</p>}
+      {shownError && (
+        <p id={`${inputId}-error`} className="flex items-center gap-1 text-xs font-medium text-status-fail">
+          <XCircle className="size-3.5" aria-hidden />
+          {shownError}
+        </p>
+      )}
+      {loading && (
+        <p className="text-xs text-muted-foreground" role="status">
+          {S.parsing}
+        </p>
+      )}
       {preview && !loading && <ParsePreview preview={preview} />}
     </div>
   );
@@ -118,30 +146,31 @@ export function ParsePreview({ preview }: { preview: SqlParseResponse }) {
       <IssueList issues={errors} kind="error" />
       <IssueList issues={warnings} kind="warning" />
       {preview.checks.length > 0 && (
-        <div className="max-h-56 overflow-auto rounded-md border">
-          <table className="w-full text-xs">
-            <thead className="sticky top-0 bg-muted text-left">
+        <div className="max-h-64 overflow-auto rounded-md border bg-surface">
+          <table className="w-full min-w-[30rem] text-xs">
+            <caption className="sr-only">{S.found(preview.checks.length)}</caption>
+            <thead className="sticky top-0 bg-surface-sunken text-left text-muted-foreground">
               <tr>
-                <th className="px-2 py-1">Check</th>
-                <th className="px-2 py-1">Key</th>
-                <th className="px-2 py-1">Options</th>
+                <th scope="col" className="px-3 py-2 font-semibold">{S.col.check}</th>
+                <th scope="col" className="px-3 py-2 text-right font-semibold">{S.col.line}</th>
+                <th scope="col" className="px-3 py-2 font-semibold">{S.col.key}</th>
+                <th scope="col" className="px-3 py-2 font-semibold">{S.col.options}</th>
               </tr>
             </thead>
             <tbody>
               {preview.checks.map((c) => (
                 <tr key={c.name} className="border-t">
-                  <td className="px-2 py-1 font-mono">{c.name}</td>
-                  <td className="px-2 py-1 font-mono">{c.keyColumns.join(', ') || '—'}</td>
-                  <td className="px-2 py-1">{checkFlags(c).join(' · ') || '—'}</td>
+                  <th scope="row" className="px-3 py-1.5 text-left font-mono font-normal">{c.name}</th>
+                  <td className="px-3 py-1.5 text-right tabular-nums text-muted-foreground">{c.line}</td>
+                  <td className="px-3 py-1.5 font-mono">{c.keyColumns.join(', ') || t.common.none}</td>
+                  <td className="px-3 py-1.5">{checkFlags(c).join(' · ') || t.common.none}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
-      <p className="text-xs text-muted-foreground">
-        {preview.checks.length} check{preview.checks.length === 1 ? '' : 's'} found
-      </p>
+      <p className="text-xs text-muted-foreground">{S.found(preview.checks.length)}</p>
     </div>
   );
 }
@@ -156,21 +185,21 @@ export function checkFlags(c: { ignoreColumns: string[]; tolerance: string; case
   ].filter((x): x is string => Boolean(x));
 }
 
+/** Parser errors and warnings with line numbers. Icon + word, never colour alone. */
 export function IssueList({ issues, kind }: { issues: Issue[]; kind: 'error' | 'warning' }) {
   if (!issues.length) return null;
+  const Icon = kind === 'error' ? XCircle : AlertTriangle;
   return (
-    <ul
-      className={cn(
-        'space-y-0.5 rounded-md border p-2 text-xs',
-        kind === 'error' ? 'border-status-fail/40 bg-status-fail-bg text-status-fail' : 'border-status-error/40 bg-status-error-bg text-status-error',
-      )}
-    >
+    <ul className={cn('space-y-1 rounded-md border border-l-4 bg-surface p-3 text-xs', kind === 'error' ? 'border-l-status-fail' : 'border-l-status-error')}>
       {issues.map((i, n) => (
-        <li key={n}>
-          <span className="font-semibold">{kind === 'error' ? 'Error' : 'Warning'}</span>
-          {i.side ? ` (${i.side.toLowerCase()})` : ''}
-          {i.line ? `, line ${i.line}` : ''}
-          {i.check ? ` [${i.check}]` : ''}: {i.message}
+        <li key={n} className="flex items-start gap-2">
+          <Icon className={cn('mt-px size-3.5 shrink-0', kind === 'error' ? 'text-status-fail' : 'text-status-error')} aria-hidden />
+          <span>
+            <span className={cn('font-semibold', kind === 'error' ? 'text-status-fail' : 'text-status-error')}>{kind === 'error' ? S.error : S.warning}</span>
+            {i.side ? ` (${S.side[i.side]})` : ''}
+            {i.line ? `, ${S.line(i.line)}` : ''}
+            {i.check ? <span className="font-mono"> [{i.check}]</span> : ''}: {i.message}
+          </span>
         </li>
       ))}
     </ul>

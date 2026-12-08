@@ -1,6 +1,8 @@
 'use client';
 
+import { CalendarClock, Coins } from 'lucide-react';
 import { useEffect, useId, useState, useSyncExternalStore } from 'react';
+import { cn } from 'cn';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { NativeSelect } from '@/components/NativeSelect';
@@ -89,10 +91,16 @@ export function ScheduleForm({ value, onChange, timezone, onTimezoneChange, snow
     <div className="space-y-4">
       <fieldset>
         <legend className="mb-2 text-sm font-medium">Run</legend>
-        <div className="flex flex-wrap gap-4 text-sm">
+        <div className="flex flex-wrap gap-2 text-sm">
           {TYPES.map((t) => (
-            <label key={t.type} className="flex items-center gap-1.5">
-              <input type="radio" name={`${id}-type`} checked={value.type === t.type} onChange={() => onChange(switchType(value, t.type))} />
+            <label
+              key={t.type}
+              className={cn(
+                'cursor-pointer rounded-full border px-3 py-1.5 font-medium transition-colors hover:border-brand has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-brand',
+                value.type === t.type ? 'border-brand bg-brand-tint text-foreground' : 'bg-surface text-muted-foreground',
+              )}
+            >
+              <input type="radio" className="sr-only" name={`${id}-type`} checked={value.type === t.type} onChange={() => onChange(switchType(value, t.type))} />
               {t.label}
             </label>
           ))}
@@ -163,7 +171,7 @@ export function ScheduleForm({ value, onChange, timezone, onTimezoneChange, snow
         </div>
       )}
       {scheduleError && (showErrors || value.type === 'CUSTOM' || value.type === 'TWICE_DAILY') && (
-        <p className="text-xs text-status-fail">{scheduleError}</p>
+        <p className="text-xs font-medium text-status-fail">{scheduleError}</p>
       )}
 
       <div className="space-y-1">
@@ -182,17 +190,20 @@ export function ScheduleForm({ value, onChange, timezone, onTimezoneChange, snow
             <option key={z} value={z} />
           ))}
         </datalist>
-        {!tzOk && <p className="text-xs text-status-fail">Unknown timezone (use an IANA name, e.g. America/Guatemala)</p>}
+        {!tzOk && <p className="text-xs font-medium text-status-fail">Unknown timezone. Use a name like America/Guatemala.</p>}
       </div>
 
       {value.type !== 'MANUAL' && preview && (
-        <div className="text-sm">
-          <p className="font-medium">Next 5 runs</p>
-          <ul className="mt-1 list-inside list-disc text-muted-foreground">
+        <div className="rounded-md border bg-surface-sunken/50 p-3 text-sm">
+          <p className="flex items-center gap-2 font-medium">
+            <CalendarClock className="size-4 text-brand" aria-hidden />
+            Next 5 runs
+          </p>
+          <ol className="mt-2 space-y-1 pl-6 tabular-nums">
             {preview.nextRuns.map((r) => (
               <li key={r}>{formatDateTime(r, timezone)}</li>
             ))}
-          </ul>
+          </ol>
         </div>
       )}
       {previewError && <p className="text-xs text-status-fail">{previewError}</p>}
@@ -202,12 +213,15 @@ export function ScheduleForm({ value, onChange, timezone, onTimezoneChange, snow
           role="note"
           className={
             preview?.highFrequency
-              ? 'rounded-md border border-status-error/40 bg-status-error-bg p-2 text-xs text-status-error'
-              : 'rounded-md bg-muted/60 p-2 text-xs text-muted-foreground'
+              ? 'flex items-start gap-2 rounded-md border border-l-4 border-l-status-error bg-status-error-bg p-3 text-xs'
+              : 'flex items-start gap-2 rounded-md border bg-surface-sunken p-3 text-xs text-muted-foreground'
           }
         >
+          <Coins className="mt-px size-4 shrink-0" aria-hidden />
+          <span>
           {preview?.highFrequency && <strong>High-frequency schedule. </strong>}
           Each run uses your Snowflake warehouse and consumes credits. Use a small warehouse with auto-suspend for DVT.
+          </span>
         </p>
       )}
     </div>

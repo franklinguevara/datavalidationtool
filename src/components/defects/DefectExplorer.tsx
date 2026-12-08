@@ -440,7 +440,7 @@ export function DefectExplorer({
 
       {/* Right-side panel per defect */}
       <Sheet open={panelDefect !== null} onOpenChange={(o) => !o && setPanel(null)}>
-        <SheetContent side="right" className="w-full overflow-y-auto p-6 sm:max-w-xl">
+        <SheetContent side="right" className="w-full overflow-y-auto p-6 data-[side=right]:sm:max-w-xl">
           {panelDefect ? (
             <DefectPanel
               d={panelDefect}

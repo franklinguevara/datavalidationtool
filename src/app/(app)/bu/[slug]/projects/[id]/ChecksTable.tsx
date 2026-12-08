@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { SqlViewer } from '@/components/SqlViewer';
-import { StatusBadge } from '@/components/StatusBadge';
+import { StatusBadge } from '@/components/status';
 import { checkFlags } from '@/components/SqlFilePicker';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Switch } from '@/components/ui/switch';

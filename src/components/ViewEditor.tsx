@@ -1,4 +1,5 @@
 'use client';
+import { t } from '@/i18n/en';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -12,14 +13,7 @@ import { DEFECT_TYPES } from '@/lib/compare/types';
 import { api } from '@/lib/client-api';
 import { VIEW_RUN_STATUSES, WIDGETS, type ViewDefinition, type Widget } from '@/lib/validation/views';
 
-const WIDGET_LABELS: Record<Widget, string> = {
-  latestStatus: 'Latest status per project',
-  statusOverTime: 'Run status over time',
-  defectsOverTime: 'Defects by type over time',
-  topFailingChecks: 'Top failing checks',
-  runsList: 'Runs list',
-};
-export { WIDGET_LABELS };
+const WIDGET_LABELS: Record<Widget, string> = t.views.widgets;
 
 export interface EditableView {
   id: string;
@@ -95,7 +89,7 @@ export function ViewEditor({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
+      <SheetContent className="w-full overflow-y-auto data-[side=right]:sm:max-w-lg">
         <SheetHeader>
           <SheetTitle>{view ? 'Edit view' : 'New view'}</SheetTitle>
           <SheetDescription>A view stores filters, not data: it shows live results each time it opens.</SheetDescription>
