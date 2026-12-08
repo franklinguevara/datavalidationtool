@@ -16,6 +16,8 @@ export const ALLOWED_AUTH_PATHS: ReadonlySet<string> = new Set([
   '/two-factor/enable',
   '/two-factor/get-totp-uri',
   '/two-factor/verify-totp',
+  // Break-glass TOTP re-enrollment from Admin → Emergency account (D-079)
+  '/two-factor/disable',
 ]);
 
 /** Endpoints that only serve the break-glass account; 404 when DVT_BREAKGLASS_ENABLED=false. */
@@ -25,6 +27,7 @@ export const BREAK_GLASS_PATHS: ReadonlySet<string> = new Set([
   '/two-factor/enable',
   '/two-factor/get-totp-uri',
   '/two-factor/verify-totp',
+  '/two-factor/disable',
 ]);
 
 /** `path` is Better Auth's endpoint path, e.g. "/callback/:id" for the OAuth callback. */

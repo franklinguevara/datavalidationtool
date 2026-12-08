@@ -2,7 +2,13 @@
 
 Validates data after a migration: runs paired, read-only SQL checks against a **source** and a **target**
 database (PostgreSQL, MySQL/MariaDB, SQL Server, Snowflake), compares the results and reports every defect.
-See `SPEC.md` for the full specification and `docs/decisions.md` for implementation decisions.
+See `SPEC.md` (Phase 1) and `SPEC_PHASE2.md` (Phase 2: Entra sign-in, business units, roles, audit log, report
+annotation and saved views) for the specification and `docs/decisions.md` for implementation decisions.
+
+**Phase 2 in short:** people sign in with Microsoft Entra ID; everything lives in **business units** with roles
+(Owner, Admin, Maintainer, Reader; `docs/roles-and-permissions.md`); every change is in the **audit log**; reports can
+be commented, accepted (with rules for future runs), signed off, deleted and restored; **saved views** follow results
+across runs and projects.
 
 ## Quick start (local)
 
@@ -10,8 +16,8 @@ Prerequisites: Node.js ≥ 22, Docker with Compose v2.
 
 ```bash
 cp .env.example .env
-# fill DVT_ENCRYPTION_KEY:
-echo "DVT_ENCRYPTION_KEY=$(openssl rand -base64 32)" >> .env
+# fill the secrets (or edit .env):
+sed -i "s|^DVT_ENCRYPTION_KEY=.*|DVT_ENCRYPTION_KEY=$(openssl rand -base64 32)|; s|^BETTER_AUTH_SECRET=.*|BETTER_AUTH_SECRET=$(openssl rand -base64 32)|; s|^DVT_BREAKGLASS_INITIAL_PASSWORD=.*|DVT_BREAKGLASS_INITIAL_PASSWORD=$(openssl rand -base64 24)|" .env
 
 npm install
 docker compose up -d            # app DB + fixture DBs + SSH bastion
@@ -19,6 +25,10 @@ npx prisma migrate dev          # create DVT tables
 npm run dev                     # http://localhost:3000 (worker included)
 curl localhost:3000/api/health  # {"status":"ok","db":"ok","worker":"running"}
 ```
+
+Without an Entra app registration, sign in at http://localhost:3000/login/admin with `DVT_BREAKGLASS_USERNAME` and
+the initial password (you will set a new password and an authenticator app), then create a business unit in
+**Admin → Business units**. For Microsoft sign-in, fill `ENTRA_*` (`docs/entra-setup.md`).
 
 Optional SQL Server fixture: `docker compose --profile mssql up -d`.
 
@@ -29,6 +39,7 @@ Optional SQL Server fixture: `docker compose --profile mssql up -d`.
 | `npm run dev` | Next.js dev server (worker included) |
 | `npm test` | Vitest unit tests |
 | `npm run test:integration` | Tests against docker-compose fixtures (SQL Server tests skip unless the `mssql` profile is up; Snowflake suite skips without `SNOWFLAKE_TEST_*` — load `fixtures/snowflake/setup.sql` first) |
+| `npm run test:e2e` | Playwright end-to-end journeys (test auth bypass; needs `docker compose up -d`) |
 | `npm run lint` | ESLint + `tsc --noEmit` |
 | `npm run build` | Production build |
 | `npm run dvt:seed-demo` | Create/refresh demo projects pointing at the fixtures (PG→PG, PG→MySQL, PG via SSH→PG) |
@@ -61,5 +72,14 @@ docker compose up dvt                          # app DB + DVT container on http:
   `fixture-target-pg:5432`, `fixture-target-mysql:3306`, SSH `fixture-ssh:2222`), not `localhost`.
 - Stop `npm run dev` first (both use port 3000 and the same app DB), or set `DVT_PORT`.
 
-Deployment: `docs/deploy-aws.md` (ECS Fargate, RDS, Secrets Manager, ALB) and `docs/snowflake-setup.md`
-(service user, read-only role, warehouse).
+## Documentation
+
+| Doc | For |
+|-----|-----|
+| `docs/deploy-aws.md` | ECS Fargate, RDS, Secrets Manager, HTTPS ALB, egress to Microsoft |
+| `docs/entra-setup.md` | Entra app registration, permissions, admin consent, assignment, directory sync |
+| `docs/roles-and-permissions.md` | What each role can do, member rules (for BU Owners/Admins) |
+| `docs/break-glass.md` | The emergency account: setup, sign-in, password rotation, authenticator replacement |
+| `docs/data-handling.md` | What is stored, retention, secrets, personal data |
+| `docs/snowflake-setup.md` | Snowflake service user, read-only role, warehouse |
+| `docs/decisions.md` | Implementation decisions (D-xxx) |

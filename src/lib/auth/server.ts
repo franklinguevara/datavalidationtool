@@ -104,7 +104,6 @@ function buildAuth() {
       '/unlink-account',
       '/get-access-token',
       '/refresh-token',
-      '/two-factor/disable',
       '/two-factor/send-otp',
       '/two-factor/verify-otp',
     ],
@@ -160,6 +159,7 @@ function buildAuth() {
             });
           }
         }
+        if (ctx.path === '/two-factor/disable') await assertRecentBreakGlassSession(ctx.headers);
         if (ctx.path === '/sign-out') await auditSignOut(ctx.headers);
       }),
       after: createAuthMiddleware(async (ctx) => {
@@ -235,11 +235,27 @@ async function afterAuthEndpoint(
     return;
   }
 
+  if (path === '/two-factor/disable' && !failed && sessionUserId) {
+    await auditActorEvent(prisma, sessionUserId, 'auth.totpReset', req, 'HIGH');
+    return;
+  }
+
   if (path === '/change-password' && !failed && sessionUserId) {
     await prisma.$transaction(async (tx) => {
       await tx.user.update({ where: { id: sessionUserId }, data: { mustChangePassword: false } });
       await auditActorEvent(tx, sessionUserId, 'auth.passwordChanged', req, 'HIGH');
     });
+  }
+}
+
+/** TOTP re-enrollment (D-079): only the break-glass account, signed in (with TOTP) in the last 15 minutes. */
+export const TOTP_RESET_WINDOW_MINUTES = 15;
+async function assertRecentBreakGlassSession(headers: Headers | undefined) {
+  const s = headers ? await getAuth().api.getSession({ headers, query: { disableRefresh: true } }) : null;
+  const user = s ? await prisma.user.findUnique({ where: { id: s.user.id }, select: { authType: true, twoFactorEnabled: true } }) : null;
+  if (!s || !user || user.authType !== 'LOCAL' || !user.twoFactorEnabled) throw new APIError('FORBIDDEN', { message: 'Only the emergency account can reset its authenticator' });
+  if (Date.now() - new Date(s.session.createdAt).getTime() > TOTP_RESET_WINDOW_MINUTES * 60_000) {
+    throw new APIError('FORBIDDEN', { message: `Sign in again: the authenticator can be reset within ${TOTP_RESET_WINDOW_MINUTES} minutes of signing in` });
   }
 }
 

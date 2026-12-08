@@ -1,0 +1,11 @@
+{
+  "$comment": "Fake Entra directory served by e2e/graph-mock.mjs inside the E2E server (never in production).",
+  "tenantId": "00000000-0000-4000-8000-00000000e2e0",
+  "users": [
+    { "id": "e2e00000-0000-4000-8000-000000000001", "displayName": "Olivia Owner", "mail": "olivia.owner@e2e.test", "jobTitle": "Data Lead", "department": "Finance" },
+    { "id": "e2e00000-0000-4000-8000-000000000002", "displayName": "Adam Admin", "mail": "adam.admin@e2e.test", "jobTitle": "Analyst", "department": "Finance" },
+    { "id": "e2e00000-0000-4000-8000-000000000003", "displayName": "Mara Maintainer", "mail": "mara.maintainer@e2e.test", "jobTitle": "Engineer", "department": "Finance" },
+    { "id": "e2e00000-0000-4000-8000-000000000004", "displayName": "Rafa Reader", "mail": "rafa.reader@e2e.test", "jobTitle": "Auditor", "department": "Audit" },
+    { "id": "e2e00000-0000-4000-8000-000000000005", "displayName": "Nora Newowner", "mail": "nora.newowner@e2e.test", "jobTitle": "Director", "department": "Finance" }
+  ]
+}

@@ -4,6 +4,7 @@ import { auditCtx, auditNow } from '@/lib/repos/audit';
 import { authorize, viewScope } from '@/lib/repos/scope';
 import { viewCsv, viewForActor } from '@/lib/repos/views';
 import { viewExportQuerySchema } from '@/lib/validation/views';
+import { consume } from '@/lib/rate-limit';
 
 /**
  * `GET /api/views/:id/export.csv?widget=latestStatus|runsList` (`view:read`; a Reader's CSV holds
@@ -13,6 +14,7 @@ export async function GET(req: Request, ctx: RouteContext<'/api/views/[id]/expor
   return handle(async () => {
     const { actor } = await requireActor(req);
     const scope = authorize(actor, 'view:read', await viewScope((await ctx.params).id, actor.user?.id ?? null));
+    consume('export', actor.user?.id ?? 'system');
     const q = viewExportQuerySchema.safeParse(Object.fromEntries(new URL(req.url).searchParams));
     if (!q.success) return validationError(q.error);
     const { view, data, projects } = await viewForActor(actor, scope, { runsLimit: Number.POSITIVE_INFINITY });

@@ -57,3 +57,8 @@ snowflake.log
 
 # Windows download metadata
 *:Zone.Identifier
+
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/

@@ -4,13 +4,14 @@ import { requirePermission } from '@/lib/authz/errors';
 import { env } from '@/lib/env';
 import { formatDateTime } from '@/lib/format';
 import { systemAdminSlots } from '@/lib/repos/users';
+import { EmergencyAccountSecurity } from './EmergencyAccountSecurity';
 import { TransferEntraAdmin } from './TransferEntraAdmin';
 
 export const dynamic = 'force-dynamic';
 
 /** Admin → System admins (P2 §1.5): two fixed slots; only the break-glass admin can transfer the Entra slot. */
 export default async function SystemAdminsPage() {
-  const { actor } = await pageActor();
+  const { actor, user } = await pageActor();
   await guard(() => requirePermission(actor, 'user:manageGlobal', {}));
   const slots = await systemAdminSlots();
   const tz = env().DVT_DEFAULT_TIMEZONE;
@@ -50,6 +51,7 @@ export default async function SystemAdminsPage() {
           ),
         )}
       </div>
+      {user.authType === 'LOCAL' ? <EmergencyAccountSecurity /> : null}
     </section>
   );
 }

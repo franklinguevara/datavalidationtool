@@ -5,6 +5,7 @@ import { logger } from '@/lib/logger';
 import { ForbiddenError, NotFoundError, UnauthenticatedError } from '@/lib/authz/errors';
 import { ServiceError } from '@/lib/projects/errors';
 import { DirectoryError } from '@/lib/directory/graph';
+import { RateLimitError } from '@/lib/rate-limit';
 
 /** Route handler failure body (CLAUDE.md conventions, SPEC §12): `{ error: { code, message, details? } }`. */
 export function apiError(status: number, code: string, message: string, details?: unknown) {
@@ -72,6 +73,11 @@ export async function handle(fn: () => Promise<Response>): Promise<Response> {
   } catch (e) {
     if (e instanceof ServiceError) return apiError(e.status, e.code, e.message, e.details);
     if (e instanceof DirectoryError) return apiError(e.status, 'DIRECTORY_UNAVAILABLE', e.message);
+    if (e instanceof RateLimitError) {
+      const res = apiError(e.status, e.code, e.message);
+      res.headers.set('Retry-After', String(e.retryAfterSeconds));
+      return res;
+    }
     if (e instanceof NotFoundError || e instanceof ForbiddenError || e instanceof UnauthenticatedError) {
       return apiError(e.status, e.code, e.message);
     }

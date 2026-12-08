@@ -171,6 +171,52 @@ describe('break-glass account', () => {
   });
 });
 
+describe('break-glass password rotation and authenticator reset (P2 §1.5, D-079)', () => {
+  const ROTATED = 'rotated-password-for-the-vault-2026';
+  async function signedIn(password: string) {
+    await prisma.session.deleteMany({ where: { userId: localUserId } });
+    const b = new Browser();
+    expect((await b.call('/sign-in/username', { username: USERNAME, password })).status).toBe(200);
+    expect((await b.call('/two-factor/verify-totp', { code: await totpCode(totpURI) })).status).toBe(200);
+    return b;
+  }
+
+  it('rotates the password (audited HIGH); the old one stops working', async () => {
+    const b = await signedIn(NEW_PASSWORD);
+    const before = await auditCount('auth.passwordChanged');
+    const short = await b.call('/change-password', { currentPassword: NEW_PASSWORD, newPassword: 'too-short', revokeOtherSessions: true });
+    expect(short.status).toBe(400);
+    const r = await b.call('/change-password', { currentPassword: NEW_PASSWORD, newPassword: ROTATED, revokeOtherSessions: true });
+    expect(r.status).toBe(200);
+    expect(await auditCount('auth.passwordChanged')).toBe(before + 1);
+    expect((await new Browser().call('/sign-in/username', { username: USERNAME, password: NEW_PASSWORD })).status).toBe(401);
+    await prisma.auditEvent.deleteMany({ where: { action: 'auth.signInFailed' } });
+  });
+
+  it('resets the authenticator only from a break-glass session less than 15 minutes old, then forces enrollment', async () => {
+    const anon = await new Browser().call('/two-factor/disable', { password: ROTATED });
+    expect(anon.status, JSON.stringify(anon.json)).toBe(403);
+
+    const stale = await signedIn(ROTATED);
+    await prisma.session.updateMany({ where: { userId: localUserId }, data: { createdAt: new Date(Date.now() - 20 * 60_000) } });
+    expect((await stale.call('/two-factor/disable', { password: ROTATED })).status).toBe(403);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: localUserId } })).twoFactorEnabled).toBe(true);
+
+    const b = await signedIn(ROTATED);
+    expect((await b.call('/two-factor/disable', { password: 'wrong-password-wrong-password' })).status).toBe(400);
+    const before = await auditCount('auth.totpReset');
+    expect((await b.call('/two-factor/disable', { password: ROTATED })).status).toBe(200);
+    expect(await auditCount('auth.totpReset')).toBe(before + 1);
+    expect(await resolveSignedIn(b.headers())).toMatchObject({ setupRequired: true });
+
+    const enable = await b.call('/two-factor/enable', { password: ROTATED });
+    expect(enable.status).toBe(200);
+    totpURI = String(enable.json!.totpURI);
+    expect((await b.call('/two-factor/verify-totp', { code: await totpCode(totpURI) })).status).toBe(200);
+    expect(await resolveSignedIn(b.headers())).toMatchObject({ setupRequired: false });
+  });
+});
+
 describe('auth endpoint allowlist', () => {
   it('answers 404 for every endpoint DVT does not use', async () => {
     const b = new Browser();
@@ -179,7 +225,6 @@ describe('auth endpoint allowlist', () => {
       ['/sign-in/email', { email: 'breakglass@breakglass.dvt.invalid', password: NEW_PASSWORD }],
       ['/update-user', { name: 'Mallory' }],
       ['/request-password-reset', { email: 'x@example.test' }],
-      ['/two-factor/disable', { password: NEW_PASSWORD }],
       ['/list-accounts', undefined],
     ] as const) {
       expect([404], path).toContain((await b.call(path, body)).status);
