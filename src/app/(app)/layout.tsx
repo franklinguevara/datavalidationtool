@@ -1,13 +1,16 @@
-import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { BuSwitcher } from '@/components/BuSwitcher';
-import { SideNav } from '@/components/SideNav';
-import { UserMenu } from '@/components/UserMenu';
+import { AppHeader } from '@/components/shell/AppHeader';
+import { Footer } from '@/components/shell/Footer';
+import type { NavAccess } from '@/components/shell/nav';
+import { Sidebar } from '@/components/shell/Sidebar';
 import { currentSignedIn } from '@/lib/auth/actor';
 import { can } from '@/lib/authz/can';
 import { listBusForActor } from '@/lib/repos/bus';
 
-/** Signed-in application shell (P2 §8.1). Pages inside still check their own permissions. */
+/** Any project in a BU: "Run now" needs project scope, and every non-Reader role may run every project of its BU. */
+const ANY_PROJECT = '*';
+
+/** Signed-in application shell (DESIGN_SPEC §4.1, P2 §8.1). Pages inside still check their own permissions. */
 export default async function AppLayout({ children }: LayoutProps<'/'>) {
   const signedIn = await currentSignedIn();
   if (!signedIn) redirect('/login');
@@ -15,21 +18,30 @@ export default async function AppLayout({ children }: LayoutProps<'/'>) {
   const { actor, user } = signedIn;
   if (!actor.isSystemAdmin && actor.memberships.size === 0) redirect('/no-access');
   const bus = await listBusForActor(actor);
+  const scope = (b: (typeof bus)[number]) => ({ buId: b.id, archived: b.archived });
+  const access: NavAccess = {
+    memberBus: bus.filter((b) => can(actor, 'member:read', scope(b))).map((b) => b.slug),
+    auditBus: bus.filter((b) => can(actor, 'audit:read', scope(b))).map((b) => b.slug),
+    systemAdmin: actor.isSystemAdmin,
+  };
+  const runnableBus = bus.filter((b) => can(actor, 'report:run', { ...scope(b), projectId: ANY_PROJECT })).map((b) => b.slug);
 
   return (
     <>
-      <header className="flex items-center justify-between gap-4 border-b bg-background px-6 py-3 print:hidden">
-        <div className="flex items-center gap-6">
-          <Link href="/" className="text-lg font-semibold">
-            Data Validation Tool
-          </Link>
-          <BuSwitcher bus={bus.map((b) => ({ slug: b.slug, name: b.name, role: b.role, archived: b.archived }))} systemAdmin={actor.isSystemAdmin} />
+      <AppHeader
+        bus={bus.map((b) => ({ slug: b.slug, name: b.name, role: b.role, archived: b.archived }))}
+        access={access}
+        runnableBus={runnableBus}
+        user={{ name: user.name, email: user.email, breakGlass: user.authType === 'LOCAL' }}
+      />
+      <div className="flex flex-1 bg-page">
+        <Sidebar access={access} />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <main id="main" tabIndex={-1} className="mx-auto w-full max-w-(--content-max) flex-1 px-4 py-6 md:px-6 print:p-0">
+            {children}
+          </main>
+          <Footer />
         </div>
-        <UserMenu name={user.name} email={user.email} breakGlass={user.authType === 'LOCAL'} />
-      </header>
-      <div className="flex flex-1">
-        <SideNav memberBus={bus.filter((b) => can(actor, 'member:read', { buId: b.id, archived: b.archived })).map((b) => b.slug)} auditBus={bus.filter((b) => can(actor, 'audit:read', { buId: b.id, archived: b.archived })).map((b) => b.slug)} systemAdmin={actor.isSystemAdmin} />
-        <main className="min-w-0 flex-1 p-6 print:p-0">{children}</main>
       </div>
     </>
   );

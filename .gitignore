@@ -62,3 +62,4 @@ snowflake.log
 /test-results/
 /playwright-report/
 /blob-report/
+docs/design/wip/

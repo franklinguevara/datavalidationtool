@@ -92,7 +92,7 @@ test('Maintainer accepts all defects with a rule: the run passes with exceptions
   await page.getByLabel('Reason (at least 10 characters)').fill('Rounding difference agreed with Finance');
   await page.getByRole('checkbox', { name: 'Also accept in future runs' }).check();
   await page.getByRole('button', { name: 'Accept', exact: true }).click();
-  await expect(page.getByText('PASSED WITH EXCEPTIONS').first()).toBeVisible();
+  await expect(page.getByText('Passed with exceptions').first()).toBeVisible();
   await expect(page.getByText('Originally: failed')).toBeVisible();
 
   await page.goto(`/bu/${bu.slug}/projects/${revenue}`);
@@ -103,7 +103,7 @@ test('Maintainer accepts all defects with a rule: the run passes with exceptions
   expect(second.id).not.toBe(first.id);
   expect(second.status).toBe('PASSED_WITH_EXCEPTIONS');
   await page.goto(`/bu/${bu.slug}/projects/${revenue}/runs/${second.id}`);
-  await expect(page.getByText('PASSED WITH EXCEPTIONS').first()).toBeVisible();
+  await expect(page.getByText('Passed with exceptions').first()).toBeVisible();
   await ctx.close();
 });
 

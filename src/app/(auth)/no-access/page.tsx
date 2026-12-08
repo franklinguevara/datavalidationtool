@@ -1,5 +1,5 @@
 import { redirect } from 'next/navigation';
-import { UserMenu } from '@/components/UserMenu';
+import { SignOutButton } from '@/components/shell/SignOutButton';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { currentSignedIn } from '@/lib/auth/actor';
 
@@ -27,7 +27,9 @@ export default async function NoAccessPage() {
           <dt className="text-muted-foreground">Email</dt>
           <dd>{user.email}</dd>
         </dl>
-        <UserMenu name={user.name} email={user.email} breakGlass={false} />
+        <div>
+          <SignOutButton />
+        </div>
       </CardContent>
     </Card>
   );

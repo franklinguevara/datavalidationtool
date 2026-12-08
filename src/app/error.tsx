@@ -1,21 +1,25 @@
 'use client';
 
+import { ErrorState } from '@/components/states/ErrorState';
 import { Button } from '@/components/ui/button';
+import { t } from '@/i18n/en';
 
 /**
- * Page error state. Server errors reach the browser without their message in production
- * (Next.js replaces it with a digest), so nothing sensitive is shown.
+ * Full-page error with retry (§6.5). Server errors reach the browser without their message in
+ * production (Next.js replaces it with a digest), so nothing sensitive is shown.
  */
 export default function ErrorPage({ error, retry }: { error: unknown; retry: () => void }) {
   const digest = typeof error === 'object' && error && 'digest' in error ? String((error as { digest?: string }).digest ?? '') : '';
   return (
-    <div role="alert" className="mx-auto max-w-lg space-y-3 rounded-lg border border-status-fail/40 bg-status-fail-bg p-6 text-status-fail">
-      <h1 className="text-lg font-semibold">Something went wrong</h1>
-      <p className="text-sm">
-        The page could not be loaded. If the app database is restarting, trying again in a moment usually works.
-        {digest && <> Reference: <code className="text-xs">{digest}</code> (search the server logs for it).</>}
-      </p>
-      <Button onClick={() => retry()}>Try again</Button>
+    <div className="mx-auto w-full max-w-xl py-12">
+      <ErrorState title={t.states.errorTitle} action={<Button onClick={() => retry()}>{t.common.retry}</Button>}>
+        <p>{t.states.errorBody}</p>
+        {digest ? (
+          <p className="mt-2 text-muted-foreground">
+            {t.states.errorReference}: <code className="text-xs">{digest}</code>
+          </p>
+        ) : null}
+      </ErrorState>
     </div>
   );
 }
