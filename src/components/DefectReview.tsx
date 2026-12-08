@@ -166,7 +166,7 @@ export function DefectReview({
                     <TableCell className="max-w-56 text-xs">
                       {d.status === 'ACCEPTED' ? (
                         <>
-                          <span className="rounded-full border border-teal-300 bg-teal-50 px-2 py-0.5 text-teal-900">≈ Accepted</span>
+                          <span className="rounded-full border border-status-accepted/40 bg-status-accepted-bg px-2 py-0.5 text-status-accepted">≈ Accepted</span>
                           <p className="mt-1 text-muted-foreground">
                             {d.acceptedBy}
                             {d.acceptedAt ? `, ${new Date(d.acceptedAt).toLocaleDateString()}` : ''}

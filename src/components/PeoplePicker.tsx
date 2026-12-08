@@ -82,7 +82,7 @@ export function PeoplePicker({
           ))}
         </ul>
       )}
-      {active && error ? <p role="alert" className="text-sm text-red-700">{error}</p> : null}
+      {active && error ? <p role="alert" className="text-sm text-status-fail">{error}</p> : null}
       {active && loading ? <p className="text-sm text-muted-foreground">Searching…</p> : null}
       {shown.length > 0 && (
         <ul className="max-h-64 divide-y overflow-auto rounded-md border" role="listbox" aria-multiselectable={multiple} aria-label="Directory results">

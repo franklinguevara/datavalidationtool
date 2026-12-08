@@ -24,15 +24,15 @@ export function SqlViewer({ sql, className }: { sql: string; className?: string 
   for (const m of sql.matchAll(TOKEN)) {
     const [text, comment, str, ident, num, word] = m;
     const cls = comment
-      ? 'text-gray-500 italic'
+      ? 'text-code-comment italic'
       : str
-        ? 'text-green-700'
+        ? 'text-code-string'
         : ident
-          ? 'text-purple-700'
+          ? 'text-code-identifier'
           : num
-            ? 'text-orange-700'
+            ? 'text-code-number'
             : word && KEYWORDS.has(word.toLowerCase())
-              ? 'font-semibold text-blue-700'
+              ? 'font-semibold text-code-keyword'
               : null;
     if (cls) {
       flush();

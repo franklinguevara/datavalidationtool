@@ -21,14 +21,14 @@ import { DeleteViewButton } from './ViewActions';
 export const dynamic = 'force-dynamic';
 
 const STATUS_SERIES = [
-  { key: 'PASSED', label: 'Passed', className: 'bg-green-600' },
-  { key: 'PASSED_WITH_EXCEPTIONS', label: 'Passed with exceptions', className: 'bg-teal-500' },
-  { key: 'FAILED', label: 'Failed', className: 'bg-red-600' },
-  { key: 'ERROR', label: 'Error', className: 'bg-amber-500' },
-  { key: 'SKIPPED', label: 'Skipped', className: 'bg-gray-400' },
-  { key: 'RUNNING', label: 'Running', className: 'bg-blue-500' },
+  { key: 'PASSED', label: 'Passed', className: 'bg-status-pass' },
+  { key: 'PASSED_WITH_EXCEPTIONS', label: 'Passed with exceptions', className: 'bg-status-accepted' },
+  { key: 'FAILED', label: 'Failed', className: 'bg-status-fail' },
+  { key: 'ERROR', label: 'Error', className: 'bg-status-error' },
+  { key: 'SKIPPED', label: 'Skipped', className: 'bg-status-skipped' },
+  { key: 'RUNNING', label: 'Running', className: 'bg-status-running' },
 ];
-const TYPE_COLORS = ['bg-red-600', 'bg-orange-500', 'bg-amber-400', 'bg-violet-600', 'bg-sky-600', 'bg-pink-500', 'bg-gray-500', 'bg-lime-600'];
+const TYPE_COLORS = ['bg-chart-1', 'bg-chart-2', 'bg-chart-3', 'bg-chart-4', 'bg-chart-5', 'bg-status-skipped', 'bg-status-accepted', 'bg-status-error'];
 const TYPE_SERIES = DEFECT_TYPES.map((t, i) => ({ key: t, label: defectTypeLabel(t), className: TYPE_COLORS[i % TYPE_COLORS.length] }));
 
 /** A saved view (P2 §5.4): live widgets; Readers see only their assigned projects. `?print=1` = print view. */

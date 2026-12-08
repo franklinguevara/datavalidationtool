@@ -36,6 +36,24 @@ const eslintConfig = defineConfig([
       ],
     },
   },
+  // DESIGN_SPEC §3 / §10.1: colours come from src/styles/tokens.css only (scripts/check-raw-colors.mjs also covers CSS and class names).
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/**/*.test.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "Literal[value=/#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![0-9a-zA-Z_-])/]",
+          message: "Raw hex colour: use a design token (src/styles/tokens.css, DESIGN_SPEC §3).",
+        },
+        {
+          selector: "TemplateElement[value.raw=/#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![0-9a-zA-Z_-])/]",
+          message: "Raw hex colour: use a design token (src/styles/tokens.css, DESIGN_SPEC §3).",
+        },
+      ],
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

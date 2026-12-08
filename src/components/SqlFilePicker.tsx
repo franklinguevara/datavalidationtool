@@ -104,7 +104,7 @@ export function SqlFilePicker({ label = 'Queries file', value, onChange, current
           {current?.fileName ? 'Keep the current file' : 'Remove file'}
         </button>
       )}
-      {fileError && <p className="text-xs text-red-700">{fileError}</p>}
+      {fileError && <p className="text-xs text-status-fail">{fileError}</p>}
       {loading && <p className="text-xs text-muted-foreground">Parsing…</p>}
       {preview && !loading && <ParsePreview preview={preview} />}
     </div>
@@ -162,7 +162,7 @@ export function IssueList({ issues, kind }: { issues: Issue[]; kind: 'error' | '
     <ul
       className={cn(
         'space-y-0.5 rounded-md border p-2 text-xs',
-        kind === 'error' ? 'border-red-300 bg-red-50 text-red-800' : 'border-amber-300 bg-amber-50 text-amber-900',
+        kind === 'error' ? 'border-status-fail/40 bg-status-fail-bg text-status-fail' : 'border-status-error/40 bg-status-error-bg text-status-error',
       )}
     >
       {issues.map((i, n) => (

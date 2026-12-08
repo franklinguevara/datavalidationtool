@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 export default function ErrorPage({ error, retry }: { error: unknown; retry: () => void }) {
   const digest = typeof error === 'object' && error && 'digest' in error ? String((error as { digest?: string }).digest ?? '') : '';
   return (
-    <div role="alert" className="mx-auto max-w-lg space-y-3 rounded-lg border border-red-300 bg-red-50 p-6 text-red-900">
+    <div role="alert" className="mx-auto max-w-lg space-y-3 rounded-lg border border-status-fail/40 bg-status-fail-bg p-6 text-status-fail">
       <h1 className="text-lg font-semibold">Something went wrong</h1>
       <p className="text-sm">
         The page could not be loaded. If the app database is restarting, trying again in a moment usually works.

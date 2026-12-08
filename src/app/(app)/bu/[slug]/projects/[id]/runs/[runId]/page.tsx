@@ -94,7 +94,7 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
           {run.rawStatus !== run.status ? <span className="text-sm text-muted-foreground">Originally: {run.rawStatus.toLowerCase()}</span> : null}
         </div>
         {run.signOff ? (
-          <div role="status" className="rounded-md border border-green-300 bg-green-50 p-3 text-sm text-green-900">
+          <div role="status" className="rounded-md border border-status-pass/40 bg-status-pass-bg p-3 text-sm text-status-pass">
             <p className="font-medium">
               ✓ Signed off by {run.signOff.signedBy} on {formatDateTime(run.signOff.signedAt, tz)}
             </p>
@@ -243,18 +243,18 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
             <span className="font-mono">{selected.checkName}</span> <StatusBadge status={selected.status} />
           </h2>
           {selected.status === 'ERROR' && (
-            <div role="alert" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            <div role="alert" className="rounded-md border border-status-error/40 bg-status-error-bg p-3 text-sm text-status-error">
               {selected.errorSide && <p className="font-medium">Error on the {selected.errorSide === 'SOURCE' ? 'source' : selected.errorSide === 'TARGET' ? 'target' : 'comparison'} side</p>}
               <p className="whitespace-pre-wrap">{selected.errorMessage ?? 'Unknown error'}</p>
             </div>
           )}
-          {selected.status === 'PASS' && <p className="text-sm text-green-700">✓ Source and target results match.</p>}
-          {selected.status === 'ACCEPTED' && <p className="text-sm text-teal-800">≈ Every defect of this check is accepted ({formatCount(selected.defectsAccepted)}).</p>}
+          {selected.status === 'PASS' && <p className="text-sm text-status-pass">✓ Source and target results match.</p>}
+          {selected.status === 'ACCEPTED' && <p className="text-sm text-status-accepted">≈ Every defect of this check is accepted ({formatCount(selected.defectsAccepted)}).</p>}
           {!defects && <CheckComments checkResultId={selected.id} checkName={selected.checkName} canComment={canComment} />}
           {defects && (
             <>
               {selected.defectsStored < selected.defectCount && (
-                <p role="status" className="rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">
+                <p role="status" className="rounded-md border border-status-error/40 bg-status-error-bg p-2 text-sm text-status-error">
                   Showing first {formatCount(selected.defectsStored)} of {formatCount(selected.defectCount)} defects.
                 </p>
               )}

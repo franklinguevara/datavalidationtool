@@ -1,0 +1,25 @@
+{
+  "name": "DVT – Data Validation Tool",
+  "short_name": "DVT",
+  "start_url": "/",
+  "display": "standalone",
+  "theme_color": "#0a2240",
+  "background_color": "#f6f8fa",
+  "icons": [
+    {
+      "src": "/brand/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/brand/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

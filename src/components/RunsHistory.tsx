@@ -70,7 +70,7 @@ export function RunsHistory({ basePath, runs, timezone, canDelete }: { basePath:
               <TableCell>
                 <span className="flex flex-wrap items-center gap-1">
                   <StatusBadge status={r.status} />
-                  {r.signedOff ? <span className="rounded-full border border-green-300 bg-green-50 px-2 py-0.5 text-xs text-green-800">✓ Signed off</span> : null}
+                  {r.signedOff ? <span className="rounded-full border border-status-pass/40 bg-status-pass-bg px-2 py-0.5 text-xs text-status-pass">✓ Signed off</span> : null}
                 </span>
                 {r.status !== r.rawStatus ? <p className="text-xs text-muted-foreground">Originally {r.rawStatus.toLowerCase()}</p> : null}
                 {r.statusReason && <p className="mt-0.5 max-w-xs truncate text-xs text-muted-foreground" title={r.statusReason}>{r.statusReason}</p>}

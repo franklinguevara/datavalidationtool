@@ -54,7 +54,7 @@ export function DatabaseCards({ projectId, timezone, connections, checkCounts, o
               <dt className="text-muted-foreground">Connection</dt>
               <dd>{c.connectionType === 'SSH_TUNNEL' ? `SSH tunnel via ${c.ssh?.host ?? '?'}` : 'Direct'}</dd>
               <dt className="text-muted-foreground">Last test</dt>
-              <dd className={c.lastTestOk === null ? 'text-muted-foreground' : c.lastTestOk ? 'text-green-700' : 'text-red-700'}>
+              <dd className={c.lastTestOk === null ? 'text-muted-foreground' : c.lastTestOk ? 'text-status-pass' : 'text-status-fail'}>
                 {c.lastTestOk === null ? 'Not tested' : `${c.lastTestOk ? '✓ OK' : '✕ Failed'} · ${formatDateTime(c.lastTestedAt, timezone)}`}
               </dd>
               <dt className="text-muted-foreground">Queries file</dt>
@@ -186,9 +186,9 @@ function EditConnection({
             current={connection.usesSourceFile ? null : { fileName: connection.sqlFileName, checks: currentChecks }}
           />
         )}
-        {showErrors && needsTargetFile && <p className="text-xs text-red-700">Upload the target queries file, or tick the box above.</p>}
+        {showErrors && needsTargetFile && <p className="text-xs text-status-fail">Upload the target queries file, or tick the box above.</p>}
         {result && (
-          <div role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-xs text-red-800">
+          <div role="alert" className="rounded-md border border-status-fail/40 bg-status-fail-bg p-3 text-xs text-status-fail">
             {result.lines.map((l, i) => (
               <p key={i} className={i === 0 ? 'font-medium' : undefined}>
                 {l}

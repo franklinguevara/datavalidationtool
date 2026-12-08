@@ -163,7 +163,7 @@ export function ScheduleForm({ value, onChange, timezone, onTimezoneChange, snow
         </div>
       )}
       {scheduleError && (showErrors || value.type === 'CUSTOM' || value.type === 'TWICE_DAILY') && (
-        <p className="text-xs text-red-700">{scheduleError}</p>
+        <p className="text-xs text-status-fail">{scheduleError}</p>
       )}
 
       <div className="space-y-1">
@@ -182,7 +182,7 @@ export function ScheduleForm({ value, onChange, timezone, onTimezoneChange, snow
             <option key={z} value={z} />
           ))}
         </datalist>
-        {!tzOk && <p className="text-xs text-red-700">Unknown timezone (use an IANA name, e.g. America/Guatemala)</p>}
+        {!tzOk && <p className="text-xs text-status-fail">Unknown timezone (use an IANA name, e.g. America/Guatemala)</p>}
       </div>
 
       {value.type !== 'MANUAL' && preview && (
@@ -195,14 +195,14 @@ export function ScheduleForm({ value, onChange, timezone, onTimezoneChange, snow
           </ul>
         </div>
       )}
-      {previewError && <p className="text-xs text-red-700">{previewError}</p>}
+      {previewError && <p className="text-xs text-status-fail">{previewError}</p>}
 
       {snowflake && (
         <p
           role="note"
           className={
             preview?.highFrequency
-              ? 'rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900'
+              ? 'rounded-md border border-status-error/40 bg-status-error-bg p-2 text-xs text-status-error'
               : 'rounded-md bg-muted/60 p-2 text-xs text-muted-foreground'
           }
         >

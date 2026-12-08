@@ -66,7 +66,7 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
       />
 
       {project.runningRunId && (
-        <p role="status" className="rounded-md border border-blue-300 bg-blue-50 p-3 text-sm text-blue-900">
+        <p role="status" className="rounded-md border border-status-running/40 bg-status-running-bg p-3 text-sm text-status-running">
           A run is in progress.{' '}
           <Link href={`${projectPath}/runs/${project.runningRunId}`} className="underline">
             View it
@@ -77,7 +77,7 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
 
       {allErrors.length > 0 && (
         <div className="space-y-2">
-          <p className="text-sm font-medium text-red-800">Runs are blocked until these problems in the queries files are fixed:</p>
+          <p className="text-sm font-medium text-status-fail">Runs are blocked until these problems in the queries files are fixed:</p>
           <IssueList issues={allErrors} kind="error" />
         </div>
       )}

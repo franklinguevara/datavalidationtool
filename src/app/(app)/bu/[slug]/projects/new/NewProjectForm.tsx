@@ -137,7 +137,7 @@ export function NewProjectForm({
               onChange={(e) => setName(e.target.value)}
               onBlur={() => setDirty((d) => ({ ...d, name: true }))}
             />
-            {dirty.name && !name.trim() && <p className="text-xs text-red-700">Project name is required</p>}
+            {dirty.name && !name.trim() && <p className="text-xs text-status-fail">Project name is required</p>}
           </div>
           <div className="space-y-1">
             <Label htmlFor="project-description">Description (optional)</Label>
@@ -200,7 +200,7 @@ export function NewProjectForm({
             <IssueList issues={pairing.pairing.errors} kind="error" />
             <IssueList issues={pairing.pairing.warnings} kind="warning" />
             {!pairing.pairing.errors.length && (
-              <p className="text-sm text-green-700">
+              <p className="text-sm text-status-pass">
                 ✓ {pairing.checks.length} check{pairing.checks.length === 1 ? '' : 's'} pair between source and target
                 {pairing.pairing.reusedSourceForTarget ? ' (the same SQL runs on both sides)' : ''}.
               </p>
@@ -226,7 +226,7 @@ export function NewProjectForm({
 
       <div className="space-y-3 border-t pt-4">
         {submitError && (
-          <div role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800">
+          <div role="alert" className="rounded-md border border-status-fail/40 bg-status-fail-bg p-3 text-sm text-status-fail">
             <p className="font-medium">{submitError.message}</p>
             {submitError.lines.length > 0 && (
               <ul className="mt-1 list-inside list-disc text-xs">

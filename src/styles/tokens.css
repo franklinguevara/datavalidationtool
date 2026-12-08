@@ -1,0 +1,151 @@
+/*
+ * DVT design tokens (DESIGN_SPEC §3). The ONLY file with raw colour values.
+ *
+ * Brand values marked PROVISIONAL are stand-ins until Crowley Marketing & Communications
+ * supplies the official palette (DESIGN_SPEC §0). TODO(brand): replace them here, then run
+ * `npm run check:contrast` — every pair in scripts/check-contrast.ts must still pass.
+ *
+ * Values marked "adjusted" differ from DESIGN_SPEC §3.1 so the pair meets WCAG 2.2 AA
+ * (the §3.1 contrast rule wins over the table; see docs/decisions.md D-083).
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Brand */
+  --brand-primary: #0057b8; /* PROVISIONAL vibrant blue */
+  --brand-primary-hover: #00479a; /* PROVISIONAL */
+  --brand-navy: #0a2240; /* PROVISIONAL */
+  --brand-on-navy: #ffffff;
+  --brand-on-navy-muted: #b6bdc6; /* 70% white on navy, descriptor text */
+  --brand-tint: #e8f1fb; /* PROVISIONAL */
+  --on-brand-primary: #ffffff; /* text on primary buttons */
+
+  /* Surfaces and text */
+  --bg: #f6f8fa;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-sunken: #eef2f6; /* table headers, secondary buttons, code blocks */
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --border-input: #7c8ba1; /* input and control boundaries, 3:1 on surface */
+  --text: #0f172a;
+  --text-muted: #475569;
+  --text-subtle: #5b6b82; /* adjusted from #64748B */
+
+  /* Status (DESIGN_SPEC §5) */
+  --status-pass: #1e7f4f;
+  --status-pass-bg: #eff6f3;
+  --status-fail: #c62828;
+  --status-fail-bg: #fbf0f0;
+  --status-error: #b45309;
+  --status-error-bg: #faf3ee;
+  --status-running: var(--brand-primary);
+  --status-running-bg: #edf3fa;
+  --status-accepted: #6d28d9;
+  --status-accepted-bg: #f5f0fc;
+  --status-skipped: #5b6b82; /* adjusted from #64748B */
+  --status-skipped-bg: #f4f5f6;
+
+  /* Scrim behind dialogs and sheets */
+  --overlay: rgb(10 34 64 / 0.45);
+
+  /* Diff highlights (run report) */
+  --diff-source-bg: #fbe3e3;
+  --diff-target-bg: #dcefe5;
+
+  /* SQL syntax colours (SqlViewer) */
+  --code-keyword: var(--brand-primary);
+  --code-string: #0b6f78;
+  --code-number: #7a5c00;
+  --code-identifier: #8a4fbf;
+  --code-comment: var(--text-subtle);
+
+  /* Charts: fixed categorical order (§3.1) */
+  --chart-1: var(--brand-primary);
+  --chart-2: var(--brand-navy);
+  --chart-3: #0e7c86;
+  --chart-4: #7a5c00;
+  --chart-5: #8a4fbf;
+
+  /* Typography (§3.2). The families come from next/font (src/app/fonts.ts). */
+  --font-sans-stack: var(--font-inter), system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; /* TODO(brand): official Crowley typeface */
+  --font-mono-stack: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Shape (§3.3) */
+  --radius-sm: 4px;
+  --radius: 8px;
+  --radius-lg: 12px;
+  /* Aliases the Tailwind theme reads (its own --radius-* names would refer to themselves). */
+  --radius-control: var(--radius-sm);
+  --radius-card: var(--radius);
+  --radius-overlay: var(--radius-lg);
+
+  /* Elevation */
+  --elevation-popover: 0 8px 24px rgb(15 23 42 / 0.12), 0 2px 6px rgb(15 23 42 / 0.08);
+  --elevation-sticky: 0 2px 4px rgb(15 23 42 / 0.06);
+
+  /* Motion (§3.4) */
+  --motion-fast: 120ms;
+  --motion-base: 200ms;
+  --motion-slow: 320ms;
+  --motion-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Layout */
+  --content-max: 1440px;
+  --header-height: 64px;
+  --sidebar-width: 240px;
+  --sidebar-width-collapsed: 64px;
+}
+
+.dark {
+  color-scheme: dark;
+
+  --brand-primary: #4c9bf0; /* PROVISIONAL */
+  --brand-primary-hover: #71b1f4; /* PROVISIONAL */
+  --brand-navy: #0a1a30; /* PROVISIONAL */
+  --brand-on-navy: #ffffff;
+  --brand-on-navy-muted: #b3b9c1;
+  --brand-tint: #13294a; /* PROVISIONAL */
+  --on-brand-primary: #0b1220;
+
+  --bg: #0b1220;
+  --surface: #111a2b;
+  --surface-raised: #16213a;
+  --surface-sunken: #1a2540;
+  --border: #24324d;
+  --border-strong: #33456a;
+  --border-input: #6a7da0;
+  --text: #e6edf7;
+  --text-muted: #a8b4c7;
+  --text-subtle: #8391a7;
+
+  --status-pass: #4cc38a;
+  --status-pass-bg: #1a353a;
+  --status-fail: #f26b6b;
+  --status-fail-bg: #352735;
+  --status-error: #f0a04b;
+  --status-error-bg: #352f30;
+  --status-running-bg: #1a2f4b;
+  --status-accepted: #a78bfa;
+  --status-accepted-bg: #292c4c;
+  --status-skipped: #94a3b8;
+  --status-skipped-bg: #263042;
+
+  --overlay: rgb(0 0 0 / 0.6);
+
+  --diff-source-bg: #4a2630;
+  --diff-target-bg: #1f4236;
+
+  --code-string: #4cc9d3;
+  --code-number: #e0b341;
+  --code-identifier: #c49bea;
+
+  --chart-2: #9fb3d1;
+  --chart-3: #4cc9d3;
+  --chart-4: #e0b341;
+  --chart-5: #c49bea;
+
+  --elevation-popover: 0 8px 24px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.3);
+  --elevation-sticky: 0 2px 4px rgb(0 0 0 / 0.3);
+}

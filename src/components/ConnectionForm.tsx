@@ -280,7 +280,7 @@ export function ConnectionForm({ role, value: s, onChange, errors, showErrors, s
           {testing ? 'Testing…' : 'Test connection'}
         </Button>
         {lastTest && (
-          <p role="status" className={lastTest.ok ? 'text-sm text-green-700' : 'text-sm text-red-700'}>
+          <p role="status" className={lastTest.ok ? 'text-sm text-status-pass' : 'text-sm text-status-fail'}>
             {lastTest.ok ? '✓ ' : '✕ '}
             {lastTest.message}
           </p>
@@ -295,7 +295,7 @@ function F({ label, htmlFor, error, children }: { label: string; htmlFor: string
     <div className="space-y-1">
       <Label htmlFor={htmlFor}>{label}</Label>
       {children}
-      {error && <p className="text-xs text-red-700">{error}</p>}
+      {error && <p className="text-xs text-status-fail">{error}</p>}
     </div>
   );
 }
