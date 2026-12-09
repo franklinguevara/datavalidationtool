@@ -24,6 +24,6 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Static assets need no session.
-  matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],
+  // Static assets need no session: the sign-in page shows the favicon and manifest too.
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|icon.svg|apple-icon.png|manifest.webmanifest|brand/).*)'],
 };

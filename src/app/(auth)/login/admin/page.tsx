@@ -13,5 +13,8 @@ export default async function BreakGlassPage() {
   const setup = signedIn?.setupRequired
     ? { mustChangePassword: signedIn.user.mustChangePassword, needsTotp: !signedIn.user.twoFactorEnabled }
     : null;
-  return <BreakGlassForm setup={setup} />;
+  // Keyed on the setup state: after the credentials step signs in, router.refresh() brings a new
+  // `setup` and the form must start again at the step the server asks for (forced change, TOTP).
+  const key = setup ? `setup-${setup.mustChangePassword}-${setup.needsTotp}` : 'credentials';
+  return <BreakGlassForm key={key} setup={setup} />;
 }
