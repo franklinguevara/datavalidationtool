@@ -97,7 +97,9 @@ export class MysqlConnector implements DbConnector {
     const timeoutMs = Math.max(1, Math.floor(opts.timeoutMs));
 
     try {
-      await run(conn, `SET SESSION max_execution_time = ${timeoutMs}`);
+      // The client timeout decides; the server limit is a backstop a second later. With equal limits
+      // the server could win the race, and an interrupted SLEEP() returns 1 instead of an error.
+      await run(conn, `SET SESSION max_execution_time = ${timeoutMs + 1000}`);
       await run(conn, 'START TRANSACTION READ ONLY');
       await new Promise<void>((resolve, reject) => {
         const q = conn.query({ sql, rowsAsArray: true, timeout: timeoutMs });
