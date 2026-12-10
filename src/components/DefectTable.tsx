@@ -1,5 +1,6 @@
-import { Delta, DiffValue, defectTypeLabel, pairs } from '@/components/defects/values';
+import { Difference, KeyValue, SideValue, defectTypeLabel, pairs } from '@/components/defects/values';
 import { t } from '@/i18n/en';
+import { keyColumnsOf } from '@/lib/defect-display';
 import { formatCount } from '@/lib/format';
 
 export { defectTypeLabel };
@@ -27,7 +28,7 @@ export function DefectTable({ defects }: { defects: DefectRow[] }) {
       <thead>
         <tr className="border-b-2 text-left">
           <th scope="col" className="py-1.5 pr-3 font-semibold">{c.type}</th>
-          <th scope="col" className="py-1.5 pr-3 font-semibold">{c.key}</th>
+          <th scope="col" className="py-1.5 pr-3 font-semibold">{t.defects.keyCol(keyColumnsOf(defects))}</th>
           <th scope="col" className="py-1.5 pr-3 font-semibold">{c.column}</th>
           <th scope="col" className="py-1.5 pr-3 font-semibold">{c.source}</th>
           <th scope="col" className="py-1.5 pr-3 font-semibold">{c.target}</th>
@@ -38,21 +39,22 @@ export function DefectTable({ defects }: { defects: DefectRow[] }) {
       </thead>
       <tbody>
         {defects.map((d) => {
-          const key = pairs(d.key);
           const row = pairs(d.row);
           return (
             <tr key={d.id} className="break-inside-avoid border-b align-top">
               <td className="py-1.5 pr-3 whitespace-nowrap">{defectTypeLabel(d.type)}</td>
-              <td className="max-w-48 py-1.5 pr-3 font-mono break-all">{key ?? (row ? `${t.defects.fullRow}: ${row}` : t.common.none)}</td>
+              <td className="py-1.5 pr-3 font-mono">
+                <KeyValue keyValue={d.key} fallback={row ? <span className="break-all">{`${t.defects.fullRow}: ${row}`}</span> : t.common.none} />
+              </td>
               <td className="py-1.5 pr-3 font-mono">{d.column ?? t.common.none}</td>
               <td className="max-w-48 py-1.5 pr-3 font-mono">
-                <DiffValue side="source" source={d.sourceValue} target={d.targetValue} />
+                <SideValue d={d} side="source" />
               </td>
               <td className="max-w-48 py-1.5 pr-3 font-mono">
-                <DiffValue side="target" source={d.sourceValue} target={d.targetValue} />
+                <SideValue d={d} side="target" />
               </td>
               <td className="py-1.5 pr-3">
-                <Delta type={d.type} source={d.sourceValue} target={d.targetValue} />
+                <Difference d={d} />
               </td>
               <td className="py-1.5 pr-3 text-right tabular-nums">{formatCount(d.count)}</td>
               <td className="py-1.5">

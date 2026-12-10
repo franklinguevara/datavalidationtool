@@ -1,6 +1,11 @@
 /** Pure helpers for the run exports (no I/O). */
 
-/** Phase 1 columns first; Phase 2 acceptance columns are appended so existing imports keep working (gap analysis C-8). */
+/**
+ * Phase 1 columns first; later columns are appended so existing imports keep working (gap analysis C-8).
+ * `source_side`/`target_side` say what an empty value means (test report 1650, F3): `value` (an empty
+ * field is SQL NULL), `count`, `column`, `row`, `noRow`, `noColumn` or `unknown`. `difference` is the
+ * report's Difference column (F4): a signed number for numeric mismatches, a label for text.
+ */
 export const CSV_COLUMNS = [
   'check_name',
   'type',
@@ -14,6 +19,9 @@ export const CSV_COLUMNS = [
   'accepted_by',
   'accepted_at',
   'acceptance_reason',
+  'source_side',
+  'target_side',
+  'difference',
 ] as const;
 
 const PLAIN_NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;

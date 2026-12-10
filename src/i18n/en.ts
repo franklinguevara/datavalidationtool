@@ -583,7 +583,8 @@ export const en = {
     SCHEMA_MISMATCH: 'Schema mismatch',
     ROW_COUNT_MISMATCH: 'Row count mismatch',
     MISSING_IN_TARGET: 'Missing in target',
-    MISSING_IN_SOURCE: 'Missing in source',
+    // Machine value kept for exports; the label follows the migration view (test report 1650, F5).
+    MISSING_IN_SOURCE: 'Extra in target',
     VALUE_MISMATCH: 'Value mismatch',
     DUPLICATE_KEY: 'Duplicate key',
   } as Record<string, string>,
@@ -605,6 +606,28 @@ export const en = {
     matching: (n: number, total: number) => (n === total ? plural(n, 'defect', 'defects') : `${n.toLocaleString('en-US')} of ${plural(total, 'defect', 'defects')}`),
     noMatch: 'No defects match these filters.',
     col: { type: 'Type', key: 'Key', column: 'Column', source: 'Source value', target: 'Target value', difference: 'Difference', count: 'Count', status: 'Status' },
+    keyCol: (columns: string[]) => (columns.length ? `Key (${columns.join(', ')})` : 'Key'),
+    /** What a side shows when it holds no compared value (test report 1650, F3). */
+    sides: {
+      noRow: '(no row)',
+      noColumn: '(no column)',
+      unknown: '—',
+      rows: (n: string) => (n === '1' ? '1 row' : `${n} rows`),
+      row: 'Row present',
+    },
+    differences: {
+      whitespace: 'whitespace',
+      case: 'case',
+      accents: 'accents',
+      only: (words: string[]) => {
+        const joined = words.length === 1 ? words[0] : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+        return `${joined.charAt(0).toUpperCase()}${joined.slice(1)} only`;
+      },
+      unicode: 'Unicode form only (looks identical)',
+      format: 'Format only (same letters and digits)',
+      nullVsValue: 'NULL vs value',
+      different: 'Different',
+    },
     selectAll: 'Select all shown defects',
     selectOne: 'Select defect',
     selected: (n: number) => `${plural(n, 'defect', 'defects')} selected`,
@@ -618,10 +641,9 @@ export const en = {
     emptyValue: '""',
     fullRow: 'Full row',
     missingInTarget: 'This row exists in the source but not in the target.',
-    missingInSource: 'This row exists in the target but not in the source.',
+    missingInSource: 'This row exists in the target but not in the source: an extra row.',
     noDiff: 'No difference to highlight.',
     rowPresent: 'Show row',
-    rowMissing: (side: string) => `Not in ${side}`,
     comments: (n: number) => (n ? plural(n, 'comment', 'comments') : 'No comments'),
     commentsOnDefect: 'Comments on this defect',
     acceptedBy: (by: string, at: string) => `Accepted by ${by}${at ? `, ${at}` : ''}`,

@@ -8,6 +8,7 @@ import { reconcileSchedules, scheduleKey, syncProjectSchedules } from '@/lib/job
 import { handleRunJob } from '@/lib/jobs/worker';
 import { createRun, OVERLAP_REASON } from '@/lib/runs/create-run';
 import { executeRun } from '@/lib/runs/execute-run';
+import { expected as crossEngineExpected } from '../../fixtures/cross-engine-customers/model';
 import { expectedChecks, readFixture } from './helpers';
 
 /** Phase 3 checkpoint: run pipeline persisted in the app DB matches fixtures/expected.json. */
@@ -63,7 +64,7 @@ afterAll(async () => {
 
 describe('executeRun persists results that match fixtures/expected.json', () => {
   const expected = JSON.parse(readFixture('fixtures/expected.json'));
-  it.each(DEMO_PROJECTS.map((d) => [d.name]))('%s', async (name) => {
+  it.each(DEMO_PROJECTS.filter((d) => !d.answerKey).map((d) => [d.name]))('%s', async (name) => {
     const created = await createRun(ids[name], 'MANUAL', 'reject');
     expect(created.status).toBe('RUNNING');
     if (created.status !== 'RUNNING') return;
@@ -104,6 +105,23 @@ describe('executeRun persists results that match fixtures/expected.json', () => 
     const snapshot = run.snapshot as { checks: { name: string }[]; source: { label: string } };
     expect(snapshot.checks.map((c) => c.name)).not.toContain('legacy_disabled_check');
     expect(JSON.stringify(run.snapshot)).not.toMatch(/Reader-pw|Mysql-pw|PRIVATE KEY/);
+  });
+});
+
+describe('executeRun on the test report 1650 demo matches its answer key', () => {
+  it('Demo: MySQL → Postgres (test report 1650)', async () => {
+    const key = crossEngineExpected().run2;
+    const created = await createRun(ids['Demo: MySQL → Postgres (test report 1650)'], 'MANUAL', 'reject');
+    if (created.status !== 'RUNNING') throw new Error(created.status);
+    await executeRun(created.runId);
+    const run = await prisma.run.findUniqueOrThrow({ where: { id: created.runId }, include: { results: true } });
+    expect(run).toMatchObject({ status: 'FAILED', checksTotal: 2, checksFailed: 2, defectsTotal: key.defectsTotal });
+    const actual = Object.fromEntries(
+      run.results.map((r) => [r.checkName, { status: r.status, sourceRowCount: r.sourceRowCount, targetRowCount: r.targetRowCount, byType: r.defectSummary }]),
+    );
+    expect(actual).toEqual(
+      Object.fromEntries(Object.entries(key.checks).map(([n, c]) => [n, { status: c.status, sourceRowCount: c.sourceRowCount, targetRowCount: c.targetRowCount, byType: c.byType }])),
+    );
   });
 });
 

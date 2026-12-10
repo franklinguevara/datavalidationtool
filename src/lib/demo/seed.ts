@@ -42,6 +42,8 @@ const sourcePg = (): DemoConnection => ({
 export const DEMO_PROJECTS: {
   name: string;
   description: string;
+  /** Answer key other than fixtures/expected.json. */
+  answerKey?: 'cross-engine-customers';
   source: () => DemoConnection;
   target: () => DemoConnection;
 }[] = [
@@ -93,6 +95,34 @@ export const DEMO_PROJECTS: {
       },
     }),
     target: () => DEMO_PROJECTS[0].target(),
+  },
+  {
+    name: 'Demo: MySQL → Postgres (test report 1650)',
+    description:
+      'The cross-engine test from docs/Test_reports/DVT-test-feedback_1650.md: 25 customers, 13 injected defects. Expected result: fixtures/cross-engine-customers/expected.json (run2).',
+    answerKey: 'cross-engine-customers',
+    source: () => ({
+      label: 'Legacy MySQL (fixture)',
+      engine: 'MYSQL',
+      host: inCompose() ? 'fixture-target-mysql' : 'localhost',
+      port: inCompose() ? 3306 : 3307,
+      database: 'dvt_xe_source',
+      username: 'dvt_reader',
+      password: 'tgt-Mysql-pw-4b8e',
+      sslMode: 'REQUIRE',
+      checksFile: 'cross-engine-customers/checks/legacy_mysql_checks.sql',
+    }),
+    target: () => ({
+      label: 'New Postgres (fixture)',
+      engine: 'POSTGRES',
+      host: inCompose() ? 'fixture-target-pg' : 'localhost',
+      port: inCompose() ? 5432 : 5435,
+      database: 'dvt_xe_defects',
+      username: 'dvt_reader',
+      password: 'tgt-Reader-pw-91c2',
+      sslMode: 'DISABLE',
+      checksFile: 'cross-engine-customers/checks/target_postgres_checks.sql',
+    }),
   },
 ];
 

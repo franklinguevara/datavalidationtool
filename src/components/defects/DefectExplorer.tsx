@@ -17,7 +17,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { t } from '@/i18n/en';
 import { api } from '@/lib/client-api';
 import { formatCount } from '@/lib/format';
-import { Delta, DiffValue, defectTypeLabel, pairs, RawValue } from './values';
+import { keyColumnsOf, sideCell } from '@/lib/defect-display';
+import { Difference, KeyValue, RawValue, SideValue, defectTypeLabel, pairs } from './values';
 
 export interface ExplorerDefect {
   id: string;
@@ -189,11 +190,12 @@ export function DefectExplorer({
     window.addEventListener('pointerup', up);
   }
 
+  const keyColumns = useMemo(() => keyColumnsOf(defects), [defects]);
   const filtersActive = Boolean(type || column.trim() || q.trim() || status !== 'ALL');
   const c = t.defects.col;
   const headers: { col: Col; label: string; className?: string }[] = [
     { col: 'type', label: c.type },
-    { col: 'key', label: c.key },
+    { col: 'key', label: t.defects.keyCol(keyColumns) },
     { col: 'column', label: c.column },
     { col: 'source', label: c.source },
     { col: 'target', label: c.target },
@@ -508,7 +510,8 @@ const DefectRow = memo(function DefectRow({
   onToggle: (id: string) => void;
   onOpen: (id: string) => void;
 }) {
-  const key = pairs(d.key) ?? (pairs(d.row) ? `${t.defects.fullRow}: ${pairs(d.row)}` : t.common.none);
+  const row = pairs(d.row);
+  const keyTitle = pairs(d.key) ?? (row ? `${t.defects.fullRow}: ${row}` : undefined);
   return (
       <tr
         key={d.id}
@@ -524,32 +527,33 @@ const DefectRow = memo(function DefectRow({
           </td>
         ) : null}
         <td className="border-b px-3 py-2.5 text-xs">{defectTypeLabel(d.type)}</td>
-        <td className="truncate border-b px-3 py-2.5 font-mono text-xs" title={key}>
-          {key}
+        <td className="truncate border-b px-3 py-2.5 font-mono text-xs" title={keyTitle}>
+          <KeyValue keyValue={d.key} fallback={row ? `${t.defects.fullRow}: ${row}` : undefined} />
         </td>
         <td className="truncate border-b px-3 py-2.5 font-mono text-xs">{d.column ?? t.common.none}</td>
-        {(['source', 'target'] as const).map((side) => {
-          const missingHere = (side === 'target' && d.type === 'MISSING_IN_TARGET') || (side === 'source' && d.type === 'MISSING_IN_SOURCE');
-          const presentHere = (side === 'source' && d.type === 'MISSING_IN_TARGET') || (side === 'target' && d.type === 'MISSING_IN_SOURCE');
-          const value = side === 'source' ? d.sourceValue : d.targetValue;
-          return (
-            <td key={side} className="border-b px-1 py-1.5 font-mono text-xs">
-              {missingHere ? (
-                <span className="block px-2 py-1 font-sans text-muted-foreground">{t.defects.rowMissing(side)}</span>
-              ) : presentHere ? (
-                <button type="button" onClick={() => onOpen(d.id)} className="rounded-sm px-2 py-1 font-sans text-brand hover:underline">
-                  {t.defects.rowPresent}
-                </button>
-              ) : (
-                <CopyCell value={value} onCopy={copyValue}>
-                  <DiffValue side={side} source={d.sourceValue} target={d.targetValue} />
-                </CopyCell>
-              )}
-            </td>
-          );
-        })}
+        {(['source', 'target'] as const).map((side) => (
+          <td key={side} className="border-b px-1 py-1.5 font-mono text-xs">
+            {sideCell(d, side).kind === 'value' ? (
+              <CopyCell value={side === 'source' ? d.sourceValue : d.targetValue} onCopy={copyValue}>
+                <SideValue d={d} side={side} />
+              </CopyCell>
+            ) : (
+              <span className="block px-2 py-1">
+                <SideValue
+                  d={d}
+                  side={side}
+                  row={
+                    <button type="button" onClick={() => onOpen(d.id)} className="rounded-sm font-sans text-brand hover:underline">
+                      {t.defects.rowPresent}
+                    </button>
+                  }
+                />
+              </span>
+            )}
+          </td>
+        ))}
         <td className="border-b px-3 py-2.5 text-xs">
-          <Delta type={d.type} source={d.sourceValue} target={d.targetValue} />
+          <Difference d={d} />
         </td>
         <td className="border-b px-3 py-2.5 text-right text-xs tabular-nums">{formatCount(d.count)}</td>
         <td className="border-b px-3 py-2">
@@ -609,7 +613,7 @@ function DefectPanel({
 }) {
   const key = pairs(d.key);
   const row = d.row && typeof d.row === 'object' ? Object.entries(d.row as Record<string, unknown>) : null;
-  const delta = <Delta type={d.type} source={d.sourceValue} target={d.targetValue} />;
+  const delta = <Difference d={d} />;
   return (
     <div className="space-y-6">
       <SheetHeader className="space-y-1 p-0">
@@ -666,12 +670,14 @@ function DefectPanel({
               <div key={side} className="rounded-md border p-3">
                 <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-muted-foreground">
                   {side === 'source' ? t.defects.col.source : t.defects.col.target}
-                  <Button variant="ghost" size="icon-xs" aria-label={t.defects.copyValue} onClick={() => onCopy(side === 'source' ? d.sourceValue : d.targetValue)}>
-                    <Copy aria-hidden />
-                  </Button>
+                  {sideCell(d, side).kind === 'value' ? (
+                    <Button variant="ghost" size="icon-xs" aria-label={t.defects.copyValue} onClick={() => onCopy(side === 'source' ? d.sourceValue : d.targetValue)}>
+                      <Copy aria-hidden />
+                    </Button>
+                  ) : null}
                 </div>
                 <div className="font-mono text-sm">
-                  <DiffValue side={side} source={d.sourceValue} target={d.targetValue} />
+                  <SideValue d={d} side={side} />
                 </div>
               </div>
             ))}

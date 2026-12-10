@@ -1,6 +1,7 @@
 import 'server-only';
 import { prisma } from '@/lib/db';
 import type { RunDetail } from '@/lib/repos/projects';
+import { differenceExport, differenceOf, sideCell } from '@/lib/defect-display';
 import { CSV_COLUMNS, csvField } from './csv';
 
 export { exportFileName } from './csv';
@@ -65,6 +66,13 @@ async function* defectBatches(checkResultId: string): AsyncGenerator<DefectOut[]
   }
 }
 
+/** What each side holds and the Difference value, shared by the CSV and JSON exports (F3, F4). */
+const presentation = (d: DefectOut) => ({
+  sourceSide: sideCell(d, 'source').kind,
+  targetSide: sideCell(d, 'target').kind,
+  difference: differenceExport(differenceOf(d)),
+});
+
 function toStream(gen: AsyncGenerator<string>): ReadableStream<Uint8Array> {
   const enc = new TextEncoder();
   return new ReadableStream({
@@ -89,11 +97,12 @@ export function defectsCsv(run: RunDetail): ReadableStream<Uint8Array> {
     for (const r of run.results) {
       for await (const batch of defectBatches(r.id)) {
         yield batch
-          .map((d) =>
-            [r.checkName, d.type, jsonOrNull(d.key), d.column, d.sourceValue, d.targetValue, d.count, jsonOrNull(d.row), d.status, d.acceptedBy, d.acceptedAt, d.acceptanceReason]
+          .map((d) => {
+            const p = presentation(d);
+            return [r.checkName, d.type, jsonOrNull(d.key), d.column, d.sourceValue, d.targetValue, d.count, jsonOrNull(d.row), d.status, d.acceptedBy, d.acceptedAt, d.acceptanceReason, p.sourceSide, p.targetSide, p.difference]
               .map(csvField)
-              .join(',') + '\r\n',
-          )
+              .join(',') + '\r\n';
+          })
           .join('');
       }
     }
@@ -113,9 +122,10 @@ export function reportJson(run: RunDetail): ReadableStream<Uint8Array> {
       let first = true;
       for await (const batch of defectBatches(r.id)) {
         const body = batch
-          .map(({ type, key, column, sourceValue, targetValue, count, row, status, acceptedBy, acceptedAt, acceptanceReason }) =>
-            JSON.stringify({ type, key, column, sourceValue, targetValue, count, row, status, acceptedBy, acceptedAt, acceptanceReason }),
-          )
+          .map((d) => {
+            const { type, key, column, sourceValue, targetValue, count, row, status, acceptedBy, acceptedAt, acceptanceReason } = d;
+            return JSON.stringify({ type, key, column, sourceValue, targetValue, count, row, status, acceptedBy, acceptedAt, acceptanceReason, ...presentation(d) });
+          })
           .join(',');
         yield (first ? '' : ',') + body;
         first = false;

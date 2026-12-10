@@ -159,12 +159,18 @@ describe('defect acceptance (P2 §5.2)', () => {
 
   it('exports v2 carry defect status and acceptance', async () => {
     const csv = await (await csvRoute(call(reader), ctx({ runId }))).text();
-    expect(csv.split('\r\n')[0]).toBe('check_name,type,key,column,source_value,target_value,count,row,status,accepted_by,accepted_at,acceptance_reason');
+    expect(csv.split('\r\n')[0]).toBe('check_name,type,key,column,source_value,target_value,count,row,status,accepted_by,accepted_at,acceptance_reason,source_side,target_side,difference');
     expect(csv).toContain(',ACCEPTED,');
     expect(csv).toContain('Known migration difference');
     const json = await (await jsonRoute(call(reader), ctx({ runId }))).text();
     expect(json).toContain('"dvt-run-report/v2"');
     expect(json).toContain('"status":"ACCEPTED"');
+    // Test report 1650, F3/F4: what an empty side means, and the Difference text.
+    expect(csv).toMatch(/^[^\r\n]*,MISSING_IN_TARGET,[^\r\n]*,row,noRow,$/m);
+    expect(csv).toMatch(/^[^\r\n]*,DUPLICATE_KEY,[^\r\n]*,count,count,$/m);
+    const defects = (JSON.parse(json) as { checks: { defects: Record<string, unknown>[] }[] }).checks.flatMap((c) => c.defects);
+    expect(defects.find((d) => d.type === 'MISSING_IN_SOURCE')).toMatchObject({ sourceSide: 'noRow', targetSide: 'row', difference: null });
+    expect(defects.find((d) => d.type === 'VALUE_MISMATCH')).toMatchObject({ sourceSide: 'value', targetSide: 'value', difference: expect.any(String) });
   });
 });
 
