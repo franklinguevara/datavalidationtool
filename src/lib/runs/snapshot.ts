@@ -1,4 +1,6 @@
 /** What a run executed (SPEC §10 Run.snapshot): no secrets, so old reports survive later edits. */
+import { sha256 } from './evidence';
+
 export interface SnapshotConnection {
   label: string;
   engine: string;
@@ -6,10 +8,14 @@ export interface SnapshotConnection {
   host: string | null;
   port: number | null;
   database: string;
+  /** The database user the run connected as (never a password). Absent in runs before D-100. */
+  username?: string | null;
   sfAccount: string | null;
   sfWarehouse: string | null;
   sfRole: string | null;
   sshHost: string | null;
+  /** The checks file in use when the run started: name, upload time, SHA-256 (D-100). */
+  checksFile?: { name: string | null; sha256: string; uploadedAt: string | null } | null;
 }
 
 export interface SnapshotCheck {
@@ -22,6 +28,9 @@ export interface SnapshotCheck {
   tolerance: string;
   caseInsensitive: boolean;
   trim: boolean;
+  /** SHA-256 of each side's SQL as run (D-100); computed from the SQL for older runs. */
+  sourceSqlSha256?: string;
+  targetSqlSha256?: string;
 }
 
 export interface RunSnapshot {
@@ -43,10 +52,14 @@ interface ProjectForSnapshot {
     host: string | null;
     port: number | null;
     database: string;
+    username?: string | null;
     sfAccount: string | null;
     sfWarehouse: string | null;
     sfRole: string | null;
     sshHost: string | null;
+    sqlFileName?: string | null;
+    sqlFileContent?: string | null;
+    sqlUploadedAt?: Date | null;
   }[];
   checks: {
     name: string;
@@ -74,10 +87,14 @@ export function buildSnapshot(p: ProjectForSnapshot, limits: RunSnapshot['limits
       host: c.host,
       port: c.port,
       database: c.database,
+      username: c.username ?? null,
       sfAccount: c.sfAccount,
       sfWarehouse: c.sfWarehouse,
       sfRole: c.sfRole,
       sshHost: c.connectionType === 'SSH_TUNNEL' ? c.sshHost : null,
+      checksFile: c.sqlFileContent
+        ? { name: c.sqlFileName ?? null, sha256: sha256(c.sqlFileContent), uploadedAt: c.sqlUploadedAt?.toISOString() ?? null }
+        : null,
     };
   };
   return {
@@ -97,6 +114,8 @@ export function buildSnapshot(p: ProjectForSnapshot, limits: RunSnapshot['limits
         tolerance: c.tolerance.toString(),
         caseInsensitive: c.caseInsensitive,
         trim: c.trim,
+        sourceSqlSha256: sha256(c.sourceSql),
+        targetSqlSha256: sha256(c.targetSql),
       })),
     limits,
   };

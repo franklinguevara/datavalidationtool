@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DbConnector, QueryResult } from '@/lib/connectors/types';
 import { readOnlyViolation, runCheck } from './check-runner';
 import { runStatusFrom } from './status';
+import { checkEvidence, sha256 } from './evidence';
 import { buildSnapshot, type SnapshotCheck } from './snapshot';
 
 const result = (rows: unknown[][], o: Partial<QueryResult> = {}): QueryResult => ({
@@ -169,5 +170,46 @@ describe('buildSnapshot', () => {
     expect(s.checks[0].tolerance).toBe('0.01');
     expect(s.source).toMatchObject({ label: 'SOURCE', sshHost: 'bastion' });
     expect(JSON.stringify(s)).not.toContain('secret');
+  });
+
+  it('records the evidence trail: user, checks file hash and SQL hashes (test report 1650, F9, F11)', () => {
+    const file = '-- @check: a\nSELECT 1';
+    const conn = (role: string) => ({
+      role,
+      label: role,
+      engine: 'MYSQL',
+      connectionType: 'DIRECT',
+      host: 'h',
+      port: 3306,
+      database: 'd',
+      username: 'validator',
+      sfAccount: null,
+      sfWarehouse: null,
+      sfRole: null,
+      sshHost: null,
+      sqlFileName: `${role.toLowerCase()}.sql`,
+      sqlFileContent: file,
+      sqlUploadedAt: new Date('2026-12-10T06:00:00Z'),
+    });
+    const s = buildSnapshot(
+      { name: 'p', timezone: 'UTC', connections: [conn('SOURCE'), conn('TARGET')], checks: [{ ...check, sortOrder: 0, disabled: false, tolerance: { toString: () => '0' } }] },
+      { maxRowsPerCheck: 1, maxDefectsStoredPerCheck: 2 },
+    );
+    expect(s.source).toMatchObject({
+      username: 'validator',
+      checksFile: { name: 'source.sql', sha256: sha256(file), uploadedAt: '2026-12-10T06:00:00.000Z' },
+    });
+    expect(s.checks[0]).toMatchObject({ sourceSqlSha256: sha256(check.sourceSql), targetSqlSha256: sha256(check.targetSql) });
+    // The file itself is not copied into the snapshot.
+    expect(JSON.stringify(s)).not.toContain('SELECT 1');
+  });
+});
+
+describe('checkEvidence', () => {
+  it('uses stored hashes and computes them for runs before they were stored', () => {
+    const base = { ...check, description: 'd' };
+    expect(checkEvidence({ ...base, sourceSqlSha256: 'stored', targetSqlSha256: 'stored2' })).toMatchObject({ sourceSqlSha256: 'stored', targetSqlSha256: 'stored2' });
+    expect(checkEvidence(base)).toMatchObject({ sourceSqlSha256: sha256(check.sourceSql), targetSqlSha256: sha256(check.targetSql) });
+    expect(sha256('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
   });
 });

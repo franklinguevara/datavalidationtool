@@ -9,6 +9,8 @@ import { handleRunJob } from '@/lib/jobs/worker';
 import { createRun, OVERLAP_REASON } from '@/lib/runs/create-run';
 import { executeRun } from '@/lib/runs/execute-run';
 import { expected as crossEngineExpected } from '../../fixtures/cross-engine-customers/model';
+import { sha256 } from '@/lib/runs/evidence';
+import type { RunSnapshot } from '@/lib/runs/snapshot';
 import { expectedChecks, readFixture } from './helpers';
 
 /** Phase 3 checkpoint: run pipeline persisted in the app DB matches fixtures/expected.json. */
@@ -126,6 +128,11 @@ describe('executeRun on the test report 1650 demo matches its answer key', () =>
     const full = run.results.find((r) => r.checkName === 'customers_full_compare')!;
     const columns = ['customer_id', 'first_name', 'last_name', 'email', 'phone', 'street_address', 'city', 'state', 'postal_code', 'country'];
     expect(full).toMatchObject({ sourceColumns: columns, targetColumns: columns });
+    // D-100: the evidence trail in the run record (and so in the JSON export).
+    const snap = run.snapshot as unknown as RunSnapshot;
+    const file = readFixture('fixtures/cross-engine-customers/checks/legacy_mysql_checks.sql');
+    expect(snap.source).toMatchObject({ username: 'dvt_reader', checksFile: { name: 'legacy_mysql_checks.sql', sha256: sha256(file) } });
+    expect(snap.checks.map((c) => [c.name, c.description, c.sourceSqlSha256])).toEqual(snap.checks.map((c) => [c.name, expect.any(String), sha256(c.sourceSql)]));
   });
 });
 

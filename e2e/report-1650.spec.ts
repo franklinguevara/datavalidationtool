@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { actAs, call, PEOPLE, runAndWait, sql, systemAdmin, userIdByOid } from './support';
 
@@ -92,11 +93,40 @@ test('the run report reads the defects unambiguously (test report 1650: F3–F6,
   await page.screenshot({ path: info.outputPath('report-1650.png'), fullPage: true });
 });
 
+test('the report records how each check compared, with which SQL and as which user (test report 1650: F9, F10, F11)', async ({ browser }) => {
+  const page = await open(browser, report);
+  const sha = (f: string) => createHash('sha256').update(checks(f).content, 'utf8').digest('hex');
+  // F11: the database user, never a password.
+  await expect(page.getByText('dvt_reader@localhost:3307 / dvt_xe_source')).toBeVisible();
+  await expect(page.getByText('dvt_reader@localhost:5435 / dvt_xe_defects')).toBeVisible();
+  // F9: which checks files ran, by fingerprint.
+  await expect(page.getByText(`SHA-256 ${sha('legacy_mysql_checks.sql')}`)).toBeVisible();
+  await expect(page.getByText(`SHA-256 ${sha('target_postgres_checks.sql')}`)).toBeVisible();
+  // F10: descriptions in the checks table and on the check.
+  await expect(page.getByRole('rowheader', { name: /customers_row_count/ })).toContainText('Legacy and new system hold the same number of customer records');
+  const detail = page.locator('#check-detail');
+  await expect(detail.getByText('Every customer row must match on all business columns')).toBeVisible();
+  // F9: the comparison settings, then the SQL behind a disclosure.
+  const settings = detail.getByRole('definition');
+  await expect(settings).toHaveText(['customer_id', 'None', 'Exact', 'Off', 'Off']);
+  await expect(detail.getByText('FROM clients')).toBeHidden();
+  await detail.getByText('SQL and fingerprints').click();
+  await expect(detail.getByText(/FROM clients/)).toBeVisible();
+  await expect(detail.getByText(/FROM customers/)).toBeVisible();
+  await expect(detail.getByText(/^SHA-256 [0-9a-f]{64}$/)).toHaveCount(2);
+});
+
 test('the print view reads the same way (test report 1650: F3–F6, F8)', async ({ browser }, info) => {
   const page = await open(browser, report.replace(/\?check=.*/, '?print=1'));
   await page.emulateMedia({ media: 'print' });
-  const section = page.locator('section').filter({ has: page.getByRole('heading', { name: /customers_full_compare/ }) });
+  const section = page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: /customers_full_compare/ }) });
   await expectReadableDefects(section.getByRole('table'));
+  // F9/F10 on paper: settings with each failing check, and an appendix of every check as run.
+  await expect(section.getByText('Every customer row must match on all business columns')).toBeVisible();
+  const appendix = page.getByRole('region', { name: 'Appendix: checks as run' });
+  await expect(appendix.getByRole('heading', { level: 3 })).toHaveText(['customers_row_count', 'customers_full_compare']);
+  await expect(appendix.getByText(/FROM clients/)).toHaveCount(2);
+  await expect(appendix.getByText(/^SHA-256 [0-9a-f]{64}$/)).toHaveCount(4);
   await page.screenshot({ path: info.outputPath('report-1650-print.png'), fullPage: true });
 });
 

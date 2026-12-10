@@ -21,7 +21,9 @@ import { byAttention, StatusBadge, StatusIcon, statusMeta } from '@/components/s
 import { buttonVariants } from '@/components/ui/button';
 import { t } from '@/i18n/en';
 import { DEFECT_TYPES } from '@/lib/compare/types';
+import { CheckEvidencePanel, CheckSettings, EvidenceAppendix, Fingerprint } from '@/components/report/CheckEvidence';
 import { connectionTarget, ENGINE_LABELS, formatCount, formatDateTime, formatDuration } from '@/lib/format';
+import { checkEvidence, type CheckEvidence } from '@/lib/runs/evidence';
 import { guard, pageActor } from '@/lib/auth/page-guard';
 import { can } from '@/lib/authz/can';
 import { getRun, listDefects, type RunDetail } from '@/lib/repos/projects';
@@ -57,6 +59,9 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
 
   // Failed → couldn't run → accepted → passed (§6.4), then by name.
   const results = [...run.results].sort((a, b) => byAttention(a.status, b.status) || a.checkName.localeCompare(b.checkName));
+  /** Each check as run (test report 1650, F9, F10), in the project's check order. */
+  const evidence = (run.snapshot?.checks ?? []).map(checkEvidence);
+  const evidenceOf = new Map(evidence.map((ev) => [ev.name, ev]));
   const selected = results.find((r) => r.id === str(sp.check)) ?? results.find((r) => r.status !== 'PASS') ?? null;
   const canSignOff = can(actor, 'report:signOff', scope);
   // Revoke: the signer, or whoever manages the BU (D-070).
@@ -104,7 +109,7 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
         )}
       </VerdictBanner>
 
-      <Connections source={run.snapshot?.source ?? null} target={run.snapshot?.target ?? null} />
+      <Connections source={run.snapshot?.source ?? null} target={run.snapshot?.target ?? null} tz={tz} />
 
       <section aria-labelledby="checks-heading" className="space-y-3">
         <div>
@@ -118,14 +123,15 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
             {run.status === 'RUNNING' ? t.report.noChecksYet : t.report.noChecks}
           </p>
         ) : (
-          <CheckSummary results={results} selectedId={print ? null : (selected?.id ?? null)} hrefFor={(checkId) => `${base}?check=${checkId}#check-detail`} linked={!print} />
+          <CheckSummary results={results} evidenceOf={evidenceOf} selectedId={print ? null : (selected?.id ?? null)} hrefFor={(checkId) => `${base}?check=${checkId}#check-detail`} linked={!print} />
         )}
       </section>
 
       {print ? (
         <Suspense fallback={<TableSkeleton />}>
-          <PrintDetails runId={run.id} results={results.filter((r) => r.status !== 'PASS')} />
+          <PrintDetails runId={run.id} results={results.filter((r) => r.status !== 'PASS')} evidenceOf={evidenceOf} />
           <p className="text-xs text-muted-foreground">{t.report.printed(formatDateTime(new Date(), tz), PRINT_DEFECTS)}</p>
+          {evidence.length ? <EvidenceAppendix checks={evidence} /> : null}
         </Suspense>
       ) : selected ? (
         <section id="check-detail" aria-labelledby="check-detail-heading" className="scroll-mt-20 space-y-4">
@@ -136,6 +142,7 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
             <StatusBadge status={selected.status} />
             {selected.rawStatus !== selected.status ? <span className="text-sm text-muted-foreground">{t.report.originally(statusMeta(selected.rawStatus).label)}</span> : null}
           </div>
+          {evidenceOf.get(selected.checkName) ? <CheckEvidencePanel ev={evidenceOf.get(selected.checkName)!} /> : null}
           <CheckDetail
             runId={run.id}
             result={selected}
@@ -270,7 +277,7 @@ function Count({ label, value, tone }: { label: string; value: number | null; to
   );
 }
 
-function Connections({ source, target }: { source: SnapshotConnection | null; target: SnapshotConnection | null }) {
+function Connections({ source, target, tz }: { source: SnapshotConnection | null; target: SnapshotConnection | null; tz: string }) {
   const card = (label: string, c: SnapshotConnection | null) => (
     <div className="min-w-0 flex-1 rounded-md border bg-surface px-4 py-3">
       <p className="text-xs font-medium text-muted-foreground">{label}</p>
@@ -280,6 +287,8 @@ function Connections({ source, target }: { source: SnapshotConnection | null; ta
           <span className="truncate font-medium">{c.label}</span>
           <span className="sr-only">{ENGINE_LABELS[c.engine] ?? c.engine}</span>
           <span className="truncate font-mono text-xs text-muted-foreground">
+            {/* The user the run connected as (F11): shows the read-only account was used. */}
+            {c.username ? `${c.username}@` : ''}
             {connectionTarget(c)}
             {c.connectionType === 'SSH_TUNNEL' && c.sshHost ? ` · ${t.report.viaSsh(c.sshHost)}` : ''}
           </span>
@@ -287,6 +296,14 @@ function Connections({ source, target }: { source: SnapshotConnection | null; ta
       ) : (
         <p className="mt-1">{t.common.none}</p>
       )}
+      {c?.checksFile ? (
+        <p className="mt-2 text-xs text-muted-foreground">
+          {t.report.evidence.checksFile} <span className="font-mono text-foreground">{c.checksFile.name ?? t.common.none}</span>
+          {c.checksFile.uploadedAt ? `, ${t.report.evidence.uploaded(formatDateTime(new Date(c.checksFile.uploadedAt), tz))}` : ''}
+          <br />
+          <Fingerprint value={c.checksFile.sha256} />
+        </p>
+      ) : null}
     </div>
   );
   return (
@@ -299,7 +316,19 @@ function Connections({ source, target }: { source: SnapshotConnection | null; ta
 }
 
 /** §6.4 check summary: failing first; each row links to its detail on the same page. */
-function CheckSummary({ results, selectedId, hrefFor, linked }: { results: Result[]; selectedId: string | null; hrefFor: (id: string) => string; linked: boolean }) {
+function CheckSummary({
+  results,
+  evidenceOf,
+  selectedId,
+  hrefFor,
+  linked,
+}: {
+  results: Result[];
+  evidenceOf: Map<string, CheckEvidence>;
+  selectedId: string | null;
+  hrefFor: (id: string) => string;
+  linked: boolean;
+}) {
   const c = t.report.col;
   return (
     <div className="relative overflow-x-auto rounded-md border bg-surface">
@@ -329,6 +358,7 @@ function CheckSummary({ results, selectedId, hrefFor, linked }: { results: Resul
                   ) : (
                     <span className="font-mono text-sm">{r.checkName}</span>
                   )}
+                  {evidenceOf.get(r.checkName)?.description ? <span className="block text-xs text-muted-foreground">{evidenceOf.get(r.checkName)!.description}</span> : null}
                 </th>
                 <td className="px-4 py-2.5">
                   <StatusBadge status={r.status} />
@@ -427,7 +457,7 @@ async function DefectsLoader(props: { runId: string; result: Result; canAccept: 
   );
 }
 
-async function PrintDetails({ runId, results }: { runId: string; results: Result[] }) {
+async function PrintDetails({ runId, results, evidenceOf }: { runId: string; results: Result[]; evidenceOf: Map<string, CheckEvidence> }) {
   const details = await Promise.all(results.map(async (r) => ({ r, defects: r.rawStatus === 'FAIL' ? (await listDefects(runId, r.id, { pageSize: PRINT_DEFECTS })).defects : [] })));
   return (
     <>
@@ -436,6 +466,8 @@ async function PrintDetails({ runId, results }: { runId: string; results: Result
           <h2 className="flex items-center gap-3 text-base font-semibold">
             <span className="font-mono">{r.checkName}</span> <StatusBadge status={r.status} />
           </h2>
+          {evidenceOf.get(r.checkName)?.description ? <p className="text-sm">{evidenceOf.get(r.checkName)!.description}</p> : null}
+          {evidenceOf.get(r.checkName) ? <CheckSettings ev={evidenceOf.get(r.checkName)!} className="text-xs" /> : null}
           {r.rawStatus === 'ERROR' ? (
             <p className="text-sm whitespace-pre-wrap">{r.errorMessage ?? t.common.none}</p>
           ) : (
