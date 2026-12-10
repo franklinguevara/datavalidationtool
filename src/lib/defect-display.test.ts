@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { expected } from '../../fixtures/cross-engine-customers/model';
-import { differenceOf, differenceText, keyColumnsOf, keyParts, sideCell } from './defect-display';
+import { differenceOf, differenceText, keyColumnsOf, keyParts, orderedRow, rowPreview, sideCell } from './defect-display';
 
 const run2 = expected().run2.checks.customers_full_compare.defects;
 const byKey = (id: string, column: string | null = null) => run2.find((d) => d.key?.customer_id === id && d.column === column)!;
@@ -75,5 +75,35 @@ describe('keys (test report 1650, F8)', () => {
       { name: 'b', value: null },
     ]);
     expect(keyParts(null)).toBeNull();
+  });
+});
+
+describe('row preview (test report 1650, F6)', () => {
+  // As stored: jsonb returns keys shortest-first, not in query order.
+  const stored = { city: 'Raleigh', email: 'uma.patel@example.com', phone: '+1-919-555-0121', state: 'NC', country: 'US', last_name: 'Patel', first_name: 'Uma', customer_id: '21', postal_code: '27601', street_address: '421 Fayetteville Street' };
+  const columns = ['customer_id', 'first_name', 'last_name', 'email', 'phone', 'street_address', 'city', 'state', 'postal_code', 'country'];
+  const missing = { type: 'MISSING_IN_TARGET', key: { customer_id: '21' }, sourceValue: null, targetValue: null, row: stored };
+
+  it('orders a stored row by the query columns of the side that has it', () => {
+    expect(orderedRow(missing, { source: columns, target: [] })!.map(([k]) => k)).toEqual(columns);
+    // Older results without column order keep the stored order.
+    expect(orderedRow(missing, { source: [], target: [] })!.map(([k]) => k)).toEqual(Object.keys(stored));
+    // Extra rows use the target's columns.
+    const extra = { ...missing, type: 'MISSING_IN_SOURCE' };
+    expect(orderedRow(extra, { source: [], target: columns })!.map(([k]) => k)).toEqual(columns);
+  });
+
+  it('previews the first three non-key columns', () => {
+    expect(rowPreview(orderedRow(missing, { source: columns, target: [] }), ['customer_id'])).toBe('Uma, Patel, uma.patel@example.com');
+  });
+
+  it('matches key columns case-insensitively, shows NULL and "", and shortens long values', () => {
+    const entries: [string, string | null][] = [['ID', '1'], ['note', null], ['code', ''], ['text', 'x'.repeat(60)]];
+    expect(rowPreview(entries, ['id'])).toBe(`NULL, "", ${'x'.repeat(39)}…`);
+  });
+
+  it('previews keyless rows from their first columns', () => {
+    expect(rowPreview([['status', 'shipped'], ['n', '7']], [])).toBe('shipped, 7');
+    expect(rowPreview(null, [])).toBeNull();
   });
 });

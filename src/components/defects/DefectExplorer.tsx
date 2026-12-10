@@ -17,7 +17,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { t } from '@/i18n/en';
 import { api } from '@/lib/client-api';
 import { formatCount } from '@/lib/format';
-import { keyColumnsOf, sideCell } from '@/lib/defect-display';
+import { keyColumnsOf, orderedRow, rowPreview, rowText, sideCell, type ResultColumns } from '@/lib/defect-display';
 import { Difference, KeyValue, RawValue, SideValue, defectTypeLabel, pairs } from './values';
 
 export interface ExplorerDefect {
@@ -56,6 +56,7 @@ export function DefectExplorer({
   runId,
   checkResultId,
   checkName,
+  columns,
   defects,
   canAccept,
   canComment,
@@ -65,6 +66,8 @@ export function DefectExplorer({
   runId: string;
   checkResultId: string;
   checkName: string;
+  /** Result columns in query order, to order stored rows (D-098). */
+  columns: ResultColumns;
   defects: ExplorerDefect[];
   canAccept: boolean;
   canComment: boolean;
@@ -331,6 +334,8 @@ export function DefectExplorer({
                     isSel={selected.has(d.id)}
                     selectable={selectable}
                     measure={virtualizer.measureElement}
+                    columns={columns}
+                    keyColumns={keyColumns}
                     onToggle={toggle}
                     onOpen={setPanel}
                   />
@@ -390,6 +395,7 @@ export function DefectExplorer({
             <DefectPanel
               d={panelDefect}
               checkName={checkName}
+              columns={columns}
               selectable={selectable}
               busy={busy}
               onAccept={() => setAccepting({ defectIds: [panelDefect.id] })}
@@ -499,6 +505,8 @@ const DefectRow = memo(function DefectRow({
   isSel,
   selectable,
   measure,
+  columns,
+  keyColumns,
   onToggle,
   onOpen,
 }: {
@@ -507,10 +515,14 @@ const DefectRow = memo(function DefectRow({
   isSel: boolean;
   selectable: boolean;
   measure: (el: Element | null) => void;
+  columns: ResultColumns;
+  keyColumns: string[];
   onToggle: (id: string) => void;
   onOpen: (id: string) => void;
 }) {
-  const row = pairs(d.row);
+  const entries = orderedRow(d, columns);
+  const row = rowText(entries);
+  const preview = rowPreview(entries, keyColumns);
   const keyTitle = pairs(d.key) ?? (row ? `${t.defects.fullRow}: ${row}` : undefined);
   return (
       <tr
@@ -543,8 +555,13 @@ const DefectRow = memo(function DefectRow({
                   d={d}
                   side={side}
                   row={
-                    <button type="button" onClick={() => onOpen(d.id)} className="rounded-sm font-sans text-brand hover:underline">
-                      {t.defects.rowPresent}
+                    <button
+                      type="button"
+                      onClick={() => onOpen(d.id)}
+                      title={preview ? t.defects.showRow(preview) : undefined}
+                      className="max-w-full truncate rounded-sm text-left text-brand hover:underline"
+                    >
+                      {preview ?? t.defects.rowPresent}
                     </button>
                   }
                 />
@@ -595,6 +612,7 @@ function CopyCell({ value, onCopy, children }: { value: string | null; onCopy: (
 function DefectPanel({
   d,
   checkName,
+  columns,
   selectable,
   busy,
   onAccept,
@@ -604,6 +622,7 @@ function DefectPanel({
 }: {
   d: ExplorerDefect;
   checkName: string;
+  columns: ResultColumns;
   selectable: boolean;
   busy: boolean;
   onAccept: () => void;
@@ -612,7 +631,7 @@ function DefectPanel({
   thread: React.ReactNode;
 }) {
   const key = pairs(d.key);
-  const row = d.row && typeof d.row === 'object' ? Object.entries(d.row as Record<string, unknown>) : null;
+  const row = orderedRow(d, columns);
   const delta = <Difference d={d} />;
   return (
     <div className="space-y-6">
@@ -647,7 +666,7 @@ function DefectPanel({
                 <div key={k} className="grid grid-cols-[minmax(8rem,auto)_1fr] gap-3 px-3 py-2">
                   <dt className="font-mono text-xs text-muted-foreground">{k}</dt>
                   <dd className="font-mono text-xs">
-                    <RawValue v={v === null ? null : String(v)} />
+                    <RawValue v={v} />
                   </dd>
                 </div>
               ))}

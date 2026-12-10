@@ -641,6 +641,8 @@ export async function getRun(runId: string) {
       defectCount: r.defectCount,
       defectsStored: r.defectsStored,
       defectSummary: (r.defectSummary ?? {}) as Record<string, number>,
+      sourceColumns: r.sourceColumns,
+      targetColumns: r.targetColumns,
     })),
   };
 }

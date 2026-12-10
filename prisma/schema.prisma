@@ -470,6 +470,9 @@ model CheckResult {
   defectCount      Int             @default(0) // true total
   defectsStored    Int             @default(0) // <= DVT_MAX_DEFECTS_STORED_PER_CHECK
   defectSummary    Json? // counts by DefectType
+  /// Result column names in query order (D-098): Defect.row is jsonb, which does not keep key order.
+  sourceColumns    String[]        @default([])
+  targetColumns    String[]        @default([])
   defects          Defect[]
   comments         DefectComment[]
 

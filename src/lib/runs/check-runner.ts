@@ -17,6 +17,9 @@ export interface CheckOutcome {
   defectCount: number;
   defects: Defect[];
   defectSummary: DefectSummary | null;
+  /** Result column names in query order, when the query ran (D-098). */
+  sourceColumns?: string[];
+  targetColumns?: string[];
 }
 
 export interface CheckRunOptions {
@@ -90,6 +93,8 @@ export async function runCheck(
     targetDurationMs: t.ok ? t.result.durationMs : t.durationMs,
     sourceRowCount: s.ok ? s.result.rowCount : null,
     targetRowCount: t.ok ? t.result.rowCount : null,
+    sourceColumns: s.ok ? s.result.columns.map((c) => c.name) : undefined,
+    targetColumns: t.ok ? t.result.columns.map((c) => c.name) : undefined,
   };
 
   if (!s.ok && !t.ok) {

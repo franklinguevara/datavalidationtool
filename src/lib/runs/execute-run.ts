@@ -71,6 +71,8 @@ async function persistOutcome(runId: string, o: CheckOutcome, rules: readonly Ru
       defectCount: o.defectCount,
       defectsStored: o.defects.length,
       defectSummary: (o.defectSummary ?? undefined) as Prisma.InputJsonValue | undefined,
+      sourceColumns: o.sourceColumns ?? [],
+      targetColumns: o.targetColumns ?? [],
     },
     select: { id: true },
   });

@@ -61,6 +61,8 @@ describe('runCheck', () => {
       defectCount: 3,
       sourceDurationMs: 7,
       errorSide: null,
+      sourceColumns: ['id', 'v'],
+      targetColumns: ['id', 'v'],
     });
     expect(o.defects).toHaveLength(2);
     expect(o.defectSummary).toEqual({ MISSING_IN_TARGET: 2, VALUE_MISMATCH: 1 });

@@ -1,6 +1,6 @@
-import { Difference, KeyValue, SideValue, defectTypeLabel, pairs } from '@/components/defects/values';
+import { Difference, KeyValue, SideValue, defectTypeLabel } from '@/components/defects/values';
 import { t } from '@/i18n/en';
-import { keyColumnsOf } from '@/lib/defect-display';
+import { keyColumnsOf, orderedRow, rowPreview, rowText, type ResultColumns } from '@/lib/defect-display';
 import { formatCount } from '@/lib/format';
 
 export { defectTypeLabel };
@@ -20,15 +20,16 @@ export interface DefectRow {
 }
 
 /** Static defect table for the print view (§4.3); the interactive report uses DefectExplorer. */
-export function DefectTable({ defects }: { defects: DefectRow[] }) {
+export function DefectTable({ defects, columns = { source: [], target: [] } }: { defects: DefectRow[]; columns?: ResultColumns }) {
   if (!defects.length) return <p className="text-sm text-muted-foreground">{t.defects.noMatch}</p>;
   const c = t.defects.col;
+  const keyColumns = keyColumnsOf(defects);
   return (
     <table className="w-full border-collapse text-xs">
       <thead>
         <tr className="border-b-2 text-left">
           <th scope="col" className="py-1.5 pr-3 font-semibold">{c.type}</th>
-          <th scope="col" className="py-1.5 pr-3 font-semibold">{t.defects.keyCol(keyColumnsOf(defects))}</th>
+          <th scope="col" className="py-1.5 pr-3 font-semibold">{t.defects.keyCol(keyColumns)}</th>
           <th scope="col" className="py-1.5 pr-3 font-semibold">{c.column}</th>
           <th scope="col" className="py-1.5 pr-3 font-semibold">{c.source}</th>
           <th scope="col" className="py-1.5 pr-3 font-semibold">{c.target}</th>
@@ -39,7 +40,9 @@ export function DefectTable({ defects }: { defects: DefectRow[] }) {
       </thead>
       <tbody>
         {defects.map((d) => {
-          const row = pairs(d.row);
+          const entries = orderedRow(d, columns);
+          const row = rowText(entries);
+          const preview = rowPreview(entries, keyColumns);
           return (
             <tr key={d.id} className="break-inside-avoid border-b align-top">
               <td className="py-1.5 pr-3 whitespace-nowrap">{defectTypeLabel(d.type)}</td>
@@ -48,10 +51,10 @@ export function DefectTable({ defects }: { defects: DefectRow[] }) {
               </td>
               <td className="py-1.5 pr-3 font-mono">{d.column ?? t.common.none}</td>
               <td className="max-w-48 py-1.5 pr-3 font-mono">
-                <SideValue d={d} side="source" />
+                <SideValue d={d} side="source" row={preview ?? undefined} />
               </td>
               <td className="max-w-48 py-1.5 pr-3 font-mono">
-                <SideValue d={d} side="target" />
+                <SideValue d={d} side="target" row={preview ?? undefined} />
               </td>
               <td className="py-1.5 pr-3">
                 <Difference d={d} />

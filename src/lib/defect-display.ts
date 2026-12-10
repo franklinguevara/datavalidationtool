@@ -95,3 +95,45 @@ export function keyParts(key: unknown): { name: string; value: string | null }[]
   if (!key || typeof key !== 'object') return null;
   return Object.entries(key as Record<string, unknown>).map(([name, v]) => ({ name, value: v === null || v === undefined ? null : String(v) }));
 }
+
+/** Result column names per side, in query order (empty for runs before D-098). */
+export interface ResultColumns {
+  source: readonly string[];
+  target: readonly string[];
+}
+
+/**
+ * The stored row of a MISSING_* defect in query order (D-098): the stored JSON is jsonb, which
+ * reorders keys. Columns of the side that has the row come first; anything else keeps its stored place.
+ */
+export function orderedRow(d: { type: string; row?: unknown }, columns: ResultColumns): [string, string | null][] | null {
+  if (!d.row || typeof d.row !== 'object') return null;
+  const row = d.row as Record<string, unknown>;
+  const order = d.type === 'MISSING_IN_SOURCE' ? columns.target : columns.source;
+  const names = [...order.filter((c) => c in row), ...Object.keys(row).filter((k) => !order.includes(k))];
+  return names.map((k) => [k, row[k] === null || row[k] === undefined ? null : String(row[k])]);
+}
+
+const PREVIEW_COLUMNS = 3;
+const PREVIEW_CHARS = 40;
+
+/** "Uma, Patel, uma.patel@example.com": the first non-key values of a row (test report 1650, F6). */
+export function rowPreview(entries: [string, string | null][] | null, keyColumns: readonly string[]): string | null {
+  if (!entries) return null;
+  const keys = new Set(keyColumns.map((k) => k.toLowerCase()));
+  const shown = entries.filter(([k]) => !keys.has(k.toLowerCase())).slice(0, PREVIEW_COLUMNS);
+  if (!shown.length) return null;
+  return shown
+    .map(([, v]) => {
+      if (v === null) return t.defects.nullValue;
+      if (v === '') return t.defects.emptyValue;
+      const chars = Array.from(v);
+      return chars.length > PREVIEW_CHARS ? `${chars.slice(0, PREVIEW_CHARS - 1).join('')}…` : v;
+    })
+    .join(', ');
+}
+
+/** "a=1, b=NULL" for a row in query order (keyless defects show their row in the Key column). */
+export function rowText(entries: [string, string | null][] | null): string | null {
+  return entries?.length ? entries.map(([k, v]) => `${k}=${v === null ? t.defects.nullValue : v}`).join(', ') : null;
+}

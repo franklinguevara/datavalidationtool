@@ -644,6 +644,7 @@ export const en = {
     missingInSource: 'This row exists in the target but not in the source: an extra row.',
     noDiff: 'No difference to highlight.',
     rowPresent: 'Show row',
+    showRow: (preview: string) => `Show the full row: ${preview}`,
     comments: (n: number) => (n ? plural(n, 'comment', 'comments') : 'No comments'),
     commentsOnDefect: 'Comments on this defect',
     acceptedBy: (by: string, at: string) => `Accepted by ${by}${at ? `, ${at}` : ''}`,

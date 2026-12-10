@@ -122,6 +122,10 @@ describe('executeRun on the test report 1650 demo matches its answer key', () =>
     expect(actual).toEqual(
       Object.fromEntries(Object.entries(key.checks).map(([n, c]) => [n, { status: c.status, sourceRowCount: c.sourceRowCount, targetRowCount: c.targetRowCount, byType: c.byType }])),
     );
+    // D-098: result columns are stored in query order on both sides.
+    const full = run.results.find((r) => r.checkName === 'customers_full_compare')!;
+    const columns = ['customer_id', 'first_name', 'last_name', 'email', 'phone', 'street_address', 'city', 'state', 'postal_code', 'country'];
+    expect(full).toMatchObject({ sourceColumns: columns, targetColumns: columns });
   });
 });
 

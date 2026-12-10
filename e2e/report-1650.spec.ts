@@ -5,7 +5,7 @@ import { actAs, call, PEOPLE, runAndWait, sql, systemAdmin, userIdByOid } from '
 /**
  * The run report for the cross-engine test in docs/Test_reports/DVT-test-feedback_1650.md:
  * MySQL `clients` → PostgreSQL `customers` with 13 injected defects (fixtures/cross-engine-customers).
- * Checks how the defects read (F3 NULL vs absent, F4 whitespace and Difference, F5 labels,
+ * Checks how the defects read (F3 NULL vs absent, F4 whitespace and Difference, F5 labels, F6 row preview,
  * F8 key column) on screen and in the print view.
  */
 const conn = (engine: 'MYSQL' | 'POSTGRES', label: string, port: number, database: string, password: string, sslMode: string) => ({
@@ -63,6 +63,9 @@ async function expectReadableDefects(table: import('@playwright/test').Locator) 
   // The duplicate key shows its rows per side.
   await expect(row('10').getByText('1 row', { exact: true })).toBeVisible();
   await expect(row('10').getByText('2 rows', { exact: true })).toBeVisible();
+  // F6: missing and extra rows preview their first non-key columns, in query order.
+  await expect(row('21').getByText('Uma, Patel, uma.patel@example.com')).toBeVisible();
+  await expect(row('26').getByText('Yuki, Tanaka, yuki.tanaka@example.com')).toBeVisible();
   // F5
   await expect(row('26').getByText('Extra in target')).toBeVisible();
   await expect(table.getByText('Missing in source')).toHaveCount(0);
@@ -75,16 +78,21 @@ async function expectReadableDefects(table: import('@playwright/test').Locator) 
   await expect(row('5', 'phone').getByText('Different')).toBeVisible();
 }
 
-test('the run report reads the defects unambiguously (test report 1650: F3, F4, F5, F8)', async ({ browser }, info) => {
+test('the run report reads the defects unambiguously (test report 1650: F3–F6, F8)', async ({ browser }, info) => {
   const page = await open(browser, report);
   const table = page.getByRole('table', { name: 'Defects found by customers_full_compare' });
   await expect(table).toBeVisible();
   await expectReadableDefects(table);
   await expect(page.getByRole('button', { name: /Extra in target/ })).toBeVisible();
+  // The details panel lists the full row in query order (D-098), not jsonb's key order.
+  await table.getByRole('button', { name: 'Uma, Patel, uma.patel@example.com' }).click();
+  const panel = page.getByRole('dialog');
+  await expect(panel.getByRole('term')).toHaveText(['customer_id', 'first_name', 'last_name', 'email', 'phone', 'street_address', 'city', 'state', 'postal_code', 'country']);
+  await panel.getByRole('button', { name: 'Close' }).click();
   await page.screenshot({ path: info.outputPath('report-1650.png'), fullPage: true });
 });
 
-test('the print view reads the same way (test report 1650: F3, F4, F5, F8)', async ({ browser }, info) => {
+test('the print view reads the same way (test report 1650: F3–F6, F8)', async ({ browser }, info) => {
   const page = await open(browser, report.replace(/\?check=.*/, '?print=1'));
   await page.emulateMedia({ media: 'print' });
   const section = page.locator('section').filter({ has: page.getByRole('heading', { name: /customers_full_compare/ }) });

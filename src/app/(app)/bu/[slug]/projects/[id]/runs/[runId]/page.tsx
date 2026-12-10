@@ -417,6 +417,7 @@ async function DefectsLoader(props: { runId: string; result: Result; canAccept: 
       runId={runId}
       checkResultId={result.id}
       checkName={result.checkName}
+      columns={{ source: result.sourceColumns, target: result.targetColumns }}
       defects={defects}
       canAccept={props.canAccept}
       canComment={props.canComment}
@@ -440,7 +441,7 @@ async function PrintDetails({ runId, results }: { runId: string; results: Result
           ) : (
             <>
               {defects.length < r.defectCount ? <p className="text-xs text-muted-foreground">{t.report.firstDefects(defects.length, r.defectCount)}</p> : null}
-              <DefectTable defects={defects} />
+              <DefectTable defects={defects} columns={{ source: r.sourceColumns, target: r.targetColumns }} />
             </>
           )}
         </section>
