@@ -191,6 +191,38 @@ for (const paper of PAPER) {
   });
 }
 
+test('a run recorded before the evidence trail and column order still opens (D-098, D-100)', async ({ browser, request }) => {
+  const run = await runAndWait(request, owner, projectId);
+  // What a run stored before those changes: no column order, no user, no file or SQL fingerprints.
+  await sql(`UPDATE "CheckResult" SET "sourceColumns" = '{}', "targetColumns" = '{}' WHERE "runId" = $1`, [run.id]);
+  await sql(
+    `UPDATE "Run" SET snapshot = jsonb_set(
+       snapshot #- '{source,username}' #- '{source,checksFile}' #- '{target,username}' #- '{target,checksFile}',
+       '{checks}',
+       (SELECT jsonb_agg(c - 'sourceSqlSha256' - 'targetSqlSha256') FROM jsonb_array_elements(snapshot->'checks') c))
+     WHERE id = $1`,
+    [run.id],
+  );
+  const [full] = await sql<{ id: string }>(`SELECT id FROM "CheckResult" WHERE "runId" = $1 AND "checkName" = 'customers_full_compare'`, [run.id]);
+  const errors: string[] = [];
+  const page = await open(browser, `${projectUrl}/runs/${run.id}?check=${full.id}`);
+  page.on('pageerror', (e) => errors.push(e.message));
+  await expect(page.getByRole('heading', { name: '2 of 2 checks found differences' })).toBeVisible();
+  await expect(page.getByText(/something went wrong/i)).toHaveCount(0);
+  // Old runs: SQL fingerprints computed from the stored SQL; no user or checks file to show.
+  await expect(page.getByText('dvt_reader@')).toHaveCount(0);
+  const detail = page.locator('#check-detail');
+  await detail.getByText('SQL and fingerprints').click();
+  await expect(detail.getByText(/^SHA-256 [0-9a-f]{64}$/)).toHaveCount(2);
+  // Rows still preview (in stored row order) and open.
+  const table = detail.getByRole('table');
+  await expect(table.getByRole('row')).toHaveCount(14);
+  await page.goto(`${projectUrl}/runs/${run.id}?print=1`, { waitUntil: 'networkidle' });
+  await expect(page.getByRole('region', { name: 'Appendix: checks as run' })).toBeVisible();
+  await expect(page.getByText(/something went wrong/i)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 // Last: it renames the target connection the earlier tests read.
 test('a connection is renamed without re-entering its password (test report 1650: F12)', async ({ browser, request }) => {
   const page = await open(browser, projectUrl);
