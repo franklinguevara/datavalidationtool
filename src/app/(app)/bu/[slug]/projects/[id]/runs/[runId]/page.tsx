@@ -88,7 +88,7 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
             </Link>
           </div>
         ) : (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 print:hidden">
             {canExport ? <ExportMenu runId={run.id} printHref={`${base}?print=1`} /> : null}
             <RunActions
               runId={run.id}

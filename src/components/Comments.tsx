@@ -114,7 +114,7 @@ export function CommentThread({
         ))}
       </ul>
       {canComment ? (
-        <div className="space-y-1">
+        <div className="space-y-1 print:hidden">
           <label className="sr-only" htmlFor={`comment-${defectId ?? checkResultId}`}>
             Add a comment
           </label>

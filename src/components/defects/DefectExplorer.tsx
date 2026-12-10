@@ -125,6 +125,8 @@ export function DefectExplorer({
   const items = virtualizer.getVirtualItems();
   const padTop = items.length ? items[0].start : 0;
   const padBottom = items.length ? virtualizer.getTotalSize() - items[items.length - 1].end : 0;
+  /** Not every shown row is in the DOM (virtualised), so the table can't be printed as is. */
+  const partial = items.length < shown.length;
 
   const selectedDefects = defects.filter((d) => selected.has(d.id));
   const selectedOpen = selectedDefects.filter((d) => d.status === 'OPEN').length;
@@ -210,7 +212,7 @@ export function DefectExplorer({
   return (
     <div className="space-y-4">
       {/* Toolbar: type chips, then search and filters */}
-      <div className="space-y-3">
+      <div className="space-y-3 print:hidden">
         <div role="group" aria-label={t.defects.filterByType} className="flex flex-wrap gap-2">
           <Chip active={!type} onClick={() => setType(null)} label={t.defects.allTypes} count={defects.length} />
           {typeCounts.map(([ty, n]) => (
@@ -271,7 +273,12 @@ export function DefectExplorer({
       {shown.length === 0 ? (
         <p className="rounded-md border border-dashed bg-surface px-4 py-8 text-center text-sm text-muted-foreground">{t.defects.noMatch}</p>
       ) : (
-        <div ref={scrollRef} className="relative max-h-[70vh] overflow-auto rounded-md border bg-surface" tabIndex={0} aria-label={t.defects.caption(checkName)}>
+        <div
+          ref={scrollRef}
+          className={cn('relative max-h-[70vh] overflow-auto rounded-md border bg-surface', partial && 'print:hidden')}
+          tabIndex={0}
+          aria-label={t.defects.caption(checkName)}
+        >
           <table className="w-full table-fixed border-separate border-spacing-0 text-sm" aria-rowcount={shown.length + 1}>
             <caption className="sr-only">{t.defects.caption(checkName)}</caption>
             <colgroup>
@@ -282,7 +289,7 @@ export function DefectExplorer({
             <thead className="sticky top-0 z-10 bg-surface-sunken shadow-sticky">
               <tr aria-rowindex={1}>
                 {selectable ? (
-                  <th scope="col" className="border-b px-3 py-2">
+                  <th scope="col" className="border-b px-3 py-2 print:hidden">
                     <Checkbox
                       aria-label={t.defects.selectAll}
                       checked={allShownSelected}
@@ -308,12 +315,12 @@ export function DefectExplorer({
                             setWidths((w) => ({ ...w, [h.col]: Math.max(72, w[h.col] + delta) }));
                           }
                         }}
-                        className="absolute top-1 right-0 bottom-1 w-1.5 cursor-col-resize rounded-sm hover:bg-brand/40 focus-visible:bg-brand/40"
+                        className="absolute top-1 right-0 bottom-1 w-1.5 cursor-col-resize rounded-sm hover:bg-brand/40 focus-visible:bg-brand/40 print:hidden"
                       />
                     ) : null}
                   </th>
                 ))}
-                <th scope="col" className="border-b px-3 py-2">
+                <th scope="col" className="border-b px-3 py-2 print:hidden">
                   <span className="sr-only">{t.defects.details}</span>
                 </th>
               </tr>
@@ -351,12 +358,15 @@ export function DefectExplorer({
         </div>
       )}
 
+      {/* Printing the virtualised table would drop the rows not rendered: point to the print view. */}
+      {partial ? <p className="hidden text-sm print:block">{t.defects.printPartial(shown.length)}</p> : null}
+
       {/* Bulk action bar: appears when rows are selected (§6.4). */}
       {selectable && selected.size > 0 ? (
         <div
           role="region"
           aria-label={t.defects.selected(selected.size)}
-          className="sticky bottom-4 z-20 flex flex-wrap items-center gap-3 rounded-lg border bg-surface-raised px-4 py-3 shadow-popover"
+          className="sticky bottom-4 z-20 flex flex-wrap items-center gap-3 rounded-lg border bg-surface-raised px-4 py-3 shadow-popover print:hidden"
         >
           <span className="text-sm font-medium" aria-live="polite">
             {t.defects.selected(selected.size)}
@@ -534,17 +544,17 @@ const DefectRow = memo(function DefectRow({
         className={cn('align-top hover:bg-surface-sunken/60', isSel && 'bg-brand-tint hover:bg-brand-tint')}
       >
         {selectable ? (
-          <td className="border-b px-3 py-2.5">
+          <td className="border-b px-3 py-2.5 print:hidden">
             <Checkbox aria-label={t.defects.selectOne} checked={isSel} onCheckedChange={() => onToggle(d.id)} />
           </td>
         ) : null}
         <td className="border-b px-3 py-2.5 text-xs">{defectTypeLabel(d.type)}</td>
-        <td className="truncate border-b px-3 py-2.5 font-mono text-xs" title={keyTitle}>
+        <td data-cell="name" className="truncate border-b px-3 py-2.5 font-mono text-xs" title={keyTitle}>
           <KeyValue keyValue={d.key} fallback={row ? `${t.defects.fullRow}: ${row}` : undefined} />
         </td>
-        <td className="truncate border-b px-3 py-2.5 font-mono text-xs">{d.column ?? t.common.none}</td>
+        <td data-cell="name" className="truncate border-b px-3 py-2.5 font-mono text-xs">{d.column ?? t.common.none}</td>
         {(['source', 'target'] as const).map((side) => (
-          <td key={side} className="border-b px-1 py-1.5 font-mono text-xs">
+          <td key={side} data-cell="value" className="border-b px-1 py-1.5 font-mono text-xs">
             {sideCell(d, side).kind === 'value' ? (
               <CopyCell value={side === 'source' ? d.sourceValue : d.targetValue} onCopy={copyValue}>
                 <SideValue d={d} side={side} />
@@ -585,7 +595,7 @@ const DefectRow = memo(function DefectRow({
             ) : null}
           </span>
         </td>
-        <td className="sticky right-0 border-b bg-surface px-2 py-1.5 text-right shadow-[-1px_0_0_var(--border)]">
+        <td className="sticky right-0 border-b bg-surface px-2 py-1.5 text-right shadow-[-1px_0_0_var(--border)] print:hidden">
           <Button variant="ghost" size="icon-sm" aria-label={t.defects.openDetails} title={t.defects.openDetails} onClick={() => onOpen(d.id)}>
             <ChevronRight aria-hidden />
           </Button>

@@ -644,6 +644,8 @@ export const en = {
     missingInSource: 'This row exists in the target but not in the source: an extra row.',
     noDiff: 'No difference to highlight.',
     rowPresent: 'Show row',
+    printPartial: (n: number) =>
+      `This list of ${plural(n, 'defect', 'defects')} is too long to print from this page. Use Export → Print view for the printable report (first 100 per check), or Export → Download CSV for all of them.`,
     showRow: (preview: string) => `Show the full row: ${preview}`,
     comments: (n: number) => (n ? plural(n, 'comment', 'comments') : 'No comments'),
     commentsOnDefect: 'Comments on this defect',

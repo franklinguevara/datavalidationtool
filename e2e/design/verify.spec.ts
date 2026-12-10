@@ -100,6 +100,13 @@ test('the defect explorer handles 10,000 defects smoothly', async ({ browser }) 
   console.log(`10k defects: load ${loadMs} ms, scroll frame p95 ${stats.p95.toFixed(1)} ms, max ${stats.max.toFixed(1)} ms, filter ${filterMs} ms, rows in DOM ${rendered}`);
   expect(stats.p95).toBeLessThan(50);
   expect(filterMs).toBeLessThan(2000);
+
+  // Printing this page can't show 10,000 virtualised rows: it says where to print from instead
+  // of printing a partial list (test report 1650, F7).
+  await p.getByRole('textbox', { name: 'Search by key' }).fill('');
+  await p.emulateMedia({ media: 'print' });
+  await expect(p.getByText(/too long to print from this page/)).toBeVisible();
+  await expect(p.getByRole('table', { name: /^Defects found by/ })).toBeHidden();
 });
 
 const AXE_PAGES: [keyof Demo | null, (x: Demo) => string][] = [

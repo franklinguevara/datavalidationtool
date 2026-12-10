@@ -219,4 +219,69 @@
   body {
     background: var(--surface);
   }
+
+  /*
+   * Paper has no scrollbars (test report 1650, F7): scroll boxes open up to their full content,
+   * height caps go, and tables lay out to the page width, so nothing is cut at a scroll edge.
+   * Applies to the print view (?print=1) and to Ctrl+P on any page.
+   */
+  .overflow-auto,
+  .overflow-scroll,
+  .overflow-x-auto,
+  .overflow-y-auto,
+  [class*="max-h-"] {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+  table {
+    table-layout: auto !important;
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  /* The defect explorer sets pixel column widths for on-screen resizing. */
+  col {
+    width: auto !important;
+  }
+  .truncate {
+    overflow: visible !important;
+    white-space: normal !important;
+    text-overflow: clip !important;
+  }
+  /* Data values (monospace: keys, columns, values) may break anywhere so a long email or key
+     never widens the page; labels and headers wrap between words only. */
+  td,
+  th {
+    overflow-wrap: break-word;
+    padding-inline: 0.25rem !important;
+  }
+  td.font-mono,
+  td .font-mono {
+    overflow-wrap: anywhere;
+  }
+  /* On screen values break at any character; on paper break between words first. */
+  td .break-all {
+    word-break: normal !important;
+    overflow-wrap: anywhere;
+  }
+  /* …but give values most of the width, so ordinary ones ("Salt Lake City") are not broken mid-word. */
+  td[data-cell="value"] {
+    width: 24%;
+  }
+  /* Keys and column names are identifiers: keep each one whole. */
+  td[data-cell="name"] {
+    width: 10%;
+    overflow-wrap: normal;
+  }
+  /* A row is never split across pages; column headers repeat on each page. */
+  tr {
+    break-inside: avoid;
+  }
+  thead {
+    display: table-header-group;
+  }
+  /* Sticky headers and columns are screen-only. */
+  .sticky {
+    position: static !important;
+    box-shadow: none !important;
+  }
 }

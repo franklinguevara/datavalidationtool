@@ -46,14 +46,14 @@ export function DefectTable({ defects, columns = { source: [], target: [] } }: {
           return (
             <tr key={d.id} className="break-inside-avoid border-b align-top">
               <td className="py-1.5 pr-3 whitespace-nowrap">{defectTypeLabel(d.type)}</td>
-              <td className="py-1.5 pr-3 font-mono">
+              <td data-cell="name" className="py-1.5 pr-3 font-mono">
                 <KeyValue keyValue={d.key} fallback={row ? <span className="break-all">{`${t.defects.fullRow}: ${row}`}</span> : t.common.none} />
               </td>
-              <td className="py-1.5 pr-3 font-mono">{d.column ?? t.common.none}</td>
-              <td className="max-w-48 py-1.5 pr-3 font-mono">
+              <td data-cell="name" className="py-1.5 pr-3 font-mono">{d.column ?? t.common.none}</td>
+              <td data-cell="value" className="max-w-48 py-1.5 pr-3 font-mono">
                 <SideValue d={d} side="source" row={preview ?? undefined} />
               </td>
-              <td className="max-w-48 py-1.5 pr-3 font-mono">
+              <td data-cell="value" className="max-w-48 py-1.5 pr-3 font-mono">
                 <SideValue d={d} side="target" row={preview ?? undefined} />
               </td>
               <td className="py-1.5 pr-3">

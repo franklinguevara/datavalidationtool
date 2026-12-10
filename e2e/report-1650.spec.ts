@@ -99,3 +99,57 @@ test('the print view reads the same way (test report 1650: F3–F6, F8)', async 
   await expectReadableDefects(section.getByRole('table'));
   await page.screenshot({ path: info.outputPath('report-1650-print.png'), fullPage: true });
 });
+
+/** Letter and A4 widths minus the 14 mm side margins of `@page` (globals.css), in CSS px. */
+const PAPER = [
+  { name: 'Letter', format: 'Letter', width: Math.floor(8.5 * 96 - (2 * 14 * 96) / 25.4) },
+  { name: 'A4', format: 'A4', width: Math.floor((210 - 2 * 14) * (96 / 25.4)) },
+] as const;
+
+/** Under print media: no scrollable box, no clipped text, nothing wider than the paper. */
+async function printProblems(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    const label = (el: Element) => `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ''}.${[...el.classList].slice(0, 4).join('.')} “${(el.textContent ?? '').trim().slice(0, 40)}”`;
+    for (const el of document.querySelectorAll<HTMLElement>('body *')) {
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || el.closest('.sr-only') || el.clientWidth <= 1) continue;
+      const scrollX = /auto|scroll/.test(cs.overflowX) && el.scrollWidth > el.clientWidth + 1;
+      const scrollY = /auto|scroll/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1;
+      if (scrollX || scrollY) out.push(`scrolls: ${label(el)}`);
+      else if (/hidden|clip/.test(cs.overflowX) && el.scrollWidth > el.clientWidth + 1) out.push(`clipped: ${label(el)}`);
+    }
+    if (document.documentElement.scrollWidth > window.innerWidth + 1) {
+      out.push(`page ${document.documentElement.scrollWidth}px wider than ${window.innerWidth}px`);
+      // Name the outermost elements that stick out past the paper edge.
+      const over = (el: Element) => el.getBoundingClientRect().right > window.innerWidth + 1;
+      for (const el of document.querySelectorAll('body *')) {
+        if (over(el) && el.parentElement && !over(el.parentElement) && !el.closest('.sr-only')) out.push(`too wide (${Math.round(el.getBoundingClientRect().width)}px): ${label(el)}`);
+      }
+    }
+    return out;
+  });
+}
+
+for (const paper of PAPER) {
+  test(`printing fits ${paper.name} paper: no scrollbars, no clipped rows (test report 1650: F7)`, async ({ browser }, info) => {
+    for (const [name, url] of [
+      ['print view', report.replace(/\?check=.*/, '?print=1')],
+      ['report page (Ctrl+P)', report],
+    ] as const) {
+      const page = await open(browser, url);
+      await page.setViewportSize({ width: paper.width, height: 1000 });
+      await page.emulateMedia({ media: 'print' });
+      await expect.soft(await printProblems(page), `${name} on ${paper.name}`).toEqual([]);
+      await page.screenshot({ path: info.outputPath(`${name.split(' ')[0]}-${paper.name}.png`), fullPage: true });
+      if (name === 'print view') {
+        // Every key is printed whole.
+        for (const key of ['3', '5', '10', '26']) await expect(page.getByRole('cell', { name: key, exact: true }).first()).toBeVisible();
+        await page.pdf({ path: info.outputPath(`report-1650-${paper.name}.pdf`), format: paper.format, printBackground: true });
+      } else {
+        await page.pdf({ path: info.outputPath(`report-1650-page-${paper.name}.pdf`), format: paper.format, printBackground: true });
+      }
+      await page.close();
+    }
+  });
+}
