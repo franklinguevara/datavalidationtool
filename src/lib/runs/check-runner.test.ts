@@ -58,12 +58,12 @@ describe('runCheck', () => {
       status: 'FAIL',
       sourceRowCount: 3,
       targetRowCount: 1,
-      defectCount: 4,
+      defectCount: 3,
       sourceDurationMs: 7,
       errorSide: null,
     });
     expect(o.defects).toHaveLength(2);
-    expect(o.defectSummary).toEqual({ ROW_COUNT_MISMATCH: 1, MISSING_IN_TARGET: 2, VALUE_MISMATCH: 1 });
+    expect(o.defectSummary).toEqual({ MISSING_IN_TARGET: 2, VALUE_MISMATCH: 1 });
     expect(src.calls).toEqual(['SELECT id, v FROM s']);
     expect(tgt.calls).toEqual(['SELECT id, v FROM t']);
   });

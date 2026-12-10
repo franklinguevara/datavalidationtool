@@ -348,17 +348,17 @@ Pure functions, no I/O — fully unit-tested.
 
 **Step 3a – Keyed comparison (`@key` present).**
 - Build `Map<keyString, row>` for each side (`keyString` = JSON of normalized key values).
-- Duplicate key on either side → defect `DUPLICATE_KEY` (once per key per side).
+- Duplicate key on either side → defect `DUPLICATE_KEY`, once per key, with the row count on each side (`sourceValue`/`targetValue`). A duplicated key is not value-compared: which of its rows would be compared depends on row order (D-096).
 - Key only in source → `MISSING_IN_TARGET`.
 - Key only in target → `MISSING_IN_SOURCE` (extra row in target).
-- Key in both → for each compared column with different values → `VALUE_MISMATCH` (one defect per column per row).
+- Key in both (and not duplicated) → for each compared column with different values → `VALUE_MISMATCH` (one defect per column per row).
 
 **Step 3b – Keyless comparison (no `@key`).**
 - Treat each side as a multiset of normalized rows (hash = JSON of normalized values in sorted-column order).
 - Count occurrences; surplus in source → `MISSING_IN_TARGET` (with `count`), surplus in target → `MISSING_IN_SOURCE`.
 - Note: numeric tolerance cannot apply in keyless mode except for single-row results (aggregate checks), where rows are compared column-by-column like keyed mode and produce `VALUE_MISMATCH`. The parser warns if `@tolerance` is set on a keyless check.
 
-**Step 4 – Row count.** Always record `sourceRowCount` and `targetRowCount`. If they differ, add one summary defect `ROW_COUNT_MISMATCH`.
+**Step 4 – Row count.** Always record `sourceRowCount` and `targetRowCount`. If they differ in a keyless check, add one summary defect `ROW_COUNT_MISMATCH`. Keyed checks show the counts as figures only: their difference is the net of the `MISSING_*` and `DUPLICATE_KEY` defects (D-096).
 
 A check `PASS`es when it has zero defects.
 

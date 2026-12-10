@@ -58,11 +58,11 @@ describe('compareResults — keyed', () => {
     expect(missingS).toMatchObject({ key: { id: '3' }, row: { id: '3', name: 'Cid', amount: '30' } });
   });
 
-  it('adds ROW_COUNT_MISMATCH first when counts differ', () => {
+  it('keeps row counts as figures, not a ROW_COUNT_MISMATCH defect (test report 1650, F2)', () => {
     const r = compareResults(rs(cols, base), rs(cols, [base[0]]), opts({ keyColumns: ['id'] }));
     if (r.status === 'ERROR') throw new Error('unexpected');
-    expect(types(r.defects)).toEqual(['ROW_COUNT_MISMATCH', 'MISSING_IN_TARGET']);
-    expect(r.defects[0]).toMatchObject({ sourceValue: '2', targetValue: '1', key: null, column: null });
+    expect(r).toMatchObject({ sourceRowCount: 2, targetRowCount: 1, defectCount: 1 });
+    expect(types(r.defects)).toEqual(['MISSING_IN_TARGET']);
   });
 
   it('reports one VALUE_MISMATCH per differing column per row', () => {
@@ -162,19 +162,52 @@ describe('compareResults — keyed', () => {
     expect(r.status).toBe('PASS');
   });
 
-  it('reports DUPLICATE_KEY once per key per side and compares the first occurrence', () => {
-    const r = compareResults(
-      rs(cols, [...base, [1, 'Ana', '10.00'], [1, 'Ana', '10.00']]),
-      rs(cols, [...base, [2, 'Bob', '20.00']]),
-      opts({ keyColumns: ['id'] }),
-    );
-    if (r.status === 'ERROR') throw new Error('unexpected');
-    expect(r.defectSummary).toEqual({ ROW_COUNT_MISMATCH: 1, DUPLICATE_KEY: 2 });
-    const dups = r.defects.filter((d) => d.type === 'DUPLICATE_KEY');
-    expect(dups).toEqual([
-      expect.objectContaining({ key: { id: '1' }, sourceValue: '3', targetValue: null, count: 3 }),
-      expect.objectContaining({ key: { id: '2' }, sourceValue: null, targetValue: '2', count: 2 }),
-    ]);
+  describe('duplicate keys (test report 1650, F1)', () => {
+    const dupOpts = opts({ keyColumns: ['id'] });
+    const run = (s: unknown[][], t: unknown[][]) => {
+      const r = compareResults(rs(cols, s), rs(cols, t), dupOpts);
+      if (r.status === 'ERROR') throw new Error('unexpected');
+      return r;
+    };
+    const twin = [1, 'Ana', '99.00'];
+
+    it('target side: one DUPLICATE_KEY with both counts and no value comparison, in any row order', () => {
+      const r = run(base, [base[0], twin, base[1]]);
+      expect(r.defectSummary).toEqual({ DUPLICATE_KEY: 1 });
+      expect(r.defects).toEqual([
+        expect.objectContaining({ type: 'DUPLICATE_KEY', key: { id: '1' }, sourceValue: '1', targetValue: '2', count: 2 }),
+      ]);
+      expect(run(base, [twin, base[0], base[1]]).defects).toEqual(r.defects);
+    });
+
+    it('source side: same rule, mirrored', () => {
+      const r = run([twin, base[0], base[1]], base);
+      expect(r.defects).toEqual([
+        expect.objectContaining({ type: 'DUPLICATE_KEY', key: { id: '1' }, sourceValue: '2', targetValue: '1', count: 2 }),
+      ]);
+      expect(run([base[0], twin, base[1]], base).defects).toEqual(r.defects);
+    });
+
+    it('both sides: one defect for the key, with each side\'s count', () => {
+      const r = run([base[0], base[0], twin, base[1]], [twin, base[0], base[1]]);
+      expect(r.defects).toEqual([
+        expect.objectContaining({ type: 'DUPLICATE_KEY', key: { id: '1' }, sourceValue: '3', targetValue: '2', count: 3 }),
+      ]);
+    });
+
+    it('a duplicated key absent on the other side is also missing there (count "0")', () => {
+      const r = run(base, [...base, [3, 'Cid', '30'], [3, 'Cid', '31']]);
+      expect(r.defects).toEqual([
+        expect.objectContaining({ type: 'DUPLICATE_KEY', key: { id: '3' }, sourceValue: '0', targetValue: '2', count: 2 }),
+        expect.objectContaining({ type: 'MISSING_IN_SOURCE', key: { id: '3' } }),
+      ]);
+    });
+
+    it('other keys are still value-compared', () => {
+      const r = run(base, [base[0], twin, [2, 'Bob', '21.00']]);
+      expect(r.defectSummary).toEqual({ DUPLICATE_KEY: 1, VALUE_MISMATCH: 1 });
+      expect(r.defects.find((d) => d.type === 'VALUE_MISMATCH')).toMatchObject({ key: { id: '2' }, column: 'amount' });
+    });
   });
 
   it('errors when a key column is missing on either side', () => {
@@ -379,9 +412,9 @@ describe('compareResults — defect cap and truncation', () => {
       opts({ keyColumns: ['id'], maxDefects: 10 }),
     );
     if (r.status === 'ERROR') throw new Error('unexpected');
-    expect(r.defectCount).toBe(51);
+    expect(r.defectCount).toBe(50);
     expect(r.defects).toHaveLength(10);
-    expect(r.defectSummary).toEqual({ ROW_COUNT_MISMATCH: 1, MISSING_IN_TARGET: 50 });
+    expect(r.defectSummary).toEqual({ MISSING_IN_TARGET: 50 });
   });
 
   it('truncates long values to 1,000 characters', () => {

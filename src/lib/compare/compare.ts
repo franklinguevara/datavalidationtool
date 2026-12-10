@@ -100,8 +100,10 @@ export function compareResults(source: ResultSet, target: ResultSet, o: CompareO
     }
   }
 
-  // Step 4 (recorded up-front so it survives the defect cap).
-  if (sourceRowCount !== targetRowCount) {
+  // Step 4 (recorded up-front so it survives the defect cap). Keyed checks report the two row counts
+  // as figures only: their difference is the net of the MISSING_* and DUPLICATE_KEY defects, so a
+  // defect for it would count the same rows twice (test report 1650, F2; decisions D-096).
+  if (keys.length === 0 && sourceRowCount !== targetRowCount) {
     sink.add('ROW_COUNT_MISMATCH', {
       sourceValue: String(sourceRowCount),
       targetValue: String(targetRowCount),
@@ -153,14 +155,24 @@ export function compareResults(source: ResultSet, target: ResultSet, o: CompareO
     const sMap = index(s.rows, sKeyIdx);
     const tMap = index(t.rows, tKeyIdx);
 
-    for (const e of sMap.values()) {
-      if (e.count > 1)
-        sink.add('DUPLICATE_KEY', { key: keyRecord(e.key), sourceValue: String(e.count), count: e.count });
-    }
-    for (const e of tMap.values()) {
-      if (e.count > 1)
-        sink.add('DUPLICATE_KEY', { key: keyRecord(e.key), targetValue: String(e.count), count: e.count });
-    }
+    // One DUPLICATE_KEY per key duplicated on either side, with both sides' counts. Which of the rows
+    // would be value-compared depends on row order, so a duplicated key is excluded from value
+    // comparison (test report 1650, F1; decisions D-096).
+    const duplicated = new Set<string>();
+    const duplicate = (ks: string, e: Entry) => {
+      const sCount = sMap.get(ks)?.count ?? 0;
+      const tCount = tMap.get(ks)?.count ?? 0;
+      if (duplicated.has(ks) || (sCount < 2 && tCount < 2)) return;
+      duplicated.add(ks);
+      sink.add('DUPLICATE_KEY', {
+        key: keyRecord(e.key),
+        sourceValue: String(sCount),
+        targetValue: String(tCount),
+        count: Math.max(sCount, tCount),
+      });
+    };
+    for (const [ks, e] of sMap) duplicate(ks, e);
+    for (const [ks, e] of tMap) duplicate(ks, e);
 
     for (const [ks, se] of sMap) {
       const te = tMap.get(ks);
@@ -168,6 +180,7 @@ export function compareResults(source: ResultSet, target: ResultSet, o: CompareO
         sink.add('MISSING_IN_TARGET', { key: keyRecord(se.key), row: rowRecord(s, se.row) });
         continue;
       }
+      if (duplicated.has(ks)) continue;
       for (const [, si, ti] of valueCols) {
         const a = norm(se.row[si]);
         const b = norm(te.row[ti]);

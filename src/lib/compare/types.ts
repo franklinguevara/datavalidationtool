@@ -18,11 +18,12 @@ export interface Defect {
   column: string | null;
   /**
    * VALUE_MISMATCH: the two values. SCHEMA_MISMATCH: the column name on the side that has it.
-   * ROW_COUNT_MISMATCH: the row counts. DUPLICATE_KEY: occurrences on the side that has the duplicate.
+   * ROW_COUNT_MISMATCH (keyless and single-row checks only): the row counts.
+   * DUPLICATE_KEY: rows with that key on each side ("0" when the key is absent there).
    */
   sourceValue: string | null;
   targetValue: string | null;
-  /** Keyless surplus rows / DUPLICATE_KEY occurrences; default 1. */
+  /** Keyless surplus rows / DUPLICATE_KEY: the larger side's row count; default 1. */
   count: number;
   /** Full row (that side's column names) for MISSING_* defects. */
   row: Record<string, string | null> | null;

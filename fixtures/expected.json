@@ -5,15 +5,15 @@
   "checksPassed": 0,
   "checksFailed": 7,
   "checksErrored": 0,
-  "defectsTotal": 21,
+  "defectsTotal": 19,
   "checks": {
     "customers_row_count": {
       "status": "FAIL", "sourceRowCount": 1, "targetRowCount": 1, "defectCount": 1,
       "byType": { "VALUE_MISMATCH": 1 }
     },
     "customers_full_compare": {
-      "status": "FAIL", "sourceRowCount": 10, "targetRowCount": 9, "defectCount": 6,
-      "byType": { "MISSING_IN_TARGET": 2, "MISSING_IN_SOURCE": 1, "VALUE_MISMATCH": 2, "ROW_COUNT_MISMATCH": 1 }
+      "status": "FAIL", "sourceRowCount": 10, "targetRowCount": 9, "defectCount": 5,
+      "byType": { "MISSING_IN_TARGET": 2, "MISSING_IN_SOURCE": 1, "VALUE_MISMATCH": 2 }
     },
     "customer_contacts": {
       "status": "FAIL", "sourceRowCount": 2, "targetRowCount": 2, "defectCount": 2,
@@ -32,8 +32,8 @@
       "byType": { "VALUE_MISMATCH": 1 }
     },
     "products_by_sku": {
-      "status": "FAIL", "sourceRowCount": 5, "targetRowCount": 6, "defectCount": 3,
-      "byType": { "DUPLICATE_KEY": 1, "VALUE_MISMATCH": 1, "ROW_COUNT_MISMATCH": 1 }
+      "status": "FAIL", "sourceRowCount": 5, "targetRowCount": 6, "defectCount": 2,
+      "byType": { "DUPLICATE_KEY": 1, "VALUE_MISMATCH": 1 }
     }
   }
 }

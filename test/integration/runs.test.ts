@@ -344,7 +344,7 @@ describe('pg-boss schedules and jobs', () => {
     await handleRunJob({ projectId: p.id, trigger: 'SCHEDULED' });
     const runs = await prisma.run.findMany({ where: { projectId: p.id } });
     expect(runs).toHaveLength(1);
-    expect(runs[0]).toMatchObject({ trigger: 'SCHEDULED', status: 'FAILED', defectsTotal: 21 });
+    expect(runs[0]).toMatchObject({ trigger: 'SCHEDULED', status: 'FAILED', defectsTotal: 19 });
 
     const queued = await requestManualRun(p.id);
     expect(queued.status).toBe('QUEUED');
