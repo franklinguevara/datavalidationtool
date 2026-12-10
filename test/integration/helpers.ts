@@ -55,6 +55,18 @@ export const FIXTURES = {
     username: 'dvt_reader',
     password: 'Tgt-Mssql-pw-6d1f!',
   },
+  /** Oracle 23ai Free (docker compose --profile oracle up -d): the test report 1650 target in Oracle. */
+  targetOracle: {
+    ...base,
+    engine: 'ORACLE',
+    sslMode: 'DISABLE',
+    host: 'localhost',
+    port: 15210,
+    database: 'FREEPDB1',
+    username: 'dvt_reader',
+    password: 'Reader-Ora-pw-2026',
+    options: { schema: 'DVT_OWNER' },
+  },
   /** Source PG reached through the fixture-ssh bastion (DB host as seen from inside the compose network). */
   sourcePgViaSsh: {
     ...base,

@@ -57,6 +57,21 @@ services:
       interval: 3s
       retries: 40
 
+  # Oracle 23ai Free (test report 1650 / BUILD_PLAN Phase 7). Large image; opt in with --profile oracle.
+  fixture-oracle:
+    profiles: ["oracle"]
+    image: gvenzl/oracle-free:23-slim-faststart
+    environment:
+      ORACLE_PASSWORD: "Fixture-Sys-pw-2026"
+    ports: ["15210:1521"]
+    volumes: ["./fixtures/target-oracle:/container-entrypoint-initdb.d:ro"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
   fixture-mssql:
     profiles: ["mssql"]
     image: mcr.microsoft.com/mssql/server:2022-latest

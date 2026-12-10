@@ -161,8 +161,8 @@ export function friendlyMessage(
   }
   if (has('EHOSTUNREACH', 'ENETUNREACH')) return 'Host unreachable: check network routes and security groups';
   if (
-    has('28P01', '28000', 'ER_ACCESS_DENIED_ERROR', '1045', 'ELOGIN') ||
-    matches(/password authentication failed|Access denied for user|Login failed for user/i)
+    has('28P01', '28000', 'ER_ACCESS_DENIED_ERROR', '1045', 'ELOGIN', 'ORA-01017') ||
+    matches(/password authentication failed|Access denied for user|Login failed for user|ORA-01017/i)
   ) {
     return 'Authentication failed: check the user name and password';
   }
@@ -172,6 +172,11 @@ export function friendlyMessage(
   ) {
     return 'Database not found or not accessible for this user';
   }
+  if (matches(/ORA-12514|NJS-518|ORA-12505|service .* is not registered/i)) {
+    return 'Oracle service name not found on this listener: check the service name (not the SID)';
+  }
+  if (matches(/ORA-28000/)) return 'This Oracle account is locked';
+  if (matches(/ORA-28001/)) return 'The password of this Oracle account has expired';
   if (
     has(
       'DEPTH_ZERO_SELF_SIGNED_CERT',

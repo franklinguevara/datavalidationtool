@@ -50,20 +50,19 @@ describe('createConnector', () => {
     sslMode: 'DISABLE',
     queryTimeoutSec: 1,
   } as const;
-  it.each(['POSTGRES', 'MYSQL', 'MSSQL', 'SNOWFLAKE'] as const)('creates a %s connector', (engine) => {
+  it.each(['POSTGRES', 'MYSQL', 'MSSQL', 'SNOWFLAKE', 'ORACLE'] as const)('creates a %s connector', (engine) => {
     const c = createConnector({ ...base, engine } as ConnectionConfig);
     expect(typeof c.query).toBe('function');
   });
 
-  it('refuses Oracle unless enabled, and reports it as not implemented when enabled', async () => {
-    expect(() => createConnector({ ...base, engine: 'ORACLE' })).toThrow(/not enabled/);
-    process.env.DVT_ENABLE_ORACLE = 'true';
-    try {
-      const c = createConnector({ ...base, engine: 'ORACLE' });
-      await expect(c.connect()).rejects.toThrow(/not implemented/);
-      await expect(c.close()).resolves.toBeUndefined();
-    } finally {
-      delete process.env.DVT_ENABLE_ORACLE;
+  it('refuses Oracle only when DVT_ENABLE_ORACLE turns it off (D-103)', () => {
+    for (const off of ['false', '0']) {
+      process.env.DVT_ENABLE_ORACLE = off;
+      try {
+        expect(() => createConnector({ ...base, engine: 'ORACLE' })).toThrow(/turned off/);
+      } finally {
+        delete process.env.DVT_ENABLE_ORACLE;
+      }
     }
   });
 });

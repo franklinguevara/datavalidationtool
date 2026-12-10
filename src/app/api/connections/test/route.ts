@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { apiError, handle, readJson, validationError } from '@/lib/api';
 import { toConnectionConfig } from '@/lib/connections';
 import { testConnection } from '@/lib/connectors';
-import { oracleEnabled } from '@/lib/connectors/oracle';
+import { oracleEnabled } from '@/lib/connectors/oracle-flag';
 import { requireActor } from '@/lib/auth/actor';
 import { auditCtx, auditNow } from '@/lib/repos/audit';
 import { storedConnection } from '@/lib/repos/projects';
@@ -32,7 +32,7 @@ async function testRoute(req: Request): Promise<Response> {
     return apiError(
       400,
       'ENGINE_DISABLED',
-      'The Oracle connector is not enabled (set DVT_ENABLE_ORACLE=true)',
+      'The Oracle connector is turned off on this server (DVT_ENABLE_ORACLE=false)',
     );
   }
   if ((projectId && !role) || (!projectId && role)) {

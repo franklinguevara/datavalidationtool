@@ -186,10 +186,15 @@ describe('connection errors are friendly', () => {
     expect(r).toMatchObject({ ok: false, error: expect.stringMatching(/TLS\/SSL/) });
   });
 
-  it('Oracle is disabled unless DVT_ENABLE_ORACLE=true', async () => {
-    const r = await testConnection({ ...FIXTURES.sourcePg, engine: 'ORACLE' });
-    expect(r).toMatchObject({ ok: false, error: expect.stringMatching(/not enabled/) });
-    expect(() => createConnector({ ...FIXTURES.sourcePg, engine: 'ORACLE' })).toThrow(/not enabled/);
+  it('Oracle can be turned off with DVT_ENABLE_ORACLE=false (D-103)', async () => {
+    process.env.DVT_ENABLE_ORACLE = 'false';
+    try {
+      const r = await testConnection({ ...FIXTURES.sourcePg, engine: 'ORACLE' });
+      expect(r).toMatchObject({ ok: false, error: expect.stringMatching(/turned off/) });
+      expect(() => createConnector({ ...FIXTURES.sourcePg, engine: 'ORACLE' })).toThrow(/turned off/);
+    } finally {
+      delete process.env.DVT_ENABLE_ORACLE;
+    }
   });
 });
 

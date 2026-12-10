@@ -2,7 +2,7 @@ import 'server-only';
 import type { Prisma } from '@/generated/prisma/client';
 import { decrypt, encrypt } from '@/lib/crypto';
 import { sanitize } from '@/lib/connectors/errors';
-import { oracleEnabled } from '@/lib/connectors/oracle';
+import { oracleEnabled } from '@/lib/connectors/oracle-flag';
 import { DEFAULT_PORTS } from '@/lib/connectors/types';
 import { prisma } from '@/lib/db';
 import { syncProjectSchedules } from '@/lib/jobs/schedules';
@@ -47,7 +47,7 @@ type ExistingSecrets = Partial<
 function connectionData(input: ConnectionInput, role: Role, lastTest: LastTest, existing: ExistingSecrets = {}) {
   const knownSecrets = [...secretsOfInput(input), ...storedSecrets(existing)];
   if (input.engine === 'ORACLE' && !oracleEnabled()) {
-    throw new ServiceError(400, 'ENGINE_DISABLED', 'The Oracle connector is not enabled (set DVT_ENABLE_ORACLE=true)');
+    throw new ServiceError(400, 'ENGINE_DISABLED', 'The Oracle connector is turned off on this server (DVT_ENABLE_ORACLE=false)');
   }
   const sf = input.engine === 'SNOWFLAKE';
   const ssh = !sf && input.connectionType === 'SSH_TUNNEL' ? input.ssh : null;

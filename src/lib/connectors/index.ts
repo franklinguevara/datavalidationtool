@@ -3,6 +3,7 @@ import { DbError, toDbError } from './errors';
 import { MssqlConnector } from './mssql';
 import { MysqlConnector } from './mysql';
 import { OracleConnector } from './oracle';
+import { oracleEnabled } from './oracle-flag';
 import { PostgresConnector } from './postgres';
 import { SnowflakeConnector } from './snowflake';
 import { withSshTunnel } from './ssh-tunnel';
@@ -23,7 +24,8 @@ export function createConnector(config: ConnectionConfig): DbConnector {
     case 'SNOWFLAKE':
       return new SnowflakeConnector(config);
     case 'ORACLE':
-      return new OracleConnector();
+      if (!oracleEnabled()) throw new DbError('The Oracle connector is turned off (DVT_ENABLE_ORACLE=false)', 'oracle disabled');
+      return new OracleConnector(config);
   }
 }
 

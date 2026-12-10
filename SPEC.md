@@ -665,7 +665,7 @@ Provide `fixtures/checks/source_checks.sql` and `target_checks.sql` matching the
 | `DVT_DEFAULT_TIMEZONE` | no | `UTC` | Default project timezone. |
 | `DVT_WORKER_ENABLED` | no | `true` | Start scheduler/worker in this process. |
 | `DVT_SKIP_MIGRATIONS` | no | `false` | Skip `migrate deploy` on boot. |
-| `DVT_ENABLE_ORACLE` | no | `false` | Show Oracle engine. |
+| `DVT_ENABLE_ORACLE` | no | `true` | Show Oracle engine (D-103: on once implemented; `false` hides it). |
 | `LOG_LEVEL` | no | `info` | pino level. |
 | Limits from §8.4 | no | see §8.4 | |
 

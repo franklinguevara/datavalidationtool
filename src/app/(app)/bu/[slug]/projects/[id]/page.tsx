@@ -9,7 +9,7 @@ import { Pager } from '@/components/RunsTable';
 import { Breadcrumbs } from '@/components/shell/Breadcrumbs';
 import { IssueList } from '@/components/SqlFilePicker';
 import { t } from '@/i18n/en';
-import { oracleEnabled } from '@/lib/connectors/oracle';
+import { oracleEnabled } from '@/lib/connectors/oracle-flag';
 import { formatDateTime, formatRelative } from '@/lib/format';
 import { guard, pageActor } from '@/lib/auth/page-guard';
 import { can } from '@/lib/authz/can';

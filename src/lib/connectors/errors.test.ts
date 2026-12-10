@@ -129,3 +129,13 @@ describe('toDbError', () => {
     expect(toDbError(d, cfg, 'query')).toBe(d);
   });
 });
+
+describe('Oracle errors (D-103)', () => {
+  const ora = (message: string) => Object.assign(new Error(message), { code: message.slice(0, 9), errorNum: Number(message.slice(4, 9)) });
+  it('maps the common connect failures', () => {
+    expect(friendlyMessage(ora('ORA-01017: invalid credential or not authorized; logon denied'), 'ORACLE', 'connect')).toMatch(/Authentication failed/);
+    expect(friendlyMessage(ora('ORA-12514: Cannot connect to database. Service FOO is not registered with the listener'), 'ORACLE', 'connect')).toMatch(/service name/);
+    expect(friendlyMessage(ora('ORA-28000: The account is locked.'), 'ORACLE', 'connect')).toMatch(/locked/);
+    expect(friendlyMessage(ora('ORA-28001: the password has expired'), 'ORACLE', 'connect')).toMatch(/expired/);
+  });
+});

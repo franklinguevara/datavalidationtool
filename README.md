@@ -82,4 +82,5 @@ docker compose up dvt                          # app DB + DVT container on http:
 | `docs/break-glass.md` | The emergency account: setup, sign-in, password rotation, authenticator replacement |
 | `docs/data-handling.md` | What is stored, retention, secrets, personal data |
 | `docs/snowflake-setup.md` | Snowflake service user, read-only role, warehouse |
+| `docs/oracle-setup.md` | Oracle read-only user, connection settings, how Oracle values compare |
 | `docs/decisions.md` | Implementation decisions (D-xxx) |

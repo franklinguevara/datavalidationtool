@@ -87,5 +87,5 @@ Time boxes assume ~21 hours of build time with ~3 hours of buffer before Wednesd
 **Checkpoint:** `docker build --platform linux/amd64 -t dvt .` succeeds; `docker compose up dvt` → migrations run → `/api/health` ok → smoke step 2 passes against the container.
 
 ## Phase 7 — Stretch (only if time remains)
-- [ ] Oracle connector (thin mode) + test.
+- [x] Oracle connector (thin mode) + test.
 - [ ] Duplicate project action.

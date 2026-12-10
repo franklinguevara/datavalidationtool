@@ -100,12 +100,17 @@ describe('POST /api/connections/test', () => {
     expect(JSON.stringify(body)).not.toContain('Leaky-Secret-3');
   });
 
-  it('returns 400 for invalid JSON, a half saved-connection reference and disabled Oracle', async () => {
+  it('returns 400 for invalid JSON, a half saved-connection reference and Oracle turned off (D-103)', async () => {
     expect((await POST(req('{nope'))).status).toBe(400);
     expect((await POST(req({ projectId: 'p1', connection }))).status).toBe(400);
-    const oracle = await POST(req({ buId: 'bu1', connection: { ...connection, engine: 'ORACLE' } }));
-    expect(oracle.status).toBe(400);
-    expect((await oracle.json()).error.code).toBe('ENGINE_DISABLED');
+    process.env.DVT_ENABLE_ORACLE = 'false';
+    try {
+      const oracle = await POST(req({ buId: 'bu1', connection: { ...connection, engine: 'ORACLE' } }));
+      expect(oracle.status).toBe(400);
+      expect((await oracle.json()).error.code).toBe('ENGINE_DISABLED');
+    } finally {
+      delete process.env.DVT_ENABLE_ORACLE;
+    }
   });
 
   it('requires a BU the actor can test in for an unsaved connection', async () => {

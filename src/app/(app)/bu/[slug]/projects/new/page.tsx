@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { Breadcrumbs } from '@/components/shell/Breadcrumbs';
 import { t } from '@/i18n/en';
-import { oracleEnabled } from '@/lib/connectors/oracle';
+import { oracleEnabled } from '@/lib/connectors/oracle-flag';
 import { guard, pageActor } from '@/lib/auth/page-guard';
 import { env } from '@/lib/env';
 import { buDisplayName } from '@/lib/repos/bus';

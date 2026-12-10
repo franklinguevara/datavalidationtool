@@ -56,7 +56,7 @@ export const envSchema = z.object({
   DVT_DEFAULT_TIMEZONE: timezone.default('UTC'),
   DVT_WORKER_ENABLED: bool(true),
   DVT_SKIP_MIGRATIONS: bool(false),
-  DVT_ENABLE_ORACLE: bool(false),
+  DVT_ENABLE_ORACLE: bool(true),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   DVT_MAX_ROWS_PER_CHECK: int(500_000),
   DVT_MAX_DEFECTS_STORED_PER_CHECK: int(10_000),
