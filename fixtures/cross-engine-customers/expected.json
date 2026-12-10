@@ -1,0 +1,43 @@
+{
+  "$comment": "Answer key for docs/Test_reports/DVT-test-feedback_1650.md (sections 4-5), with F1 (duplicate keys excluded from value comparison, one DUPLICATE_KEY per key with both sides' counts) and F2 (no ROW_COUNT_MISMATCH in keyed checks). Values are as normalized by the comparator; null is SQL NULL. Defect order is not asserted.",
+  "run1": {
+    "target": "dvt_xe_baseline",
+    "defectsTotal": 0,
+    "checks": {
+      "customers_row_count": { "status": "PASS", "sourceRowCount": 1, "targetRowCount": 1, "byType": {}, "defects": [] },
+      "customers_full_compare": { "status": "PASS", "sourceRowCount": 25, "targetRowCount": 25, "byType": {}, "defects": [] }
+    }
+  },
+  "run2": {
+    "target": "dvt_xe_defects",
+    "defectsTotal": 14,
+    "checks": {
+      "customers_row_count": {
+        "status": "FAIL", "sourceRowCount": 1, "targetRowCount": 1,
+        "byType": { "VALUE_MISMATCH": 1 },
+        "defects": [
+          { "type": "VALUE_MISMATCH", "key": null, "column": "row_count", "sourceValue": "25", "targetValue": "24" }
+        ]
+      },
+      "customers_full_compare": {
+        "status": "FAIL", "sourceRowCount": 25, "targetRowCount": 24,
+        "byType": { "MISSING_IN_TARGET": 3, "MISSING_IN_SOURCE": 1, "DUPLICATE_KEY": 1, "VALUE_MISMATCH": 8 },
+        "defects": [
+          { "type": "MISSING_IN_TARGET", "key": { "customer_id": "7" }, "column": null, "sourceValue": null, "targetValue": null },
+          { "type": "MISSING_IN_TARGET", "key": { "customer_id": "19" }, "column": null, "sourceValue": null, "targetValue": null },
+          { "type": "MISSING_IN_TARGET", "key": { "customer_id": "21" }, "column": null, "sourceValue": null, "targetValue": null },
+          { "type": "MISSING_IN_SOURCE", "key": { "customer_id": "26" }, "column": null, "sourceValue": null, "targetValue": null },
+          { "type": "DUPLICATE_KEY", "key": { "customer_id": "10" }, "column": null, "sourceValue": "1", "targetValue": "2" },
+          { "type": "VALUE_MISMATCH", "key": { "customer_id": "3" }, "column": "email", "sourceValue": "chloe.dubois@example.org", "targetValue": "chloe.dubios@example.org" },
+          { "type": "VALUE_MISMATCH", "key": { "customer_id": "5" }, "column": "phone", "sourceValue": "+1-713-555-0105", "targetValue": "(713) 555-0105" },
+          { "type": "VALUE_MISMATCH", "key": { "customer_id": "12" }, "column": "city", "sourceValue": "Portland", "targetValue": "Portland " },
+          { "type": "VALUE_MISMATCH", "key": { "customer_id": "16" }, "column": "last_name", "sourceValue": "Lefèvre", "targetValue": "Lefevre" },
+          { "type": "VALUE_MISMATCH", "key": { "customer_id": "20" }, "column": "email", "sourceValue": "thomas.mueller@example.net", "targetValue": "Thomas.Mueller@example.net" },
+          { "type": "VALUE_MISMATCH", "key": { "customer_id": "22" }, "column": "postal_code", "sourceValue": "92122", "targetValue": null },
+          { "type": "VALUE_MISMATCH", "key": { "customer_id": "24" }, "column": "city", "sourceValue": "Salt Lake City", "targetValue": "Las Vegas" },
+          { "type": "VALUE_MISMATCH", "key": { "customer_id": "24" }, "column": "state", "sourceValue": "UT", "targetValue": "NV" }
+        ]
+      }
+    }
+  }
+}

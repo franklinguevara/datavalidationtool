@@ -36,7 +36,10 @@ services:
       POSTGRES_PASSWORD: fixture_admin_pw
       POSTGRES_DB: dvt_target
     ports: ["5435:5432"]
-    volumes: ["./fixtures/target:/docker-entrypoint-initdb.d:ro"]
+    volumes:
+      - "./fixtures/target:/docker-entrypoint-initdb.d:ro"
+      # Cross-engine customers fixture (docs/Test_reports/DVT-test-feedback_1650.md), loaded by 02_cross_engine_customers.sql.
+      - "./fixtures/cross-engine-customers:/fixtures/cross-engine-customers:ro"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U fixture_admin -d dvt_target"]
       interval: 3s
