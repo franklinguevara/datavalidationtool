@@ -26,6 +26,8 @@ const checks = (f: string) => ({ fileName: f, content: readFileSync(`fixtures/cr
 
 let report = '';
 let owner = '';
+let projectId = '';
+let projectUrl = '';
 
 test.beforeAll(async ({ request }) => {
   const sys = await systemAdmin();
@@ -39,6 +41,8 @@ test.beforeAll(async ({ request }) => {
     source: { connection: conn('MYSQL', 'Legacy Mysql', 3307, 'dvt_xe_source', 'tgt-Mysql-pw-4b8e', 'REQUIRE'), sqlFile: checks('legacy_mysql_checks.sql') },
     target: { connection: conn('POSTGRES', 'target postgresql', 5435, 'dvt_xe_defects', 'tgt-Reader-pw-91c2', 'DISABLE'), sqlFile: checks('target_postgres_checks.sql') },
   });
+  projectId = project.id;
+  projectUrl = `/bu/${bu.slug}/projects/${project.id}`;
   const run = await runAndWait(request, owner, project.id);
   expect(run.status).toBe('FAILED');
   const [full] = await sql<{ id: string }>(`SELECT id FROM "CheckResult" WHERE "runId" = $1 AND "checkName" = 'customers_full_compare'`, [run.id]);
@@ -85,6 +89,9 @@ test('the run report reads the defects unambiguously (test report 1650: F3–F6,
   await expect(table).toBeVisible();
   await expectReadableDefects(table);
   await expect(page.getByRole('button', { name: /Extra in target/ })).toBeVisible();
+  // F12: an aggregate check's one-row results say so.
+  await expect(page.getByRole('row', { name: /customers_row_count/ }).getByRole('cell', { name: '1 (aggregate)' })).toHaveCount(2);
+  await expect(page.getByRole('row', { name: /customers_full_compare/ }).getByText('(aggregate)')).toHaveCount(0);
   // The details panel lists the full row in query order (D-098), not jsonb's key order.
   await table.getByRole('button', { name: 'Uma, Patel, uma.patel@example.com' }).click();
   const panel = page.getByRole('dialog');
@@ -183,3 +190,19 @@ for (const paper of PAPER) {
     }
   });
 }
+
+// Last: it renames the target connection the earlier tests read.
+test('a connection is renamed without re-entering its password (test report 1650: F12)', async ({ browser, request }) => {
+  const page = await open(browser, projectUrl);
+  await page.getByRole('button', { name: 'Edit target database target postgresql' }).click();
+  const sheet = page.getByRole('dialog');
+  await sheet.getByRole('textbox', { name: /^Label/ }).fill('Target PostgreSQL');
+  await sheet.getByRole('button', { name: 'Save changes' }).click();
+  await expect(sheet).toBeHidden();
+  // The saved password was kept: the next run connects and finds the same differences.
+  const run = await runAndWait(request, owner, projectId);
+  expect(run.status).toBe('FAILED');
+  await page.goto(`${projectUrl}/runs/${run.id}`, { waitUntil: 'networkidle' });
+  await expect(page.getByText('Target PostgreSQL', { exact: true })).toBeVisible();
+  await expect(page.getByText('14 defects, 0 accepted')).toBeVisible();
+});

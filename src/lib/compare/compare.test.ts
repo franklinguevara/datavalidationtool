@@ -198,8 +198,8 @@ describe('compareResults — keyed', () => {
     it('a duplicated key absent on the other side is also missing there (count "0")', () => {
       const r = run(base, [...base, [3, 'Cid', '30'], [3, 'Cid', '31']]);
       expect(r.defects).toEqual([
-        expect.objectContaining({ type: 'DUPLICATE_KEY', key: { id: '3' }, sourceValue: '0', targetValue: '2', count: 2 }),
         expect.objectContaining({ type: 'MISSING_IN_SOURCE', key: { id: '3' } }),
+        expect.objectContaining({ type: 'DUPLICATE_KEY', key: { id: '3' }, sourceValue: '0', targetValue: '2', count: 2 }),
       ]);
     });
 

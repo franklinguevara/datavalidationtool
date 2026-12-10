@@ -546,6 +546,7 @@ export const en = {
     print: 'Print',
     backToReport: 'Back to the interactive report',
     checksHeading: 'Checks',
+    aggregate: '(aggregate)',
     checksCaption: 'Failed checks first, then checks that couldn’t run, then passed checks. Select a check to see its details.',
     noChecksYet: 'No checks have finished yet.',
     noChecks: 'No checks ran.',

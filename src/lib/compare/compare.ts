@@ -8,6 +8,7 @@ import type {
   DefectType,
   ResultSet,
 } from './types';
+import { DEFECT_TYPES } from './types';
 
 const MAX_VALUE_LENGTH = 1000;
 
@@ -34,6 +35,41 @@ class DefectSink {
       row: d.row ?? null,
     });
   }
+}
+
+const TYPE_ORDER = Object.fromEntries(DEFECT_TYPES.map((type, i) => [type, i])) as Record<DefectType, number>;
+
+const NUMERIC = /^-?\d+(\.\d+)?([eE][-+]?\d+)?$/;
+
+/** NULL first; two numbers by value (decimal, never float); otherwise by code unit, locale-independent. */
+function compareValues(a: string | null, b: string | null): number {
+  if (a === b) return 0;
+  if (a === null) return -1;
+  if (b === null) return 1;
+  if (NUMERIC.test(a) && NUMERIC.test(b)) return new Decimal(a).comparedTo(new Decimal(b));
+  return a < b ? -1 : 1;
+}
+
+/** Keyed defects by their key values in key-column order; keyless ones keep the order found. */
+function compareKeys(a: Record<string, string | null> | null, b: Record<string, string | null> | null): number {
+  if (!a || !b) return a ? 1 : b ? -1 : 0;
+  const av = Object.values(a);
+  const bv = Object.values(b);
+  for (let i = 0; i < Math.min(av.length, bv.length); i++) {
+    const c = compareValues(av[i], bv[i]);
+    if (c) return c;
+  }
+  return av.length - bv.length;
+}
+
+/** Columns in source query order; names not in the source result after them, by name. */
+function compareColumns(a: string | null, b: string | null, rank: Map<string, number>): number {
+  if (a === b) return 0;
+  if (a === null) return -1;
+  if (b === null) return 1;
+  const ra = rank.get(a) ?? Number.MAX_SAFE_INTEGER;
+  const rb = rank.get(b) ?? Number.MAX_SAFE_INTEGER;
+  return ra - rb || (a < b ? -1 : 1);
 }
 
 interface Side {
@@ -233,6 +269,11 @@ export function compareResults(source: ResultSet, target: ResultSet, o: CompareO
       if (surplus > 0) sink.add('MISSING_IN_SOURCE', { count: surplus, row: rowRecord(t, te.row) });
     }
   }
+
+  // Stable, readable order (test report 1650, F12; D-101): the defects kept under the cap are the
+  // first found, then sorted by type, key and column so screens and exports don't depend on row order.
+  const columnRank = new Map(s.names.map((n, i) => [n, i] as const));
+  sink.defects.sort((a, b) => TYPE_ORDER[a.type] - TYPE_ORDER[b.type] || compareKeys(a.key, b.key) || compareColumns(a.column, b.column, columnRank));
 
   return {
     status: sink.total === 0 ? 'PASS' : 'FAIL',

@@ -347,6 +347,14 @@ function CheckSummary({
           {results.map((r) => {
             const active = r.id === selectedId;
             const rowMismatch = r.sourceRowCount !== null && r.targetRowCount !== null && r.sourceRowCount !== r.targetRowCount;
+            // A keyless single-row result is an aggregate: "1 row" says little next to keyed checks (F12).
+            const aggregate = evidenceOf.get(r.checkName)?.keyColumns.length === 0 && r.sourceRowCount === 1 && r.targetRowCount === 1;
+            const rows = (n: number | null) => (
+              <>
+                {formatCount(n)}
+                {aggregate ? <span className="text-xs font-normal text-muted-foreground"> {t.report.aggregate}</span> : null}
+              </>
+            );
             return (
               <tr key={r.id} className={cn('border-t', active ? 'bg-brand-tint' : 'hover:bg-surface-sunken/60')}>
                 <th scope="row" className="relative px-4 py-2.5 text-left font-normal">
@@ -363,8 +371,8 @@ function CheckSummary({
                 <td className="px-4 py-2.5">
                   <StatusBadge status={r.status} />
                 </td>
-                <td className="px-4 py-2.5 text-right tabular-nums">{formatCount(r.sourceRowCount)}</td>
-                <td className={cn('px-4 py-2.5 text-right tabular-nums', rowMismatch && 'font-semibold text-status-fail')}>{formatCount(r.targetRowCount)}</td>
+                <td className="px-4 py-2.5 text-right tabular-nums">{rows(r.sourceRowCount)}</td>
+                <td className={cn('px-4 py-2.5 text-right tabular-nums', rowMismatch && 'font-semibold text-status-fail')}>{rows(r.targetRowCount)}</td>
                 <td className="px-4 py-2.5">
                   {r.defectCount === 0 ? (
                     <span className="text-muted-foreground">{t.common.none}</span>

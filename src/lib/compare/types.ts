@@ -1,10 +1,11 @@
+/** In display order: defects are sorted by it (D-101), and screens list types in it. */
 export const DEFECT_TYPES = [
   'SCHEMA_MISMATCH',
   'ROW_COUNT_MISMATCH',
   'MISSING_IN_TARGET',
   'MISSING_IN_SOURCE',
-  'VALUE_MISMATCH',
   'DUPLICATE_KEY',
+  'VALUE_MISMATCH',
 ] as const;
 
 export type DefectType = (typeof DEFECT_TYPES)[number];

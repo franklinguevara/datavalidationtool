@@ -109,4 +109,40 @@ describe('cross-engine customers fixture (test report 1650)', () => {
     expect(r).toMatchObject({ sourceRowCount: 25, targetRowCount: 24 });
     expect(r.byType.ROW_COUNT_MISMATCH).toBeUndefined();
   });
+
+  it('F12: orders defects by type, then key (numerically), then column, whatever the row order', () => {
+    const order = (target: Row[]) => {
+      const r = compareResults(resultOf(check('customers_full_compare'), source, (n) => n), resultOf(check('customers_full_compare'), target, String), {
+        ...check('customers_full_compare'),
+        maxDefects: 10_000,
+      });
+      if (r.status === 'ERROR') throw new Error(r.errorMessage);
+      return r.defects.map((d) => `${d.type} ${d.key?.customer_id}${d.column ? ` ${d.column}` : ''}`);
+    };
+    const target = applyDefects(source);
+    expect(order(byId(target, 1))).toEqual([
+      'MISSING_IN_TARGET 7',
+      'MISSING_IN_TARGET 19',
+      'MISSING_IN_TARGET 21',
+      'MISSING_IN_SOURCE 26',
+      'DUPLICATE_KEY 10',
+      'VALUE_MISMATCH 3 email',
+      'VALUE_MISMATCH 5 phone',
+      'VALUE_MISMATCH 12 city',
+      'VALUE_MISMATCH 16 last_name',
+      'VALUE_MISMATCH 20 email',
+      'VALUE_MISMATCH 22 postal_code',
+      'VALUE_MISMATCH 24 city',
+      'VALUE_MISMATCH 24 state',
+    ]);
+    // The same order with both sides shuffled.
+    const shuffle = (rows: Row[]) => [...rows].sort((a, b) => ((a[0] * 7919) % 31) - ((b[0] * 7919) % 31) || a[0] - b[0]);
+    const r = compareResults(
+      resultOf(check('customers_full_compare'), shuffle(source), (n) => n),
+      resultOf(check('customers_full_compare'), shuffle(target), String),
+      { ...check('customers_full_compare'), maxDefects: 10_000 },
+    );
+    if (r.status === 'ERROR') throw new Error(r.errorMessage);
+    expect(r.defects.map((d) => `${d.type} ${d.key?.customer_id}${d.column ? ` ${d.column}` : ''}`)).toEqual(order(byId(target, 1)));
+  });
 });
