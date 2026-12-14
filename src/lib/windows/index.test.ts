@@ -162,6 +162,13 @@ describe('bindWindow (A6)', () => {
     expect(bindWindow('SELECT {{window_start}}', 'POSTGRES', summer, 'UTC').params).toEqual(['2026-07-01 16:00:00+00:00']);
   });
 
+  it('POSTGRES: start and end of one window can have different offsets (LA spring forward)', () => {
+    const day = previousInterval({ scheduleType: 'DAILY', cronExpressions: ['0 6 * * *'], timezone: LA }, new Date('2026-03-09T17:00:00Z'))!;
+    const q = 'SELECT {{window_start}}, {{window_end}}';
+    expect(bindWindow(q, 'POSTGRES', day, LA).params).toEqual(['2026-03-08 00:00:00-08:00', '2026-03-09 00:00:00-07:00']);
+    expect(bindWindow(q, 'MYSQL', day, LA).params).toEqual(['2026-03-08 00:00:00', '2026-03-09 00:00:00']);
+  });
+
   it('MYSQL and SNOWFLAKE: ? per occurrence, wall-clock strings in the timezone', () => {
     for (const engine of ['MYSQL', 'SNOWFLAKE'] as const) {
       const r = bindWindow(sql, engine, w, LA);
