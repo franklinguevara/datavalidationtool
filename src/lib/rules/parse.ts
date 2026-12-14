@@ -20,7 +20,7 @@ export const MAX_REGEX_LENGTH = 200;
 
 const TOP_KEYS = ['version', 'name', 'description', 'unmatched_tier', 'normalizers', 'rules'];
 const RULE_KEYS = ['name', 'when', 'equal_after', 'numeric', 'tier', 'enabled', 'note'];
-const WHEN_KEYS = ['checks', 'columns', 'defect_types', 'source_matches', 'target_matches'];
+const WHEN_KEYS = ['checks', 'columns', 'defect_types', 'source_matches', 'target_matches', 'keys'];
 const NUMERIC_KEYS = ['within_abs', 'within_pct', 'abs_diff_gte', 'pct_diff_gte', 'or_within_abs', 'or_within_pct'];
 const RULE_TIERS: Record<string, RuleTier> = { expected: 'EXPECTED', review: 'REVIEW', extreme: 'EXTREME' };
 const NUMBER_TEXT = /^\d+(\.\d+)?$/;
@@ -59,6 +59,18 @@ class Ctx {
     }
     if (typeof node.value === 'string' && NUMBER_TEXT.test(node.value.trim())) return node.value.trim();
     return null;
+  }
+
+  /**
+   * A key value as text, exactly as written (D-116): strings as they are, `null`/`~`/empty as null, and
+   * any other plain scalar (007, 1.50, true) as its source text, since defect keys are strings.
+   * Undefined when the node is not a scalar.
+   */
+  keyValueText(node: unknown): string | null | undefined {
+    if (!isScalar(node)) return undefined;
+    if (node.value === null) return null;
+    if (typeof node.value === 'string') return node.value;
+    return node.range ? this.src.slice(node.range[0], node.range[1]).trim() : String(node.value);
   }
 }
 
@@ -286,6 +298,24 @@ function parseNumeric(ctx: Ctx, p: Pair, ruleName: string): NumericCondition | n
   return ok ? cond : null;
 }
 
+/** `when.keys` (D-116): a list of mappings column → value, matched exactly against a difference's key. */
+function keyList(ctx: Ctx, p: Pair, ruleName: string): Record<string, string | null>[] | null {
+  const bad = () => (ctx.error('when.keys must be a list of key mappings, e.g. keys: [{ customer_id: "42" }], with plain values.', p, ruleName), null);
+  if (!isSeq(p.value) || p.value.items.length === 0) return bad();
+  const out: Record<string, string | null>[] = [];
+  for (const item of p.value.items) {
+    if (!isMap(item) || item.items.length === 0) return bad();
+    const key: Record<string, string | null> = {};
+    for (const kv of item.items) {
+      const v = ctx.keyValueText(kv.value);
+      if (v === undefined) return bad();
+      key[keyName(kv)] = v;
+    }
+    out.push(key);
+  }
+  return out;
+}
+
 function parseWhen(ctx: Ctx, p: Pair, ruleName: string): RuleScope | null {
   if (!isMap(p.value)) {
     if (isScalar(p.value) && p.value.value === null) return {}; // `when:` with nothing = everything
@@ -312,6 +342,10 @@ function parseWhen(ctx: Ctx, p: Pair, ruleName: string): RuleScope | null {
         ctx.error(`Unknown defect type ${bad.map(quote).join(', ')}. Allowed: ${DEFECT_TYPES.join(', ')}.`, kp, ruleName);
         ok = false;
       } else when.defect_types = upper;
+    } else if (k === 'keys') {
+      const list = keyList(ctx, kp, ruleName);
+      if (list) when.keys = list;
+      else ok = false;
     } else {
       const re = checkRegex(ctx, kp, `when.${k}`, ruleName);
       if (re !== null) when[k as 'source_matches' | 'target_matches'] = re;

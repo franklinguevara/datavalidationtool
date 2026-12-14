@@ -69,6 +69,27 @@ enum RunStatus {
 
 // Rules demo (SPEC_MONITORS_AND_RULES §5, A3): additive only. Null on runs/defects recorded before
 // classification existed ("Not classified").
+/// Monitors & rules (MR §2.4).
+enum WindowMode {
+  NONE
+  PREVIOUS_INTERVAL
+  ROLLING
+}
+
+/// Monitors & rules (MR §2.3).
+enum ChainCondition {
+  ON_SUCCESS
+  ON_COMPLETION
+}
+
+/// Monitors & rules (MR §9.4).
+enum SuggestionStatus {
+  OPEN
+  ACCEPTED
+  DISMISSED
+  SNOOZED
+}
+
 enum Tier {
   MATCH
   EXPECTED
@@ -356,45 +377,52 @@ model AuditEvent {
 }
 
 model Project {
-  id                 String           @id @default(cuid())
+  id                 String            @id @default(cuid())
   buId               String
-  bu                 BusinessUnit     @relation(fields: [buId], references: [id], onDelete: Restrict)
+  bu                 BusinessUnit      @relation(fields: [buId], references: [id], onDelete: Restrict)
   name               String // unique per BU (gap analysis C-1)
   description        String?
-  enabled            Boolean          @default(true)
-  scheduleType       ScheduleType     @default(MANUAL)
+  enabled            Boolean           @default(true)
+  scheduleType       ScheduleType      @default(MANUAL)
   scheduleConfig     Json? // UI inputs, e.g. { times: ["06:00","18:00"] } or { everyHours: 4, minute: 0 }
   cronExpressions    String[] // derived from scheduleConfig
-  timezone           String           @default("UTC")
+  timezone           String            @default("UTC")
   connections        Connection[]
   checks             Check[]
   runs               Run[]
   readers            ProjectAccess[]
   acceptanceRules    AcceptanceRule[]
+  /// Monitors & rules (MR §1): the workspace's assets. The schedule, timezone, ruleSetYaml and the
+  /// connections' role/files above are the pre-monitor model, kept until MR3/MR5 move their callers (D-115).
+  querySets          QuerySet[]
+  ruleSets           RuleSet[]
+  monitors           Monitor[]
+  analystDecisions   AnalystDecision[]
+  ruleSuggestions    RuleSuggestion[]
   /// Rules demo: the project's one rule set (YAML, §6). Null = no rule set (every difference is Review, A2).
   ruleSetYaml        String?
   ruleSetUpdatedAt   DateTime?
   ruleSetUpdatedById String?
-  createdAt          DateTime         @default(now())
-  updatedAt          DateTime         @updatedAt
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
 
   @@unique([buId, name])
   @@index([buId])
 }
 
 model Connection {
-  id                      String         @id @default(cuid())
+  id                      String                @id @default(cuid())
   projectId               String
-  project                 Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project                 Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
   role                    DbRole
   label                   String
   engine                  DbEngine
-  connectionType          ConnectionType @default(DIRECT)
+  connectionType          ConnectionType        @default(DIRECT)
   host                    String? // null for Snowflake
   port                    Int? // null for Snowflake
   database                String
   username                String
-  authMethod              DbAuthMethod   @default(PASSWORD)
+  authMethod              DbAuthMethod          @default(PASSWORD)
   passwordEnc             String?
   privateKeyEnc           String? // Snowflake KEY_PAIR
   privateKeyPassphraseEnc String?
@@ -403,12 +431,12 @@ model Connection {
   sfWarehouse             String?
   sfSchema                String?
   sfRole                  String?
-  sslMode                 SslMode        @default(REQUIRE)
+  sslMode                 SslMode               @default(REQUIRE)
   caCertEnc               String?
   options                 Json?
-  queryTimeoutSec         Int            @default(300)
+  queryTimeoutSec         Int                   @default(300)
   sshHost                 String?
-  sshPort                 Int?           @default(22)
+  sshPort                 Int?                  @default(22)
   sshUsername             String?
   sshAuthMethod           SshAuthMethod?
   sshPasswordEnc          String?
@@ -421,29 +449,42 @@ model Connection {
   lastTestedAt            DateTime?
   lastTestOk              Boolean?
   lastTestMessage         String? // sanitized
-  createdAt               DateTime       @default(now())
-  updatedAt               DateTime       @updatedAt
+  /// Monitors & rules (MR §11): unique name in the project; null only before scripts/migrate-to-monitors.ts.
+  name                    String?
+  /// MR §3: simultaneous queries DVT may run on this connection (1..DVT_MAX_CONNECTION_CONCURRENCY).
+  maxConcurrentQueries    Int                   @default(3)
+  sourceOfMonitors        Monitor[]             @relation("monitorSource")
+  targetOfMonitors        Monitor[]             @relation("monitorTarget")
+  slotLeases              ConnectionSlotLease[]
+  slotWaits               ConnectionSlotWait[]
+  createdAt               DateTime              @default(now())
+  updatedAt               DateTime              @updatedAt
 
   @@unique([projectId, role])
+  @@unique([projectId, name])
 }
 
 model Check {
-  id              String   @id @default(cuid())
+  id              String    @id @default(cuid())
   projectId       String
-  project         Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project         Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
   name            String
   description     String?
   sourceSql       String
   targetSql       String
   keyColumns      String[]
   ignoreColumns   String[]
-  tolerance       Decimal  @default(0)
-  caseInsensitive Boolean  @default(false)
-  trim            Boolean  @default(false)
-  disabled        Boolean  @default(false)
+  tolerance       Decimal   @default(0)
+  caseInsensitive Boolean   @default(false)
+  trim            Boolean   @default(false)
+  disabled        Boolean   @default(false)
   sortOrder       Int
+  /// Monitors & rules (MR §4.1): the query set the check belongs to. Null until the project is migrated.
+  querySetId      String?
+  querySet        QuerySet? @relation(fields: [querySetId], references: [id], onDelete: Cascade)
 
   @@unique([projectId, name])
+  @@unique([querySetId, name])
 }
 
 model Run {
@@ -471,9 +512,19 @@ model Run {
   tierStatus        TierRunStatus?
   /// Rule set name used to classify this run (null = none; every difference Review).
   ruleSetName       String?
+  /// Monitors & rules (MR §11). monitorId is null only before scripts/migrate-to-monitors.ts.
+  monitorId         String?
+  monitor           Monitor?       @relation(fields: [monitorId], references: [id], onDelete: NoAction)
+  windowStart       DateTime?
+  windowEnd         DateTime?
+  querySetVersion   Int?
+  ruleSetVersion    Int?
+  upstreamRunId     String?
+  freshnessAttempts Int            @default(0)
   results           CheckResult[]
 
   @@index([projectId, startedAt])
+  @@index([monitorId, startedAt])
   @@index([deletedAt])
 }
 
@@ -500,6 +551,11 @@ model CheckResult {
   /// Rules demo (§7.3): exact defect counts per tier over ALL defects (stored or capped), see
   /// src/lib/rules/tiers.ts StoredTierCounts: { expected, review, extreme, raw: {…} }. Null = not classified.
   tierCounts       Json?
+  /// Monitors & rules (MR §7.3) match statistics.
+  columnStats      Json?
+  rowsCompared     Int?
+  rowsIdentical    Int?
+  matchedKeysRef   String?
   defects          Defect[]
   comments         DefectComment[]
 
@@ -526,7 +582,201 @@ model Defect {
   /// (status ACCEPTED) counts as EXPECTED wherever tiers are shown or counted.
   tier             Tier?
   ruleName         String?
+  /// Monitors & rules (MR §7.2, §9.2).
+  ruleSetVersion   Int?
+  patterns         String[]        @default([])
+  rowKey           String?
   comments         DefectComment[]
 
   @@index([checkResultId, type])
+  @@index([checkResultId, tier])
+}
+
+// ─── Monitors & rules (SPEC_MONITORS_AND_RULES §11) ───────────────────────────────────────────────
+
+/// MR §4.1: a pair of .sql files (SPEC §5); checks are paired by @check name.
+model QuerySet {
+  id               String            @id @default(cuid())
+  projectId        String
+  project          Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name             String
+  description      String?
+  sourceFileName   String
+  sourceFile       String
+  targetFileName   String?
+  targetFile       String? // null = reuse the source file (SPEC §5.3)
+  version          Int               @default(1)
+  firstUsedEngines Json? // { source: "SQLSERVER", target: "SNOWFLAKE" }
+  checks           Check[]
+  versions         QuerySetVersion[]
+  monitors         Monitor[]
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@unique([projectId, name])
+}
+
+model QuerySetVersion {
+  id           String   @id @default(cuid())
+  querySetId   String
+  querySet     QuerySet @relation(fields: [querySetId], references: [id], onDelete: Cascade)
+  version      Int
+  sourceFile   String
+  targetFile   String?
+  parsedChecks Json
+  authorUserId String? // null = system (migration)
+  createdAt    DateTime @default(now())
+
+  @@unique([querySetId, version])
+}
+
+/// MR §4.2: YAML that assigns tiers to differences (§6).
+model RuleSet {
+  id          String           @id @default(cuid())
+  projectId   String
+  project     Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  yaml        String
+  parsed      Json
+  version     Int              @default(1)
+  versions    RuleSetVersion[]
+  monitors    Monitor[]
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@unique([projectId, name])
+}
+
+model RuleSetVersion {
+  id           String   @id @default(cuid())
+  ruleSetId    String
+  ruleSet      RuleSet  @relation(fields: [ruleSetId], references: [id], onDelete: Cascade)
+  version      Int
+  yaml         String
+  changeNote   String?
+  authorUserId String? // null = system (migration)
+  createdAt    DateTime @default(now())
+
+  @@unique([ruleSetId, version])
+}
+
+/// MR §2.1: one scheduled comparison of two of the project's connections.
+model Monitor {
+  id                 String        @id @default(cuid())
+  projectId          String
+  project            Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name               String
+  description        String?
+  sourceConnectionId String
+  sourceConnection   Connection    @relation("monitorSource", fields: [sourceConnectionId], references: [id], onDelete: NoAction)
+  targetConnectionId String
+  targetConnection   Connection    @relation("monitorTarget", fields: [targetConnectionId], references: [id], onDelete: NoAction)
+  querySetId         String
+  querySet           QuerySet      @relation(fields: [querySetId], references: [id], onDelete: NoAction)
+  checkSelection     Json // "ALL" | string[] (check names)
+  ruleSetId          String?
+  ruleSet            RuleSet?      @relation(fields: [ruleSetId], references: [id], onDelete: NoAction)
+  enabled            Boolean       @default(true)
+  scheduleType       ScheduleType  @default(MANUAL)
+  scheduleConfig     Json?
+  cronExpressions    String[]
+  timezone           String        @default("UTC")
+  windowMode         WindowMode    @default(NONE)
+  windowConfig       Json? // { rollingMinutes?, lagMinutes? }
+  freshnessConfig    Json? // { sourceSql?, targetSql?, retryEveryMinutes, maxWaitMinutes }
+  keepMatchedKeys    Boolean       @default(false)
+  upstream           MonitorLink[] @relation("downstream")
+  downstream         MonitorLink[] @relation("upstream")
+  runs               Run[]
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  @@unique([projectId, name])
+}
+
+/// MR §2.3: "run after".
+model MonitorLink {
+  id           String         @id @default(cuid())
+  upstreamId   String
+  upstream     Monitor        @relation("upstream", fields: [upstreamId], references: [id], onDelete: Cascade)
+  downstreamId String
+  downstream   Monitor        @relation("downstream", fields: [downstreamId], references: [id], onDelete: Cascade)
+  condition    ChainCondition @default(ON_SUCCESS)
+
+  @@unique([upstreamId, downstreamId])
+}
+
+/// MR §3: one row per slot (1..maxConcurrentQueries); runId null = free.
+model ConnectionSlotLease {
+  connectionId String
+  connection   Connection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  slot         Int
+  runId        String?
+  checkName    String?
+  leasedAt     DateTime?
+  heartbeatAt  DateTime?
+  expiresAt    DateTime?
+
+  @@id([connectionId, slot])
+}
+
+model ConnectionSlotWait {
+  id           String     @id @default(cuid())
+  connectionId String
+  connection   Connection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  runId        String
+  requestedAt  DateTime   @default(now())
+
+  @@index([connectionId, requestedAt])
+}
+
+/// MR §8: a person setting the tier of a difference. Run/defect ids are plain references so decisions
+/// survive report retention (they feed layer 2, §9).
+model AnalystDecision {
+  id           String   @id @default(cuid())
+  projectId    String
+  project      Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  monitorId    String
+  runId        String
+  defectId     String
+  checkName    String
+  column       String?
+  defectType   String
+  fromTier     Tier
+  toTier       Tier
+  reason       String
+  patterns     String[] @default([])
+  sourceValue  String? // truncated to 1,000 chars
+  targetValue  String?
+  bulkGroupId  String?
+  authorUserId String // Phase 2 user
+  createdAt    DateTime @default(now())
+
+  @@index([projectId, checkName, column])
+  @@index([defectId])
+}
+
+/// MR §9.3: a rule proposed from repeated, consistent analyst decisions. Never applied automatically.
+model RuleSuggestion {
+  id                 String           @id @default(cuid())
+  projectId          String
+  project            Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  checkName          String
+  column             String?
+  pattern            String
+  proposedTier       Tier
+  proposedYaml       String
+  evidenceCount      Int
+  runCount           Int
+  exampleDecisionIds String[]
+  impactPreview      Json
+  status             SuggestionStatus @default(OPEN)
+  targetRuleSetIds   String[]
+  resolvedReason     String?
+  snoozedUntil       DateTime?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  @@unique([projectId, checkName, column, pattern, proposedTier])
 }

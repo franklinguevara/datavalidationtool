@@ -17,6 +17,7 @@
     "db:migrate": "prisma migrate dev",
     "dvt:seed-demo": "tsx --conditions=react-server scripts/seed-demo.mts",
     "postinstall": "prisma generate",
+    "dvt:migrate-monitors": "tsx --conditions=react-server scripts/migrate-to-monitors.mts",
     "dvt:run": "tsx --conditions=react-server scripts/run-project.mts",
     "test:e2e": "next build && node scripts/prepare-standalone.mjs && playwright test"
   },

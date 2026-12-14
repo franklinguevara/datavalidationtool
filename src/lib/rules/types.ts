@@ -24,6 +24,8 @@ export interface RuleScope {
   defect_types?: string[];
   source_matches?: string;
   target_matches?: string;
+  /** D-116: exact row keys (column → value); used by rules migrated from Phase 2 acceptance rules. */
+  keys?: Record<string, string | null>[];
 }
 
 export interface Rule {
@@ -66,6 +68,8 @@ export interface ClassifiableDefect {
   column: string | null;
   sourceValue: string | null;
   targetValue: string | null;
+  /** Key column values (keyed comparisons); needed only by `when.keys`. */
+  key?: Record<string, string | null> | null;
 }
 
 export interface Classification {

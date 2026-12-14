@@ -73,6 +73,45 @@ export async function checkResultScope(checkResultId: string): Promise<CheckResu
  * The single authorization step for a resolved resource: 404 when it does not exist, is outside the
  * actor's reach or is a soft-deleted report (unless `includeDeleted`), 403 when visible but not allowed.
  */
+/** Monitors & rules (MR §1): project assets resolve to their project, like runs (P2 §4 rule 2). */
+export type MonitorScope = ProjectScope & { monitorId: string; monitorName: string };
+export type ConnectionScope = ProjectScope & { connectionId: string; connectionName: string | null };
+export type QuerySetScope = ProjectScope & { querySetId: string; querySetName: string };
+export type RuleSetScope = ProjectScope & { ruleSetId: string; ruleSetName: string };
+export type SuggestionScope = ProjectScope & { suggestionId: string };
+
+const PROJECT_SELECT = { select: { id: true, name: true, bu: { select: BU_SELECT } } } as const;
+const ofProject = (p: { id: string; name: string; bu: { id: string; slug: string; archivedAt: Date | null } }): ProjectScope => ({
+  ...bu(p.bu),
+  projectId: p.id,
+  projectName: p.name,
+});
+
+export async function monitorScope(monitorId: string): Promise<MonitorScope | null> {
+  const m = await prisma.monitor.findUnique({ where: { id: monitorId }, select: { id: true, name: true, project: PROJECT_SELECT } });
+  return m ? { ...ofProject(m.project), monitorId: m.id, monitorName: m.name } : null;
+}
+
+export async function connectionScope(connectionId: string): Promise<ConnectionScope | null> {
+  const c = await prisma.connection.findUnique({ where: { id: connectionId }, select: { id: true, name: true, project: PROJECT_SELECT } });
+  return c ? { ...ofProject(c.project), connectionId: c.id, connectionName: c.name } : null;
+}
+
+export async function querySetScope(querySetId: string): Promise<QuerySetScope | null> {
+  const q = await prisma.querySet.findUnique({ where: { id: querySetId }, select: { id: true, name: true, project: PROJECT_SELECT } });
+  return q ? { ...ofProject(q.project), querySetId: q.id, querySetName: q.name } : null;
+}
+
+export async function ruleSetScope(ruleSetId: string): Promise<RuleSetScope | null> {
+  const r = await prisma.ruleSet.findUnique({ where: { id: ruleSetId }, select: { id: true, name: true, project: PROJECT_SELECT } });
+  return r ? { ...ofProject(r.project), ruleSetId: r.id, ruleSetName: r.name } : null;
+}
+
+export async function suggestionScope(suggestionId: string): Promise<SuggestionScope | null> {
+  const s = await prisma.ruleSuggestion.findUnique({ where: { id: suggestionId }, select: { id: true, project: PROJECT_SELECT } });
+  return s ? { ...ofProject(s.project), suggestionId: s.id } : null;
+}
+
 export type CommentScope = CheckResultScope & { commentId: string; authorId: string; createdAt: Date; deleted: boolean };
 
 /** A comment's scope comes from its check result's run (P2 §4 rule 2). */

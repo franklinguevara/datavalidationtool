@@ -26,6 +26,12 @@ export interface CompiledScope {
   defectTypes: Set<string> | null;
   source: RegExp | null;
   target: RegExp | null;
+  keys: Set<string> | null;
+}
+
+/** Key-order-independent text of a row key (D-116). */
+export function keyText(key: Record<string, string | null>): string {
+  return JSON.stringify(Object.keys(key).sort().map((k) => [k, key[k]]));
 }
 
 export function compileScope(when: RuleScope): CompiledScope {
@@ -35,6 +41,7 @@ export function compileScope(when: RuleScope): CompiledScope {
     defectTypes: when.defect_types ? new Set(when.defect_types.map((t) => t.toUpperCase())) : null,
     source: when.source_matches !== undefined ? new RegExp(when.source_matches) : null,
     target: when.target_matches !== undefined ? new RegExp(when.target_matches) : null,
+    keys: when.keys ? new Set(when.keys.map(keyText)) : null,
   };
 }
 
@@ -58,6 +65,7 @@ export function scopeMatches(s: CompiledScope, checkName: string, d: Classifiabl
   }
   if (s.source && (d.sourceValue === null || !s.source.test(d.sourceValue))) return false;
   if (s.target && (d.targetValue === null || !s.target.test(d.targetValue))) return false;
+  if (s.keys && (!d.key || !s.keys.has(keyText(d.key)))) return false;
   return true;
 }
 
@@ -84,6 +92,11 @@ export function scopeCovers(wide: RuleScope, narrow: RuleScope): boolean {
   if (wide.columns && !wide.defect_types && narrow.defect_types?.some((t) => t !== VALUE_MISMATCH)) return false;
   if (wide.source_matches !== undefined && wide.source_matches !== narrow.source_matches) return false;
   if (wide.target_matches !== undefined && wide.target_matches !== narrow.target_matches) return false;
+  if (wide.keys) {
+    if (!narrow.keys) return false;
+    const w = new Set(wide.keys.map(keyText));
+    if (!narrow.keys.every((k) => w.has(keyText(k)))) return false;
+  }
   return true;
 }
 

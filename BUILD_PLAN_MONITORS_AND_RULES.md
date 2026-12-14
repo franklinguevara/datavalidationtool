@@ -19,7 +19,7 @@ Rough total: 9–10 working days for one developer with a single Claude Code ses
 
 ## MR0 — Setup
 - [x] Push the unpushed commit on `design-crowley`; run the full test suite and fix anything red.
-- [ ] Merge `design-crowley` into `main` by pull request (it contains Phase 2 and the design work); tag the result.
+- [x] Merge `design-crowley` into `main` by pull request (it contains Phase 2 and the design work); tag the result. — pushed to `main` directly (fast-forward, user decision), tagged `v0.2.0-phase2-design`.
 - [x] Branch `monitors-and-rules` from `main` (merge `rules-demo` first if today's demo slice was built). — branched from `rules-demo`, which already contains `main` and `design-crowley` (D-109).
 - [x] Add a section to `CLAUDE.md` pointing to `SPEC_MONITORS_AND_RULES.md` and this plan, with its hard rules: rules engine and pattern detector are pure (no I/O); every query holds a connection slot; window values are always bind parameters; suggestions never auto-apply.
 - [x] Write `docs/monitors-gap-analysis.md`: every place in the code that assumes "project has one source and one target connection", project-level schedules, or project-level checks — this is the change list for MR1–MR3.
@@ -28,11 +28,11 @@ Rough total: 9–10 working days for one developer with a single Claude Code ses
 **Checkpoint:** `main` contains Phase 2 and the design; gap analysis committed; all existing tests green.
 
 ## MR1 — Data model and migration (spec §11)
-- [ ] Add the new permissions to the Phase 2 matrix and audit event names (spec §0.3) first, so later stages use them.
-- [ ] Prisma changes: Connection (name, concurrency, no role/files), QuerySet (+versions), Check → QuerySet, RuleSet (+versions), Monitor, MonitorLink, Run/CheckResult/Defect additions, ConnectionSlotLease/Wait, AnalystDecision, RuleSuggestion; enum changes.
-- [ ] Migration script `scripts/migrate-to-monitors.ts` with `--dry-run` (prints per-project plan) and real mode (one transaction per project), per §11.1.
-- [ ] Repository helpers for the new models.
-- [ ] Unit tests for migration mapping logic.
+- [x] Add the new permissions to the Phase 2 matrix and audit event names (spec §0.3) first, so later stages use them.
+- [x] Prisma changes: Connection (name, concurrency, no role/files), QuerySet (+versions), Check → QuerySet, RuleSet (+versions), Monitor, MonitorLink, Run/CheckResult/Defect additions, ConnectionSlotLease/Wait, AnalystDecision, RuleSuggestion; enum changes.
+- [x] Migration script `scripts/migrate-to-monitors.mts` (`npm run dvt:migrate-monitors`) with `--dry-run` (prints per-project plan) and real mode (one transaction per project), per §11.1.
+- [x] Repository helpers for the new models.
+- [x] Unit tests for migration mapping logic.
 
 **Checkpoint:** migration runs on a copy of the current (Phase 2) database: every project has a Default query set and Default monitor; run and defect counts unchanged; Phase 2 acceptances and acceptance rules carried over (spec §11.1); dry-run output reviewed.
 

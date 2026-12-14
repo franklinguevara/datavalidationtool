@@ -114,6 +114,20 @@ describe('parseRuleSet: valid variations', () => {
   });
 });
 
+describe('parseRuleSet: when.keys (D-116)', () => {
+  it('a list of key mappings; values are kept as strings exactly as written, null stays null', () => {
+    const { ruleSet } = ok(withRules('  - name: One row\n    when: { checks: [c], keys: [{ id: "42", region: US }, { id: 007, note: null }] }\n    tier: expected\n'));
+    expect(ruleSet.rules[0].when.keys).toEqual([{ id: '42', region: 'US' }, { id: '007', note: null }]);
+  });
+
+  it('errors: not a list, an item not a mapping, an empty mapping, a nested value', () => {
+    expect(errorText(withRules('  - name: r\n    when: { keys: { id: 1 } }\n    tier: expected\n'))).toMatch(/when.keys must be a list of key mappings/);
+    expect(errorText(withRules('  - name: r\n    when: { keys: [42] }\n    tier: expected\n'))).toMatch(/when.keys must be a list of key mappings/);
+    expect(errorText(withRules('  - name: r\n    when: { keys: [{}] }\n    tier: expected\n'))).toMatch(/when.keys/);
+    expect(errorText(withRules('  - name: r\n    when: { keys: [{ id: [1] }] }\n    tier: expected\n'))).toMatch(/when.keys/);
+  });
+});
+
 describe('parseRuleSet: errors (§6.6)', () => {
   it('invalid YAML reports the line', () => {
     const e = errors('version: 1\nrules:\n  - name: a\n    when: { columns: [x }\n');
