@@ -27,6 +27,11 @@ vi.mock('@/lib/repos/scope', async () => {
   };
 });
 vi.mock('@/lib/connectors', () => ({ testConnection: mocks.testConnection }));
+// Slots are covered by test/integration/connection-slots.test.ts; here a saved connection's test just runs.
+vi.mock('@/lib/runs/connection-slots', () => ({
+  SlotTimeoutError: class SlotTimeoutError extends Error {},
+  withSlot: (_id: string, _holder: unknown, fn: () => Promise<unknown>) => fn(),
+}));
 // The audit event itself is covered by test/integration/audit.test.ts.
 vi.mock('@/lib/repos/audit', () => ({ auditCtx: () => ({ actor: { label: 'u' }, request: null }), auditNow: async () => undefined }));
 
@@ -100,17 +105,9 @@ describe('POST /api/connections/test', () => {
     expect(JSON.stringify(body)).not.toContain('Leaky-Secret-3');
   });
 
-  it('returns 400 for invalid JSON, a half saved-connection reference and Oracle turned off (D-103)', async () => {
+  it('returns 400 for invalid JSON and a half saved-connection reference', async () => {
     expect((await POST(req('{nope'))).status).toBe(400);
     expect((await POST(req({ projectId: 'p1', connection }))).status).toBe(400);
-    process.env.DVT_ENABLE_ORACLE = 'false';
-    try {
-      const oracle = await POST(req({ buId: 'bu1', connection: { ...connection, engine: 'ORACLE' } }));
-      expect(oracle.status).toBe(400);
-      expect((await oracle.json()).error.code).toBe('ENGINE_DISABLED');
-    } finally {
-      delete process.env.DVT_ENABLE_ORACLE;
-    }
   });
 
   it('requires a BU the actor can test in for an unsaved connection', async () => {

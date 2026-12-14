@@ -1,7 +1,6 @@
 import type { Metadata } from 'next';
 import { Breadcrumbs } from '@/components/shell/Breadcrumbs';
 import { t } from '@/i18n/en';
-import { oracleEnabled } from '@/lib/connectors/oracle-flag';
 import { guard, pageActor } from '@/lib/auth/page-guard';
 import { env } from '@/lib/env';
 import { buDisplayName } from '@/lib/repos/bus';
@@ -23,7 +22,7 @@ export default async function NewProjectPage({ params }: PageProps<'/bu/[slug]/p
         <h1 className="text-2xl font-semibold">{t.wizard.title}</h1>
         <p className="text-sm text-muted-foreground">{t.wizard.subtitle(buName)}</p>
       </div>
-      <NewProjectForm buId={scope.buId} buSlug={slug} defaultTimezone={env().DVT_DEFAULT_TIMEZONE} oracleEnabled={oracleEnabled()} />
+      <NewProjectForm buId={scope.buId} buSlug={slug} defaultTimezone={env().DVT_DEFAULT_TIMEZONE} />
     </section>
   );
 }

@@ -11,6 +11,7 @@ import { runCheck, type CheckOutcome, type Side } from './check-runner';
 import type { RunSnapshot, SnapshotCheck } from './snapshot';
 import { runStatusFrom } from './status';
 import { currentTierCounts, readTierCounts } from './tier-counts';
+import { acquireSlot } from './connection-slots';
 import { snapshotWindow } from './window';
 import { parseRuleSet, runTierStatus, type RuleSet } from '@/lib/rules';
 
@@ -275,6 +276,9 @@ export async function executeRun(runId: string): Promise<void> {
       timezone: run.project.timezone,
       sourceEngine: srcRec.engine,
       targetEngine: tgtRec.engine,
+      // Every query holds a slot on its connection (SPEC_MONITORS_AND_RULES §3, D-117).
+      gate: (side: 'SOURCE' | 'TARGET', checkName: string) =>
+        acquireSlot(side === 'SOURCE' ? srcRec.id : tgtRec.id, { label: run.project.name, runId: run.id, checkName }),
     };
     // Checks run one after another; within a check, the source and target queries run in parallel.
     for (const check of checks) {

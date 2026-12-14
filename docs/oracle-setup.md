@@ -2,8 +2,7 @@
 
 DVT connects to Oracle with `node-oracledb` in **thin mode**: no Oracle Client libraries in the
 image, and it works with Oracle Database 12.1 and later (tested on 23ai Free, see
-`fixtures/target-oracle`). Oracle is available by default; `DVT_ENABLE_ORACLE=false` hides it
-(D-103).
+`fixtures/target-oracle`). Oracle is always available (the `DVT_ENABLE_ORACLE` flag was removed, D-118).
 
 ## 1. A read-only database user
 

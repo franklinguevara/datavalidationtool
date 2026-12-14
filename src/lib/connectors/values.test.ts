@@ -54,15 +54,4 @@ describe('createConnector', () => {
     const c = createConnector({ ...base, engine } as ConnectionConfig);
     expect(typeof c.query).toBe('function');
   });
-
-  it('refuses Oracle only when DVT_ENABLE_ORACLE turns it off (D-103)', () => {
-    for (const off of ['false', '0']) {
-      process.env.DVT_ENABLE_ORACLE = off;
-      try {
-        expect(() => createConnector({ ...base, engine: 'ORACLE' })).toThrow(/turned off/);
-      } finally {
-        delete process.env.DVT_ENABLE_ORACLE;
-      }
-    }
-  });
 });

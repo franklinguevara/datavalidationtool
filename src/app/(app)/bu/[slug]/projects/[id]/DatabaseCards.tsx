@@ -24,11 +24,10 @@ interface Props {
   timezone: string;
   connections: { SOURCE: ConnectionDto | null; TARGET: ConnectionDto | null };
   checkCounts: { SOURCE: number; TARGET: number | null };
-  oracleEnabled: boolean;
 }
 
 /** The two clickable database cards; each opens the shared ConnectionForm in a side sheet (SPEC §11.3). */
-export function DatabaseCards({ projectId, timezone, connections, checkCounts, oracleEnabled }: Props) {
+export function DatabaseCards({ projectId, timezone, connections, checkCounts }: Props) {
   const [editing, setEditing] = useState<'SOURCE' | 'TARGET' | null>(null);
   return (
     <div className="grid items-stretch gap-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
@@ -90,7 +89,6 @@ export function DatabaseCards({ projectId, timezone, connections, checkCounts, o
               projectId={projectId}
               connection={connections[editing]!}
               currentChecks={editing === 'SOURCE' ? checkCounts.SOURCE : (checkCounts.TARGET ?? checkCounts.SOURCE)}
-              oracleEnabled={oracleEnabled}
               onDone={() => setEditing(null)}
             />
           )}
@@ -104,13 +102,11 @@ function EditConnection({
   projectId,
   connection,
   currentChecks,
-  oracleEnabled,
   onDone,
 }: {
   projectId: string;
   connection: ConnectionDto;
   currentChecks: number;
-  oracleEnabled: boolean;
   onDone: () => void;
 }) {
   const router = useRouter();
@@ -186,7 +182,6 @@ function EditConnection({
             setLastTest(r);
             if (r) setFormDirty(true); // record the test result even when no field changed
           }}
-          oracleEnabled={oracleEnabled}
         />
         <hr />
         {role === 'TARGET' && (

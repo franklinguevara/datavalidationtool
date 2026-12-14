@@ -37,10 +37,10 @@ Rough total: 9–10 working days for one developer with a single Claude Code ses
 **Checkpoint:** migration runs on a copy of the current (Phase 2) database: every project has a Default query set and Default monitor; run and defect counts unchanged; Phase 2 acceptances and acceptance rules carried over (spec §11.1); dry-run output reviewed.
 
 ## MR2 — Connection slots and Oracle (spec §3, §10)
-- [ ] `src/lib/connectors/slots.ts`: acquire (FIFO, `SKIP LOCKED`), heartbeat, release in `finally`, lease expiry, wait timeout; used by checks, freshness queries and Test connection.
-- [ ] Connector layer: placeholder → bind parameter translation per engine (§2.4).
-- [ ] Verify the existing Oracle connector against spec §10 (session setup, read-only, string fetch) and add `:p1/:p2` window binds.
-- [ ] Integration tests: limit 1 / limit 3 concurrency, timeout, crashed lease; Postgres vs Oracle checks.
+- [x] `src/lib/connectors/slots.ts`: acquire (FIFO, `SKIP LOCKED`), heartbeat, release in `finally`, lease expiry, wait timeout; used by checks, freshness queries and Test connection. — in `src/lib/runs/connection-slots.ts` + `src/lib/connectors/slot-policy.ts` (D-117); freshness queries use it from MR3.
+- [x] Connector layer: placeholder → bind parameter translation per engine (§2.4). — done in the rules demo (D-108).
+- [x] Verify the existing Oracle connector against spec §10 (session setup, read-only, string fetch) and add `:p1/:p2` window binds.
+- [x] Integration tests: limit 1 / limit 3 concurrency, timeout, crashed lease; Postgres vs Oracle checks.
 
 **Checkpoint:** concurrency tests green across two worker processes; Oracle integration green.
 

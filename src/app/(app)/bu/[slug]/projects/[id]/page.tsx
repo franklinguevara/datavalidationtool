@@ -11,7 +11,6 @@ import { Breadcrumbs } from '@/components/shell/Breadcrumbs';
 import { IssueList } from '@/components/SqlFilePicker';
 import { runDisplayStatus } from '@/components/status';
 import { t } from '@/i18n/en';
-import { oracleEnabled } from '@/lib/connectors/oracle-flag';
 import { formatDateTime, formatRelative } from '@/lib/format';
 import { guard, pageActor } from '@/lib/auth/page-guard';
 import { can } from '@/lib/authz/can';
@@ -114,7 +113,6 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
           timezone={project.timezone}
           connections={project.connections}
           checkCounts={{ SOURCE: project.parse.source.checks, TARGET: project.parse.target?.checks ?? null }}
-          oracleEnabled={oracleEnabled()}
         />
       </section>
 

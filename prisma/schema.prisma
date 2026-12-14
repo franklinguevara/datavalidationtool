@@ -714,9 +714,13 @@ model ConnectionSlotLease {
   slot         Int
   runId        String?
   checkName    String?
+  /// D-117: who holds the slot, for "connection busy … in use by X" and the live slots view.
+  holderLabel  String?
+  /// D-117: random per lease; heartbeat and release only touch the lease that still has it.
+  token        String?
   leasedAt     DateTime?
   heartbeatAt  DateTime?
-  expiresAt    DateTime?
+  expiresAt    DateTime? // null or past = free
 
   @@id([connectionId, slot])
 }
@@ -725,8 +729,11 @@ model ConnectionSlotWait {
   id           String     @id @default(cuid())
   connectionId String
   connection   Connection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
-  runId        String
+  runId        String?
+  holderLabel  String?
   requestedAt  DateTime   @default(now())
+  /// D-117: waiters refresh this while polling; one silent for 2 minutes (crashed worker) is dropped.
+  heartbeatAt  DateTime   @default(now())
 
   @@index([connectionId, requestedAt])
 }

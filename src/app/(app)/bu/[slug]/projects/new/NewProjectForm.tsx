@@ -31,7 +31,7 @@ type Side = 'SOURCE' | 'TARGET';
  * New project wizard (DESIGN_SPEC §6.2): 1 Project · 2 Source database · 3 Target database ·
  * 4 Schedule & review. Same API call and validation as before; only the flow changed.
  */
-export function NewProjectForm({ buId, buSlug, defaultTimezone, oracleEnabled }: { buId: string; buSlug: string; defaultTimezone: string; oracleEnabled: boolean }) {
+export function NewProjectForm({ buId, buSlug, defaultTimezone }: { buId: string; buSlug: string; defaultTimezone: string }) {
   const router = useRouter();
   const [step, setStep] = useState<Step>(0);
   const [reached, setReached] = useState<Step>(0);
@@ -201,7 +201,6 @@ export function NewProjectForm({ buId, buSlug, defaultTimezone, oracleEnabled }:
                 saved={NO_SAVED_SECRETS}
                 lastTest={tests[side]}
                 onTested={(r) => setTests((x) => ({ ...x, [side]: r }))}
-                oracleEnabled={oracleEnabled}
               />
               <div className="space-y-4 xl:border-l xl:pl-8">
                 <p className="text-xs text-muted-foreground">

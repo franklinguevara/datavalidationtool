@@ -47,6 +47,12 @@ export interface CheckRunOptions {
   /** Each side's engine, for the bind syntax. Required when a check uses the window. */
   sourceEngine?: Engine;
   targetEngine?: Engine;
+  /**
+   * Connection slots (SPEC_MONITORS_AND_RULES §3): called before each side's query; the query runs only
+   * once it resolves and the lease is released in `finally`. A rejection (e.g. "connection busy") makes
+   * that side fail like a query error. Undefined = no slots (unit tests).
+   */
+  gate?: (side: 'SOURCE' | 'TARGET', checkName: string) => Promise<{ release(): Promise<void> }>;
 }
 
 export const NO_WINDOW_MESSAGE =
@@ -134,17 +140,25 @@ export async function runCheck(
   const tgt = prepareSide(check.targetSql, o.targetEngine, o);
   if ('error' in tgt) return errorOutcome(check, 'TARGET', tgt.error);
 
-  const timed = async (c: DbConnector, q: { sql: string; params?: unknown[] }, timeoutMs: number) => {
-    const start = Date.now();
+  const timed = async (side: 'SOURCE' | 'TARGET', c: DbConnector, q: { sql: string; params?: unknown[] }, timeoutMs: number) => {
+    let lease: { release(): Promise<void> } | null = null;
+    try {
+      lease = o.gate ? await o.gate(side, check.name) : null;
+    } catch (e) {
+      return { ok: false as const, error: message(e), durationMs: 0 };
+    }
+    const start = Date.now(); // query time only, not the wait for a slot
     try {
       return { ok: true as const, result: await c.query(q.sql, { timeoutMs, maxRows: o.maxRows, ...(q.params ? { params: q.params } : {}) }) };
     } catch (e) {
       return { ok: false as const, error: message(e), durationMs: Date.now() - start };
+    } finally {
+      await lease?.release().catch(() => undefined);
     }
   };
   const [s, t] = await Promise.all([
-    timed(source, src, o.sourceTimeoutMs),
-    timed(target, tgt, o.targetTimeoutMs),
+    timed('SOURCE', source, src, o.sourceTimeoutMs),
+    timed('TARGET', target, tgt, o.targetTimeoutMs),
   ]);
 
   const durations = {

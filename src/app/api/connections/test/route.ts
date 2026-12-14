@@ -2,12 +2,12 @@ import { NextResponse } from 'next/server';
 import { apiError, handle, readJson, validationError } from '@/lib/api';
 import { toConnectionConfig } from '@/lib/connections';
 import { testConnection } from '@/lib/connectors';
-import { oracleEnabled } from '@/lib/connectors/oracle-flag';
 import { requireActor } from '@/lib/auth/actor';
 import { auditCtx, auditNow } from '@/lib/repos/audit';
 import { storedConnection } from '@/lib/repos/projects';
 import { authorize, buScopeById, projectScope } from '@/lib/repos/scope';
 import { logger } from '@/lib/logger';
+import { SlotTimeoutError, withSlot } from '@/lib/runs/connection-slots';
 import { testConnectionRequestSchema } from '@/lib/validation/connection';
 
 export const dynamic = 'force-dynamic';
@@ -28,13 +28,6 @@ async function testRoute(req: Request): Promise<Response> {
   if (!parsed.success) return validationError(parsed.error);
   const { projectId, role, connection, buId } = parsed.data;
 
-  if (connection.engine === 'ORACLE' && !oracleEnabled()) {
-    return apiError(
-      400,
-      'ENGINE_DISABLED',
-      'The Oracle connector is turned off on this server (DVT_ENABLE_ORACLE=false)',
-    );
-  }
   if ((projectId && !role) || (!projectId && role)) {
     return apiError(400, 'VALIDATION_ERROR', 'projectId and role must be given together');
   }
@@ -65,7 +58,17 @@ async function testRoute(req: Request): Promise<Response> {
     );
   }
 
-  const result = await testConnection(config);
+  // A saved connection's test holds one of its slots, waiting at most 10 s (SPEC_MONITORS_AND_RULES §3).
+  // An unsaved connection has no slots yet.
+  let result: Awaited<ReturnType<typeof testConnection>>;
+  try {
+    result = stored
+      ? await withSlot(stored.id, { label: `${scope.projectName} (Test connection)`, checkName: 'Test connection' }, () => testConnection(config), { waitMs: 10_000 })
+      : await testConnection(config);
+  } catch (e) {
+    if (!(e instanceof SlotTimeoutError)) throw e;
+    result = { ok: false, error: e.message };
+  }
   logger.info(
     {
       engine: config.engine,

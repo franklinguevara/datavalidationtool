@@ -39,7 +39,6 @@ interface Props {
   buId?: string;
   lastTest: LastTest;
   onTested: (result: LastTest) => void;
-  oracleEnabled: boolean;
 }
 
 const C = t.conn;
@@ -50,7 +49,7 @@ const ENGINES = ['POSTGRES', 'MYSQL', 'MSSQL', 'SNOWFLAKE', 'ORACLE'] as const;
  * §6.2): engine cards, fields that adapt instantly, inline validation on blur, Test connection with
  * a result panel.
  */
-export function ConnectionForm({ role, value: s, onChange, errors, showErrors, saved, projectId, buId, lastTest, onTested, oracleEnabled }: Props) {
+export function ConnectionForm({ role, value: s, onChange, errors, showErrors, saved, projectId, buId, lastTest, onTested }: Props) {
   const id = useId();
   const [testing, setTesting] = useState(false);
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
@@ -106,7 +105,7 @@ export function ConnectionForm({ role, value: s, onChange, errors, showErrors, s
       <fieldset>
         <legend className="mb-2 text-sm font-medium">{C.engine}</legend>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))] gap-2">
-          {ENGINES.filter((e) => e !== 'ORACLE' || oracleEnabled || s.engine === 'ORACLE').map((e) => (
+          {ENGINES.map((e) => (
             <label
               key={e}
               className={cn(

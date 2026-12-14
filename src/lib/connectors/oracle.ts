@@ -23,7 +23,6 @@ function oracleBinds(params: readonly unknown[] | undefined): oracledb.BindParam
   return out as oracledb.BindParameters;
 }
 
-export { oracleEnabled } from './oracle-flag';
 
 const pad = (n: number, w = 2) => String(n).padStart(w, '0');
 
@@ -114,8 +113,15 @@ export class OracleConnector implements DbConnector {
         // A CA certificate (PEM) for TLS; otherwise the system trust store.
         ...(c.caCert ? { walletContent: c.caCert } : {}),
       });
-      // Instants are read in UTC; identifiers and numbers in a fixed, locale-free form.
-      await conn.execute(`ALTER SESSION SET TIME_ZONE = '+00:00' NLS_NUMERIC_CHARACTERS = '.,'`);
+      // SPEC_MONITORS_AND_RULES §10 (D-118): instants in UTC; implicit date/number text in a fixed,
+      // locale-free ISO form (fetched values do not depend on these: see fetchTypeHandler).
+      await conn.execute(
+        `ALTER SESSION SET TIME_ZONE = 'UTC'` +
+          ` NLS_DATE_FORMAT = 'YYYY-MM-DD"T"HH24:MI:SS'` +
+          ` NLS_TIMESTAMP_FORMAT = 'YYYY-MM-DD"T"HH24:MI:SS.FF3'` +
+          ` NLS_TIMESTAMP_TZ_FORMAT = 'YYYY-MM-DD"T"HH24:MI:SS.FF3TZH:TZM'` +
+          ` NLS_NUMERIC_CHARACTERS = '.,'`,
+      );
       const schema = c.options?.schema;
       if (typeof schema === 'string' && /^[A-Za-z][A-Za-z0-9_$#]*$/.test(schema.trim())) {
         await conn.execute(`ALTER SESSION SET CURRENT_SCHEMA = ${schema.trim()}`);
@@ -136,7 +142,13 @@ export class OracleConnector implements DbConnector {
     const start = Date.now();
     try {
       const conn = await this.ensure();
-      await conn.execute('SELECT 1 FROM DUAL');
+      // SPEC_MONITORS_AND_RULES §10: the banner, or SELECT 1 FROM DUAL without the privilege on v$version.
+      // The version shown comes from the driver handshake ("Oracle 23.x"), the same with or without it.
+      try {
+        await conn.execute('SELECT banner FROM v$version WHERE ROWNUM = 1');
+      } catch {
+        await conn.execute('SELECT 1 FROM DUAL');
+      }
       return { ok: true, serverVersion: `Oracle ${conn.oracleServerVersionString}`, latencyMs: Date.now() - start };
     } catch (e) {
       const err = toDbError(e, this.config, 'connect');

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { utils } from 'ssh2';
-import { createConnector, testConnection, withConnector, type ConnectionConfig } from '@/lib/connectors';
+import { testConnection, withConnector, type ConnectionConfig } from '@/lib/connectors';
 import { parseChecksFile } from '@/lib/sql-parser';
 import { FIXTURES, expectedChecks, reachable, runFixtureChecks } from './helpers';
 
@@ -184,17 +184,6 @@ describe('connection errors are friendly', () => {
   it('SSL required by the client but not offered by the server', async () => {
     const r = await testConnection({ ...FIXTURES.sourcePg, sslMode: 'REQUIRE' });
     expect(r).toMatchObject({ ok: false, error: expect.stringMatching(/TLS\/SSL/) });
-  });
-
-  it('Oracle can be turned off with DVT_ENABLE_ORACLE=false (D-103)', async () => {
-    process.env.DVT_ENABLE_ORACLE = 'false';
-    try {
-      const r = await testConnection({ ...FIXTURES.sourcePg, engine: 'ORACLE' });
-      expect(r).toMatchObject({ ok: false, error: expect.stringMatching(/turned off/) });
-      expect(() => createConnector({ ...FIXTURES.sourcePg, engine: 'ORACLE' })).toThrow(/turned off/);
-    } finally {
-      delete process.env.DVT_ENABLE_ORACLE;
-    }
   });
 });
 
