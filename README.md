@@ -26,11 +26,52 @@ npm run dev                     # http://localhost:3000 (worker included)
 curl localhost:3000/api/health  # {"status":"ok","db":"ok","worker":"running"}
 ```
 
-Without an Entra app registration, sign in at http://localhost:3000/login/admin with `DVT_BREAKGLASS_USERNAME` and
-the initial password (you will set a new password and an authenticator app), then create a business unit in
-**Admin → Business units**. For Microsoft sign-in, fill `ENTRA_*` (`docs/entra-setup.md`).
-
 Optional SQL Server fixture: `docker compose --profile mssql up -d`.
+
+## First sign-in
+
+Every local install has its own app DB, so each teammate sets up their own admin account. Without an Entra app
+registration (the usual case on a laptop), you sign in with the **emergency admin** (break-glass) account, which is a
+System Admin and sees every business unit.
+
+1. **Have the values in `.env`** (the `sed` line in Quick start fills the password):
+   ```bash
+   grep -E '^DVT_BREAKGLASS_(USERNAME|INITIAL_PASSWORD|ENABLED)=' .env
+   ```
+   `DVT_BREAKGLASS_USERNAME` defaults to `breakglass`, the initial password must be at least 16 characters, and
+   `DVT_BREAKGLASS_ENABLED` must be `true`.
+2. **Start the app** (`npm run dev`). On first boot it creates the account from those values; the log says
+   `break-glass account created`. The account is created only once: changing `.env` later does not change it.
+3. **Open http://localhost:3000/login → Emergency admin sign-in** (or go straight to http://localhost:3000/login/admin)
+   and enter the username and the initial password.
+4. **Set a new password** (at least 16 characters). Keep it in your password manager; the initial one stops working.
+5. **Enroll an authenticator app** (Microsoft Authenticator, Google Authenticator, 1Password…): add the setup key
+   shown on screen as a time-based (TOTP) account, then enter the 6-digit code.
+6. You land on the start page. From now on sign-in is **username → password → 6-digit code**.
+
+Then:
+
+- **See data:** `npm run dvt:seed-demo` creates demo projects (pointing at the fixtures) in the **Default** business
+  unit. Run one from its project page.
+- **Your own projects:** create a business unit in **Admin → Business units**, or use **Default**.
+
+Good to know:
+
+- Emergency sessions last at most **1 hour**, and every sign-in is in the audit log with severity HIGH.
+- 5 wrong attempts in 15 minutes lock sign-in for 15 minutes.
+- **Lost the authenticator (local dev):** reset it, then sign in with your password and enroll again:
+  ```bash
+  docker compose exec app-db psql -U dvt -d dvt -c "DELETE FROM \"twoFactor\" WHERE \"userId\" = (SELECT id FROM \"user\" WHERE \"authType\" = 'LOCAL'); UPDATE \"user\" SET \"twoFactorEnabled\" = false WHERE \"authType\" = 'LOCAL';"
+  ```
+- **Forgot the password (local dev only, never on a shared server):** delete the account and restart `npm run dev`;
+  it is created again from `DVT_BREAKGLASS_INITIAL_PASSWORD` and you start again at step 3:
+  ```bash
+  docker compose exec app-db psql -U dvt -d dvt -c "DELETE FROM \"user\" WHERE \"authType\" = 'LOCAL';"
+  ```
+- **Microsoft sign-in** (shared or production installs): fill `ENTRA_*` and `DVT_BOOTSTRAP_SYSTEM_ADMIN_OID`
+  (`docs/entra-setup.md`). People must be assigned to the DVT app in Entra; after their first Microsoft sign-in they
+  see *No access yet* until a BU Owner/Admin adds them (**Members → Add member**, `docs/roles-and-permissions.md`).
+- Full details of the emergency account: `docs/break-glass.md`.
 
 ## Commands
 
