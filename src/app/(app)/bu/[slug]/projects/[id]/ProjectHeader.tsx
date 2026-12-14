@@ -199,7 +199,7 @@ function EditScheduleDialog({
   );
 }
 
-function DeleteDialog({ project, runCount, open, onOpenChange }: { project: Props['project']; runCount: number; open: boolean; onOpenChange: (o: boolean) => void }) {
+export function DeleteDialog({ project, runCount, open, onOpenChange }: { project: Pick<Props['project'], 'id' | 'name' | 'bu'>; runCount: number; open: boolean; onOpenChange: (o: boolean) => void }) {
   const router = useRouter();
   const [typed, setTyped] = useState('');
   const [deleting, setDeleting] = useState(false);

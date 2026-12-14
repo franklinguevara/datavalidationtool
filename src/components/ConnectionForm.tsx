@@ -35,6 +35,8 @@ interface Props {
   saved: SavedSecrets;
   /** Edit mode: tests use stored secrets for blank fields. */
   projectId?: string;
+  /** Edit mode for a workspace connection (MR §12.2): tests use its stored secrets; wins over projectId + role. */
+  connectionId?: string;
   /** BU an unsaved connection is tested for (P2 §4: checked against the actor). */
   buId?: string;
   lastTest: LastTest;
@@ -49,7 +51,7 @@ const ENGINES = ['POSTGRES', 'MYSQL', 'MSSQL', 'SNOWFLAKE', 'ORACLE'] as const;
  * §6.2): engine cards, fields that adapt instantly, inline validation on blur, Test connection with
  * a result panel.
  */
-export function ConnectionForm({ role, value: s, onChange, errors, showErrors, saved, projectId, buId, lastTest, onTested }: Props) {
+export function ConnectionForm({ role, value: s, onChange, errors, showErrors, saved, projectId, connectionId, buId, lastTest, onTested }: Props) {
   const id = useId();
   const [testing, setTesting] = useState(false);
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
@@ -85,7 +87,7 @@ export function ConnectionForm({ role, value: s, onChange, errors, showErrors, s
     setChangedSinceTest(false);
     try {
       const r = await api<TestResponse>('/api/connections/test', {
-        body: { connection: toConnectionPayload(s), ...(projectId ? { projectId, role } : { buId }) },
+        body: { connection: toConnectionPayload(s), ...(connectionId ? { connectionId } : projectId ? { projectId, role } : { buId }) },
       });
       onTested(
         r.ok

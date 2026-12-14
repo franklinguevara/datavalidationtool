@@ -48,7 +48,7 @@ const DEF: Record<StatusKey, { Icon: LucideIcon; tone: StatusTone; rank: number 
   OPEN: { Icon: CircleDashed, tone: 'skipped', rank: 3 },
   PASSED_WITH_EXCEPTIONS: { Icon: ShieldCheck, tone: 'accepted', rank: 4 },
   ACCEPTED: { Icon: ShieldCheck, tone: 'accepted', rank: 4 },
-  NOT_READY: { Icon: Clock, tone: 'error', rank: 1.5 },
+  NOT_READY: { Icon: Clock, tone: 'skipped', rank: 1.5 }, // §12.1: neutral, distinct from Couldn't run
   SKIPPED: { Icon: MinusCircle, tone: 'skipped', rank: 5 },
   PASS: { Icon: CheckCircle2, tone: 'pass', rank: 6 },
   PASSED: { Icon: CheckCircle2, tone: 'pass', rank: 6 },

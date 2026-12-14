@@ -64,10 +64,10 @@ Rough total: 9–10 working days for one developer with a single Claude Code ses
 **Checkpoint:** unit tests for every rule feature green; fixture run produces the expected tier counts.
 
 ## MR5 — UI (spec §12)
-- [ ] Tier tokens and status components (DESIGN_SPEC additions in §12.1).
-- [ ] Project workspace tabs: Monitors board, Connections (used-by, live slots, concurrency), Query sets (versions, diff), Rule sets (CodeMirror YAML editor with live validation, rule preview, dry run, versions), Rule suggestions (placeholder until MR6), Runs.
-- [ ] Monitor create/edit wizard (5 steps + review) and monitor detail page (Runs, Checks, Settings, Lineage).
-- [ ] Run report: verdict from tiers, tier filters, rule names, pattern chips, Set tier (single/bulk/same pattern) UI, Match report tab, window/freshness header.
+- [x] Tier tokens and status components (DESIGN_SPEC additions in §12.1).
+- [x] Project workspace tabs: Monitors board, Connections (used-by, live slots, concurrency), Query sets (versions, diff), Rule sets (CodeMirror YAML editor with live validation, rule preview, dry run, versions), Rule suggestions (placeholder until MR6), Runs.
+- [x] Monitor create/edit wizard (5 steps + review) and monitor detail page (Runs, Checks, Settings, Lineage).
+- [x] Run report: verdict from tiers, tier filters, rule names, pattern chips, Set tier (single/bulk/same pattern) UI, Match report tab, window/freshness header.
 
 **Checkpoint:** manual walkthrough of the E2E scenario in the browser; axe checks clean on new pages.
 

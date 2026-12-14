@@ -9,7 +9,8 @@ import { ServiceError } from '@/lib/projects/errors';
 import { parseRuleSet } from '@/lib/rules';
 import { describeSchedule, nextRunTimes, toCronExpressions, type ScheduleConfig } from '@/lib/schedule';
 import type { MonitorInput } from '@/lib/validation/monitor';
-import { monitorWindow, type ScheduleType, type WindowConfig, type WindowMode } from '@/lib/windows';
+import { monitorWindow, usesWindow, type ScheduleType, type WindowConfig, type WindowMode } from '@/lib/windows';
+import { readTierCounts as readStoredTierCounts } from '@/lib/runs/tier-counts';
 import { audit, type AuditCtx } from './audit';
 import type { MonitorScope, ProjectScope } from './scope';
 
@@ -311,4 +312,112 @@ export async function monitorNextRuns(monitorId: string, from = new Date()) {
       return { at, window };
     }),
   };
+}
+
+// ── Read helpers for the monitor UI (MR §12.2–12.4) ─────────────────────────
+
+/** Current tier totals per run (sum of its check results' current counts; Match is never counted). */
+export async function runTierTotals(runIds: string[]): Promise<Map<string, { expected: number; review: number; extreme: number }>> {
+  const out = new Map<string, { expected: number; review: number; extreme: number }>();
+  if (!runIds.length) return out;
+  const rows = await prisma.checkResult.findMany({ where: { runId: { in: runIds } }, select: { runId: true, tierCounts: true } });
+  for (const r of rows) {
+    const c = readStoredTierCounts(r.tierCounts);
+    const t = out.get(r.runId) ?? { expected: 0, review: 0, extreme: 0 };
+    if (c) {
+      t.expected += c.expected;
+      t.review += c.review;
+      t.extreme += c.extreme;
+    }
+    out.set(r.runId, t);
+  }
+  return out;
+}
+
+const BOARD_CONNECTION = { select: { id: true, name: true, label: true, engine: true } } as const;
+
+/** A monitor with everything the board, the detail page and the edit form show. Freshness SQL included: callers decide who sees it. */
+const MONITOR_FULL = {
+  ...MONITOR_SUMMARY,
+  projectId: true,
+  syncFromProject: true,
+  freshnessConfig: true,
+  sourceConnection: BOARD_CONNECTION,
+  targetConnection: BOARD_CONNECTION,
+  upstream: { select: { condition: true, upstream: { select: { id: true, name: true } } }, orderBy: { upstream: { name: 'asc' as const } } },
+  downstream: { select: { condition: true, downstream: { select: { id: true, name: true } } }, orderBy: { downstream: { name: 'asc' as const } } },
+  runs: {
+    where: { deletedAt: null },
+    orderBy: { startedAt: 'desc' as const },
+    take: 1,
+    select: { id: true, status: true, statusReason: true, startedAt: true, finishedAt: true, windowStart: true, windowEnd: true },
+  },
+} satisfies Prisma.MonitorSelect;
+
+export type MonitorView = Prisma.MonitorGetPayload<{ select: typeof MONITOR_FULL }> & {
+  lastRun: { id: string; status: string; statusReason: string | null; startedAt: Date; finishedAt: Date | null; windowStart: Date | null; windowEnd: Date | null } | null;
+  lastTiers: { expected: number; review: number; extreme: number } | null;
+  nextRun: Date | null;
+};
+
+function nextRunOf(m: { enabled: boolean; scheduleType: string; cronExpressions: string[]; timezone: string }, now: Date): Date | null {
+  if (!m.enabled || m.scheduleType === 'MANUAL' || !m.cronExpressions.length) return null;
+  try {
+    return nextRunTimes(m.cronExpressions, m.timezone, 1, now)[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function withRunFacts<T extends Prisma.MonitorGetPayload<{ select: typeof MONITOR_FULL }>>(rows: T[], now: Date): Promise<(T & Omit<MonitorView, keyof T>)[]> {
+  const tiers = await runTierTotals(rows.flatMap((m) => m.runs.map((r) => r.id)));
+  return rows.map((m) => {
+    const lastRun = m.runs[0] ?? null;
+    return { ...m, lastRun, lastTiers: lastRun ? (tiers.get(lastRun.id) ?? null) : null, nextRun: nextRunOf(m, now) };
+  });
+}
+
+/** Monitors board (§12.2): every monitor of the project with its last run, tier totals and next run. */
+export async function monitorBoard(projectId: string, now = new Date()): Promise<MonitorView[]> {
+  const rows = await prisma.monitor.findMany({ where: { projectId }, orderBy: { name: 'asc' }, select: MONITOR_FULL });
+  return withRunFacts(rows, now);
+}
+
+/** One monitor for the detail and edit pages (§12.4); null when it does not exist. */
+export async function monitorView(monitorId: string, now = new Date()): Promise<MonitorView | null> {
+  const m = await prisma.monitor.findUnique({ where: { id: monitorId }, select: MONITOR_FULL });
+  return m ? ((await withRunFacts([m], now))[0] ?? null) : null;
+}
+
+/** Run history with tier totals per run (§12.4 Runs tab). */
+export async function monitorRunsWithTiers(monitorId: string, page = 1, pageSize = 25) {
+  const r = await listMonitorRuns(monitorId, Math.max(1, page), pageSize);
+  const tiers = await runTierTotals(r.runs.map((x) => x.id));
+  return { ...r, runs: r.runs.map((x) => ({ ...x, tiers: tiers.get(x.id) ?? null })) };
+}
+
+/** The checks of the monitor's query set, with whether the monitor runs each (§12.4 Checks tab). No SQL. */
+export async function monitorChecks(monitorId: string) {
+  const m = await prisma.monitor.findUniqueOrThrow({
+    where: { id: monitorId },
+    select: { checkSelection: true, querySet: { select: { checks: { orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], select: { name: true, description: true, keyColumns: true, sourceSql: true, targetSql: true } } } } },
+  });
+  const selected = Array.isArray(m.checkSelection) ? new Set(m.checkSelection as string[]) : null;
+  return m.querySet.checks.map((c) => ({
+    name: c.name,
+    description: c.description,
+    keyColumns: c.keyColumns,
+    usesWindow: usesWindow(c.sourceSql) || usesWindow(c.targetSql),
+    selected: selected ? selected.has(c.name) : true,
+  }));
+}
+
+/** Other monitors of the project (upstream candidates for the wizard). */
+export function monitorPeers(projectId: string, excludeId: string | null) {
+  return prisma.monitor.findMany({ where: { projectId, ...(excludeId ? { id: { not: excludeId } } : {}) }, orderBy: { name: 'asc' }, select: { id: true, name: true } });
+}
+
+/** Project facts the monitor pages need (name and default time zone). Callers pass an authorized project id. */
+export function monitorProjectFacts(projectId: string) {
+  return prisma.project.findUniqueOrThrow({ where: { id: projectId }, select: { name: true, timezone: true, bu: { select: { name: true } } } });
 }

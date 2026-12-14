@@ -519,6 +519,8 @@ model Run {
   classificationVersion Int           @default(1)
   upstreamRunId         String?
   freshnessAttempts     Int           @default(0)
+  /// MR §12.5: when the freshness check passed ("Target data ready at 10:04"); null = no check or never ready.
+  freshnessReadyAt      DateTime?
   results               CheckResult[]
 
   @@index([projectId, startedAt])

@@ -229,11 +229,11 @@ test('a run recorded before the evidence trail and column order still opens (D-0
 
 // Last: it renames the target connection the earlier tests read.
 test('a connection is renamed without re-entering its password (test report 1650: F12)', async ({ browser, request }) => {
-  const page = await open(browser, projectUrl);
-  await page.getByRole('button', { name: 'Edit target database target postgresql' }).click();
+  const page = await open(browser, `${projectUrl}?tab=connections`);
+  await page.getByRole('button', { name: 'Edit target postgresql' }).click();
   const sheet = page.getByRole('dialog');
   await sheet.getByRole('textbox', { name: /^Label/ }).fill('Target PostgreSQL');
-  await sheet.getByRole('button', { name: 'Save changes' }).click();
+  await sheet.getByRole('button', { name: 'Save connection' }).click();
   await expect(sheet).toBeHidden();
   // The saved password was kept: the next run connects and finds the same differences.
   const run = await runAndWait(request, owner, projectId);

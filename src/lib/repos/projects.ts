@@ -753,3 +753,8 @@ export async function projectOverviewFacts(projectId: string) {
     runCount,
   };
 }
+
+/** The project's display time zone (callers pass an authorized project ID). */
+export async function projectTimezone(projectId: string): Promise<string> {
+  return (await prisma.project.findUnique({ where: { id: projectId }, select: { timezone: true } }))?.timezone ?? 'UTC';
+}

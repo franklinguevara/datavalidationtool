@@ -260,7 +260,7 @@ export function RuleSetEditor({ projectId, canEdit, timezone }: { projectId: str
   );
 }
 
-function IssueBlock({ kind, issues, onLine }: { kind: 'error' | 'warning'; issues: RuleIssue[]; onLine: (line: number) => void }) {
+export function IssueBlock({ kind, issues, onLine }: { kind: 'error' | 'warning'; issues: RuleIssue[]; onLine: (line: number) => void }) {
   if (!issues.length) return null;
   const Icon = kind === 'error' ? XCircle : AlertTriangle;
   return (
@@ -289,7 +289,7 @@ function IssueBlock({ kind, issues, onLine }: { kind: 'error' | 'warning'; issue
 }
 
 /** Rule list preview (§12.2): order, name, scope, condition, tier. Shows the last valid parse. */
-function RulePreview({ ruleSet }: { ruleSet: RuleSet | null }) {
+export function RulePreview({ ruleSet }: { ruleSet: RuleSet | null }) {
   const [last, setLast] = useState<RuleSet | null>(ruleSet);
   if (ruleSet && ruleSet !== last) setLast(ruleSet);
   const rs = ruleSet ?? last;

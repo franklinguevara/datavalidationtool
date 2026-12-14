@@ -378,7 +378,7 @@ export async function executeRun(runId: string): Promise<void> {
         projectLog.info({ attempts, next: next.toISOString(), detail: f.detail }, 'data not ready; freshness check retries later');
         return;
       }
-      await prisma.run.update({ where: { id: run.id }, data: { freshnessAttempts: attempts, statusReason: null } });
+      await prisma.run.update({ where: { id: run.id }, data: { freshnessAttempts: attempts, freshnessReadyAt: new Date(), statusReason: null } });
     }
 
     const opts = {

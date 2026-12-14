@@ -27,11 +27,13 @@ test.beforeAll(async ({ request }) => {
   runId = (await runAndWait(request, owner, projectId)).id;
 });
 
-test('the Rules tab shows the saved rule set to an Owner', async ({ browser }, info) => {
+test('the Rule sets tab lists the saved rule set and its editor shows the rules to an Owner', async ({ browser }, info) => {
   const page = await (await actAs(browser, owner)).newPage();
-  await page.goto(`/bu/${bu.slug}/projects/${projectId}?tab=rules`, { waitUntil: 'networkidle' });
+  await page.goto(`/bu/${bu.slug}/projects/${projectId}?tab=rule-sets`, { waitUntil: 'networkidle' });
+  await page.getByRole('tabpanel').getByRole('link').first().click();
+  await page.waitForURL(/\/rule-sets\//);
   await expect(page.getByText('Missing customer').first()).toBeVisible();
-  await expect(page.getByText(/Last saved by/)).toBeVisible();
+  await expect(page.getByText('No problems found')).toBeVisible();
   await page.screenshot({ path: info.outputPath('rules-tab.png'), fullPage: true });
 });
 
@@ -59,10 +61,10 @@ test('the run report shows tiers, tier counts and rule names; the tier filter na
   await expect(page.getByText('Missing customer').first()).toBeVisible();
 });
 
-test('a Report Reader sees tiers and rule names but not the Rules tab or the YAML', async ({ browser, request }, info) => {
+test('a Report Reader sees tiers and rule names but not the Rule sets tab or the YAML', async ({ browser, request }, info) => {
   const page = await (await actAs(browser, reader)).newPage();
   await page.goto(`/bu/${bu.slug}/projects/${projectId}`, { waitUntil: 'networkidle' });
-  await expect(page.getByRole('tab', { name: 'Rules' })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: /^Rule sets/ })).toHaveCount(0);
   await page.goto(`/bu/${bu.slug}/projects/${projectId}/runs/${runId}`, { waitUntil: 'networkidle' });
   await expect(page.getByText('transaction-rules').first()).toBeVisible();
   await page.screenshot({ path: info.outputPath('report-reader.png'), fullPage: true });

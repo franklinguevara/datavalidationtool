@@ -382,3 +382,15 @@ export async function listDeletedRuns() {
     project: r.project,
   }));
 }
+
+/**
+ * Monitor facts for the run report header (SPEC_MONITORS_AND_RULES §12.5): which monitor ran it, how many
+ * freshness attempts it took, and the rule set version and classification pass. Null for unknown runs.
+ */
+export async function runMonitorFacts(runId: string) {
+  const r = await prisma.run.findUnique({
+    where: { id: runId },
+    select: { freshnessAttempts: true, freshnessReadyAt: true, ruleSetVersion: true, classificationVersion: true, monitor: { select: { id: true, name: true } } },
+  });
+  return r ? { monitor: r.monitor, freshnessAttempts: r.freshnessAttempts, freshnessReadyAt: r.freshnessReadyAt, ruleSetVersion: r.ruleSetVersion, classificationVersion: r.classificationVersion } : null;
+}

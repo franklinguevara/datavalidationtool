@@ -2,7 +2,12 @@
 
 import { ChevronDown, Download, FileJson, Printer } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { t } from '@/i18n/en';
 
 /** Run report Export menu (§6.4): CSV of all stored defects, JSON report, print view. */
