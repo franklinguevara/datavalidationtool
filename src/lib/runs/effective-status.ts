@@ -1,32 +1,6 @@
 /**
- * P2 §5.2: effective statuses after defect acceptance, and acceptance-rule matching. Pure.
+ * P2 §5.2 acceptance-rule matching. Pure. (Statuses come from tiers: ./status.ts, D-122.)
  */
-
-export type RawCheckStatus = 'PASS' | 'FAIL' | 'ERROR';
-export type CheckStatus = RawCheckStatus | 'ACCEPTED';
-export type RunStatus = 'RUNNING' | 'PASSED' | 'FAILED' | 'ERROR' | 'SKIPPED' | 'PASSED_WITH_EXCEPTIONS' | 'NOT_READY';
-
-/**
- * A failing check becomes ACCEPTED only when it has defects, all of them were stored
- * (`defectCount == defectsStored`, i.e. not capped) and every stored defect is accepted.
- */
-export function effectiveCheckStatus(c: {
-  rawStatus: RawCheckStatus | CheckStatus;
-  defectCount: number;
-  defectsStored: number;
-  defectsAccepted: number;
-}): CheckStatus {
-  if (c.rawStatus !== 'FAIL') return c.rawStatus === 'ACCEPTED' ? 'FAIL' : c.rawStatus;
-  const fullyAccepted = c.defectCount > 0 && c.defectCount === c.defectsStored && c.defectsAccepted === c.defectsStored;
-  return fullyAccepted ? 'ACCEPTED' : 'FAIL';
-}
-
-/** A FAILED run whose checks are all PASS or ACCEPTED (at least one ACCEPTED) is PASSED_WITH_EXCEPTIONS. */
-export function effectiveRunStatus(rawStatus: RunStatus, checkStatuses: readonly CheckStatus[]): RunStatus {
-  if (rawStatus !== 'FAILED') return rawStatus;
-  const allOk = checkStatuses.length > 0 && checkStatuses.every((s) => s === 'PASS' || s === 'ACCEPTED');
-  return allOk && checkStatuses.includes('ACCEPTED') ? 'PASSED_WITH_EXCEPTIONS' : 'FAILED';
-}
 
 export interface RuleLike {
   id: string;

@@ -221,15 +221,15 @@ describe('projects API (SPEC §12)', () => {
 
     const runs = await (await listRunsRoute(get('http://dvt.test/api?page=1'), ctx({ id }))).json();
     expect(runs).toMatchObject({ page: 1, pageSize: 20, total: 1 });
-    expect(runs.runs[0]).toMatchObject({ id: runId, trigger: 'MANUAL', status: 'FAILED' });
+    expect(runs.runs[0]).toMatchObject({ id: runId, trigger: 'MANUAL', status: 'NEEDS_REVIEW' });
 
     const report = await (await getRunRoute(get(), ctx({ runId }))).json();
-    expect(report.status).toBe('FAILED');
+    expect(report.status).toBe('NEEDS_REVIEW');
     expect(JSON.stringify(report)).not.toContain(FIXTURES.sourcePg.password);
     const order = report.results.map((r: { status: string }) => r.status);
-    expect(order).toEqual([...order].sort((a: string, b: string) => ['ERROR', 'FAIL', 'PASS'].indexOf(a) - ['ERROR', 'FAIL', 'PASS'].indexOf(b)));
+    expect(order).toEqual([...order].sort((a: string, b: string) => ['ERROR', 'EXTREME', 'REVIEW', 'EXPECTED', 'PASS'].indexOf(a) - ['ERROR', 'EXTREME', 'REVIEW', 'EXPECTED', 'PASS'].indexOf(b)));
 
-    const failing = report.results.find((r: { status: string; defectCount: number }) => r.status === 'FAIL' && r.defectCount > 1);
+    const failing = report.results.find((r: { status: string; defectCount: number }) => r.status === 'REVIEW' && r.defectCount > 1);
     const url = (q: string) => `http://dvt.test/api?${q}`;
     const all = await (await defectsRoute(get(url('page=1')), ctx({ runId, checkResultId: failing.id }))).json();
     expect(all).toMatchObject({ page: 1, pageSize: 50, total: failing.defectsStored });

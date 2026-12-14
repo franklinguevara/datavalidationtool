@@ -39,7 +39,10 @@ const TONES: Record<StatusTone, Pick<StatusMeta, 'text' | 'bg' | 'solid'>> = {
 const DEF: Record<StatusKey, { Icon: LucideIcon; tone: StatusTone; rank: number }> = {
   FAIL: { Icon: XCircle, tone: 'fail', rank: 0 },
   FAILED: { Icon: XCircle, tone: 'fail', rank: 0 },
+  EXTREME: { Icon: XCircle, tone: 'fail', rank: 0 },
   NEEDS_REVIEW: { Icon: Eye, tone: 'review', rank: 0.5 },
+  REVIEW: { Icon: Eye, tone: 'review', rank: 0.5 },
+  EXPECTED: { Icon: ShieldCheck, tone: 'expected', rank: 4 },
   ERROR: { Icon: AlertTriangle, tone: 'error', rank: 1 },
   RUNNING: { Icon: Loader, tone: 'running', rank: 2 },
   OPEN: { Icon: CircleDashed, tone: 'skipped', rank: 3 },
@@ -60,11 +63,4 @@ export function statusMeta(status: string | null | undefined): StatusMeta {
 }
 
 /** Compare two statuses for "needs attention first" sorting (§6.1, §6.4). */
-/** The status a run shows: its tier status (A3) once classified, else the Phase 1 status. */
-export function runDisplayStatus(run: { status: string; tierStatus?: string | null }): string {
-  // RUNNING / ERROR / SKIPPED / NOT_READY say more than a tier status computed from the checks that did run.
-  if (run.tierStatus && !['RUNNING', 'ERROR', 'SKIPPED', 'NOT_READY'].includes(run.status)) return run.tierStatus;
-  return run.status;
-}
-
 export const byAttention = (a: string | null | undefined, b: string | null | undefined) => statusMeta(a).rank - statusMeta(b).rank;

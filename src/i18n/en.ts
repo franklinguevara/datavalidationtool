@@ -101,8 +101,11 @@ export const en = {
   status: {
     PASS: { label: 'Passed', description: 'Source and target match.' },
     PASSED: { label: 'Passed', description: 'Source and target match.' },
-    FAIL: { label: 'Failed', description: 'Differences found between source and target.' },
-    FAILED: { label: 'Failed', description: 'Differences found between source and target.' },
+    FAIL: { label: 'With differences', description: 'Differences found between source and target.' },
+    FAILED: { label: 'Failed', description: 'At least one difference is extreme: it blocks cutover until it is closed.' },
+    EXTREME: { label: 'Extreme', description: 'At least one difference is extreme: it blocks cutover until it is closed.' },
+    REVIEW: { label: 'Needs review', description: 'Some differences are not explained by a rule and need a person to review them.' },
+    EXPECTED: { label: 'Expected only', description: 'Every difference is explained by a rule or was accepted.' },
     ERROR: { label: "Couldn't run", description: "A query or connection failed, so we couldn't compare." },
     RUNNING: { label: 'Running', description: 'Validation in progress.' },
     SKIPPED: { label: 'Skipped', description: 'Not run because a previous run was still in progress.' },
@@ -111,7 +114,7 @@ export const en = {
     PASSED_WITH_EXCEPTIONS: { label: 'Passed with exceptions', description: 'Every difference is expected or accepted.' },
     OPEN: { label: 'Open', description: 'Not reviewed yet.' },
     NEEDS_REVIEW: { label: 'Needs review', description: 'Some differences are not explained by a rule and need a person to review them.' },
-    NOT_CLASSIFIED: { label: 'Not classified', description: 'Recorded before deviation rules, so its differences have no tier.' },
+    NOT_CLASSIFIED: { label: 'Not classified', description: 'This difference has no tier.' },
     NONE: { label: 'No runs yet', description: 'This project has not run yet.' },
   },
 

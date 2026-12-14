@@ -17,7 +17,7 @@ import { RunActions } from '@/components/RunActions';
 import { Breadcrumbs } from '@/components/shell/Breadcrumbs';
 import { ErrorState } from '@/components/states/ErrorState';
 import { TableSkeleton } from '@/components/states/Skeletons';
-import { byAttention, byTier, readTierCounts, runDisplayStatus, StatusBadge, StatusIcon, statusMeta, TierBadge, tierCountList, tierMeta } from '@/components/status';
+import { byAttention, byTier, readTierCounts, StatusBadge, StatusIcon, statusMeta, TierBadge, tierCountList, tierMeta } from '@/components/status';
 import { buttonVariants } from '@/components/ui/button';
 import { t } from '@/i18n/en';
 import { DEFECT_TYPES } from '@/lib/compare/types';
@@ -30,7 +30,7 @@ import { can } from '@/lib/authz/can';
 import { getRun, listDefects, type RunDetail } from '@/lib/repos/projects';
 import { authorize, runScope } from '@/lib/repos/scope';
 import type { SnapshotConnection } from '@/lib/runs/snapshot';
-import { addCounts, runTierStatus, worstTier, zeroCounts, type StoredTierCounts, type TierCounts } from '@/lib/rules/tiers';
+import { addCounts, worstTier, zeroCounts, type StoredTierCounts, type TierCounts } from '@/lib/rules/tiers';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: t.report.eyebrow };
@@ -45,7 +45,7 @@ const str = (v: string | string[] | undefined) => (typeof v === 'string' ? v : u
  * Tier fields (SPEC_MONITORS_AND_RULES §7.2, §11) as the report repo returns them once classification
  * lands; optional so runs recorded before rules (null) render exactly as before.
  */
-type Run = RunDetail & { tierStatus?: string | null; ruleSetName?: string | null };
+type Run = RunDetail & { ruleSetName?: string | null };
 type Result = RunDetail['results'][number] & { tierCounts?: unknown };
 type Initial = { type?: string; column?: string; q?: string; status?: string; tier?: string };
 
@@ -54,8 +54,9 @@ const countsOf = (r: Result): StoredTierCounts | null => readTierCounts(r.tierCo
 const checkTier = (r: Result) => (r.rawStatus === 'ERROR' ? null : worstTier(countsOf(r) ?? zeroCounts()));
 /** A check's worst tier as the rules classified it, before analyst acceptances (`tierCounts.raw`). */
 const rawCheckTier = (r: Result) => (r.rawStatus === 'ERROR' ? null : worstTier(countsOf(r)?.raw ?? zeroCounts()));
-/** The run's tier status from the rules alone (A3 over the raw counts). */
-const rawTierStatus = (run: Run) => runTierStatus((run.results as Result[]).map((r) => countsOf(r)?.raw ?? zeroCounts()));
+/** Every check that ran has tier counts (D-122); runs whose checks all failed to run have none. */
+const isClassified = (run: Run) => (run.results as Result[]).some((r) => countsOf(r) !== null);
+const TIER_RUN_STATUSES = new Set(['FAILED', 'NEEDS_REVIEW', 'PASSED_WITH_EXCEPTIONS', 'PASSED']);
 /** §12.5 failing order: Extreme → couldn't run → Review → Expected → Match. */
 const tierRank = (r: Result) => (r.rawStatus === 'ERROR' ? 0.5 : byTier(checkTier(r), 'EXTREME'));
 
@@ -70,7 +71,7 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
   if (scope.projectId !== id || scope.buSlug !== slug) notFound();
   const run: Run | null = await getRun(scope.runId);
   if (!run) notFound();
-  const classified = Boolean(run.tierStatus);
+  const classified = isClassified(run);
   const canExport = can(actor, 'report:export', scope);
   const tz = run.project.timezone;
   const print = str(sp.print) === '1' && canExport;
@@ -197,8 +198,8 @@ function runTierCounts(run: Run): TierCounts {
 }
 
 function verdictText(run: Run): { heading: string; summary: string } {
-  const shown = runDisplayStatus(run);
-  if (run.tierStatus && shown === run.tierStatus) {
+  const shown = run.status;
+  if (isClassified(run) && TIER_RUN_STATUSES.has(shown)) {
     // Classified (A3): the heading follows the tier status; the summary gives the tier counts.
     const c = runTierCounts(run);
     const total = run.checksTotal ?? run.results.length;
@@ -224,6 +225,7 @@ function verdictText(run: Run): { heading: string; summary: string } {
     case 'PASSED_WITH_EXCEPTIONS':
       return { heading: v.PASSED_WITH_EXCEPTIONS, summary: t.report.summary(run.defectsTotal ?? 0, accepted) };
     case 'FAILED':
+    case 'NEEDS_REVIEW':
       return { heading: v.FAILED(run.checksFailed ?? 0, total), summary: t.report.summary(run.defectsTotal ?? 0, accepted) };
     case 'ERROR':
       return { heading: v.ERROR(run.checksErrored || total, total), summary: t.report.summaryErrored };
@@ -249,8 +251,8 @@ const BORDER: Record<string, string> = {
 
 /** §6.4 verdict banner: big status, one-sentence outcome, run facts, sign-off, actions. */
 function VerdictBanner({ run, started, children }: { run: Run; started: string; children: React.ReactNode }) {
-  const shown = runDisplayStatus(run);
-  const classified = Boolean(run.tierStatus);
+  const shown = run.status;
+  const classified = isClassified(run);
   const m = statusMeta(shown);
   const tiers = classified ? runTierCounts(run) : null;
   /** Monitor time window (§2.4, §12.5); hidden for runs without one. */
@@ -269,8 +271,7 @@ function VerdictBanner({ run, started, children }: { run: Run; started: string; 
             <p className="text-sm font-medium text-muted-foreground">
               {t.report.title(run.project.name)} · <span className={m.text}>{m.label}</span>
               {/* Analyst acceptances move differences to Expected: say what the rules alone decided. */}
-              {classified && shown === run.tierStatus && rawTierStatus(run) !== shown ? <span> · {t.report.originally(statusMeta(rawTierStatus(run)).label)}</span> : null}
-              {!classified && run.rawStatus !== run.status ? <span> · {t.report.originally(statusMeta(run.rawStatus).label)}</span> : null}
+              {run.rawStatus !== run.status ? <span> · {t.report.originally(statusMeta(run.rawStatus).label)}</span> : null}
             </p>
             <h1 id="verdict" className="text-2xl font-semibold text-balance">
               {heading}
@@ -565,7 +566,7 @@ function CheckDetail({
   }
   return (
     <>
-      {result.status === 'ACCEPTED' ? (
+      {(result.defectsAccepted ?? 0) > 0 && result.defectsAccepted === result.defectCount ? (
         <p className="flex items-center gap-2 text-sm">
           <StatusIcon status="ACCEPTED" />
           {t.report.checkAccepted(result.defectsAccepted ?? 0)}
@@ -608,7 +609,7 @@ async function DefectsLoader(props: { runId: string; result: Result; canAccept: 
 }
 
 async function PrintDetails({ runId, results, evidenceOf }: { runId: string; results: Result[]; evidenceOf: Map<string, CheckEvidence> }) {
-  const details = await Promise.all(results.map(async (r) => ({ r, defects: r.rawStatus === 'FAIL' ? (await listDefects(runId, r.id, { pageSize: PRINT_DEFECTS })).defects : [] })));
+  const details = await Promise.all(results.map(async (r) => ({ r, defects: r.rawStatus !== 'PASS' && r.rawStatus !== 'ERROR' ? (await listDefects(runId, r.id, { pageSize: PRINT_DEFECTS })).defects : [] })));
   return (
     <>
       {details.map(({ r, defects }) => (

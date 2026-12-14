@@ -290,7 +290,7 @@ describe('chaining (MR §2.3)', () => {
 
     // Default compares the fixture tables: FAILED (19 differences).
     const defRun = await runAndExecute(defaultMonitorId);
-    expect((await getRun(defRun)).status).toBe('FAILED');
+    expect((await getRun(defRun)).status).toBe('NEEDS_REVIEW');
     expect(await prisma.run.count({ where: { monitorId: onFailure } })).toBe(0);
     const any = await prisma.run.findFirstOrThrow({ where: { monitorId: always, upstreamRunId: defRun } });
     expect(any.trigger).toBe('CHAINED');
@@ -444,7 +444,7 @@ describe.skipIf(!oracleUp)('MR3 checkpoint: the monitors demo', () => {
       const o = await getRun(chained.id);
       const od = await prisma.defect.findMany({ where: { checkResult: { runId: o.id } }, select: { type: true, key: true, column: true, sourceValue: true, targetValue: true } });
       // One real finding: both databases carry the duplicate id 10 from test report 1650.
-      expect(o, JSON.stringify(od)).toMatchObject({ trigger: 'CHAINED', status: 'FAILED', freshnessAttempts: 1 });
+      expect(o, JSON.stringify(od)).toMatchObject({ trigger: 'CHAINED', status: 'NEEDS_REVIEW', freshnessAttempts: 1 });
       expect(od).toEqual([expect.objectContaining({ type: 'DUPLICATE_KEY', key: { id: '10' } })]);
       expect(o.windowEnd?.toISOString()).toBe('2026-03-01T06:00:00.000Z');
 

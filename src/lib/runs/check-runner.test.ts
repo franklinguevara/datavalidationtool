@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DbConnector, QueryResult } from '@/lib/connectors/types';
 import { NO_WINDOW_MESSAGE, readOnlyViolation, runCheck } from './check-runner';
-import { runStatusFrom } from './status';
 import { checkEvidence, sha256 } from './evidence';
 import { buildSnapshot, type SnapshotCheck } from './snapshot';
 
@@ -122,15 +121,6 @@ describe('runCheck', () => {
     });
     expect(src.calls).toEqual([]);
     expect(readOnlyViolation('SELECT 1')).toBeNull();
-  });
-});
-
-describe('runStatusFrom', () => {
-  it('follows SPEC §8.1', () => {
-    expect(runStatusFrom({ passed: 3, failed: 0, errored: 0 })).toBe('PASSED');
-    expect(runStatusFrom({ passed: 1, failed: 1, errored: 0 })).toBe('FAILED');
-    expect(runStatusFrom({ passed: 1, failed: 1, errored: 1 })).toBe('ERROR');
-    expect(runStatusFrom({ passed: 0, failed: 0, errored: 0 })).toBe('ERROR');
   });
 });
 

@@ -1,38 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canonicalJson, effectiveCheckStatus, effectiveRunStatus, matchingRule, ruleMatches, type RuleLike } from './effective-status';
-
-describe('effectiveCheckStatus', () => {
-  const fail = { rawStatus: 'FAIL' as const, defectCount: 3, defectsStored: 3 };
-  it('keeps PASS and ERROR', () => {
-    expect(effectiveCheckStatus({ rawStatus: 'PASS', defectCount: 0, defectsStored: 0, defectsAccepted: 0 })).toBe('PASS');
-    expect(effectiveCheckStatus({ rawStatus: 'ERROR', defectCount: 0, defectsStored: 0, defectsAccepted: 0 })).toBe('ERROR');
-  });
-  it('is ACCEPTED only when every stored defect is accepted', () => {
-    expect(effectiveCheckStatus({ ...fail, defectsAccepted: 3 })).toBe('ACCEPTED');
-    expect(effectiveCheckStatus({ ...fail, defectsAccepted: 2 })).toBe('FAIL');
-    expect(effectiveCheckStatus({ ...fail, defectsAccepted: 0 })).toBe('FAIL');
-  });
-  it('stays FAIL when defects were capped, even if all stored ones are accepted', () => {
-    expect(effectiveCheckStatus({ rawStatus: 'FAIL', defectCount: 5000, defectsStored: 1000, defectsAccepted: 1000 })).toBe('FAIL');
-  });
-  it('stays FAIL for a failing check without stored defects', () => {
-    expect(effectiveCheckStatus({ rawStatus: 'FAIL', defectCount: 0, defectsStored: 0, defectsAccepted: 0 })).toBe('FAIL');
-  });
-});
-
-describe('effectiveRunStatus', () => {
-  it('is PASSED_WITH_EXCEPTIONS when every check passes or is accepted, at least one accepted', () => {
-    expect(effectiveRunStatus('FAILED', ['PASS', 'ACCEPTED'])).toBe('PASSED_WITH_EXCEPTIONS');
-    expect(effectiveRunStatus('FAILED', ['ACCEPTED'])).toBe('PASSED_WITH_EXCEPTIONS');
-  });
-  it('stays FAILED with any open failure', () => {
-    expect(effectiveRunStatus('FAILED', ['ACCEPTED', 'FAIL'])).toBe('FAILED');
-    expect(effectiveRunStatus('FAILED', [])).toBe('FAILED');
-  });
-  it('never changes other raw statuses', () => {
-    for (const s of ['PASSED', 'ERROR', 'RUNNING', 'SKIPPED'] as const) expect(effectiveRunStatus(s, ['ACCEPTED'])).toBe(s);
-  });
-});
+import { canonicalJson, matchingRule, ruleMatches, type RuleLike } from './effective-status';
 
 describe('acceptance rules', () => {
   const now = new Date('2026-12-08T12:00:00Z');

@@ -5,6 +5,7 @@ import type {
   CompareOutcome,
   Defect,
   DefectSummary,
+  MatchStats,
   DefectType,
   ResultSet,
 } from './types';
@@ -162,6 +163,7 @@ export function compareResults(source: ResultSet, target: ResultSet, o: CompareO
   };
 
   let mode: CompareMode;
+  const stats: MatchStats = { rowsCompared: 0, rowsIdentical: 0, rowsDifferent: 0, columns: [] };
 
   if (keys.length > 0) {
     mode = 'keyed';
@@ -190,6 +192,10 @@ export function compareResults(source: ResultSet, target: ResultSet, o: CompareO
 
     const sMap = index(s.rows, sKeyIdx);
     const tMap = index(t.rows, tKeyIdx);
+    const colStats = valueCols.map(([, si]) => ({ column: s.names[si], compared: 0, identical: 0 }));
+    stats.columns = colStats;
+    const keepKeys = o.matchedKeysLimit ?? 0;
+    if (keepKeys > 0) stats.matchedKeys = { keys: [], truncated: false };
 
     // One DUPLICATE_KEY per key duplicated on either side, with both sides' counts. Which of the rows
     // would be value-compared depends on row order, so a duplicated key is excluded from value
@@ -217,32 +223,57 @@ export function compareResults(source: ResultSet, target: ResultSet, o: CompareO
         continue;
       }
       if (duplicated.has(ks)) continue;
-      for (const [, si, ti] of valueCols) {
+      stats.rowsCompared++;
+      let identical = true;
+      valueCols.forEach(([, si, ti], c) => {
         const a = norm(se.row[si]);
         const b = norm(te.row[ti]);
-        if (!valuesEqual(a, b, tolerance)) {
-          sink.add('VALUE_MISMATCH', {
-            key: keyRecord(se.key),
-            column: s.names[si],
-            sourceValue: a.text,
-            targetValue: b.text,
-          });
+        colStats[c].compared++;
+        if (valuesEqual(a, b, tolerance)) {
+          colStats[c].identical++;
+          return;
+        }
+        identical = false;
+        sink.add('VALUE_MISMATCH', {
+          key: keyRecord(se.key),
+          column: s.names[si],
+          sourceValue: a.text,
+          targetValue: b.text,
+        });
+      });
+      if (identical) {
+        stats.rowsIdentical++;
+        const mk = stats.matchedKeys;
+        if (mk) {
+          if (mk.keys.length < keepKeys) mk.keys.push(keyRecord(se.key));
+          else mk.truncated = true;
         }
       }
     }
+    let onlyInTarget = 0;
     for (const [ks, te] of tMap) {
-      if (!sMap.has(ks)) sink.add('MISSING_IN_SOURCE', { key: keyRecord(te.key), row: rowRecord(t, te.row) });
+      if (sMap.has(ks)) continue;
+      onlyInTarget++;
+      sink.add('MISSING_IN_SOURCE', { key: keyRecord(te.key), row: rowRecord(t, te.row) });
     }
+    stats.rowsDifferent = sMap.size + onlyInTarget - stats.rowsIdentical;
   } else if (sourceRowCount === 1 && targetRowCount === 1) {
     // Single-row aggregate: column by column, tolerance applies.
     mode = 'single-row';
+    stats.rowsCompared = 1;
+    let identical = true;
     for (const [, si, ti] of shared) {
       const a = norm(s.rows[0][si]);
       const b = norm(t.rows[0][ti]);
-      if (!valuesEqual(a, b, tolerance)) {
+      const equal = valuesEqual(a, b, tolerance);
+      stats.columns.push({ column: s.names[si], compared: 1, identical: equal ? 1 : 0 });
+      if (!equal) {
+        identical = false;
         sink.add('VALUE_MISMATCH', { column: s.names[si], sourceValue: a.text, targetValue: b.text });
       }
     }
+    if (identical) stats.rowsIdentical = 1;
+    else stats.rowsDifferent = 1;
   } else {
     // Keyless multiset: hash of normalized values in sorted-column order.
     mode = 'keyless';
@@ -260,13 +291,21 @@ export function compareResults(source: ResultSet, target: ResultSet, o: CompareO
     };
     const sMap = count(s.rows, (c) => c[1]);
     const tMap = count(t.rows, (c) => c[2]);
+    stats.rowsCompared = Math.max(sourceRowCount, targetRowCount);
+    for (const [h, se] of sMap) stats.rowsIdentical += Math.min(se.count, tMap.get(h)?.count ?? 0);
     for (const [h, se] of sMap) {
       const surplus = se.count - (tMap.get(h)?.count ?? 0);
-      if (surplus > 0) sink.add('MISSING_IN_TARGET', { count: surplus, row: rowRecord(s, se.row) });
+      if (surplus > 0) {
+        stats.rowsDifferent += surplus;
+        sink.add('MISSING_IN_TARGET', { count: surplus, row: rowRecord(s, se.row) });
+      }
     }
     for (const [h, te] of tMap) {
       const surplus = te.count - (sMap.get(h)?.count ?? 0);
-      if (surplus > 0) sink.add('MISSING_IN_SOURCE', { count: surplus, row: rowRecord(t, te.row) });
+      if (surplus > 0) {
+        stats.rowsDifferent += surplus;
+        sink.add('MISSING_IN_SOURCE', { count: surplus, row: rowRecord(t, te.row) });
+      }
     }
   }
 
@@ -283,5 +322,6 @@ export function compareResults(source: ResultSet, target: ResultSet, o: CompareO
     defectCount: sink.total,
     defects: sink.defects,
     defectSummary: sink.summary,
+    stats,
   };
 }

@@ -64,6 +64,8 @@ export interface SnapshotMonitor {
   checksSubset: string[] | null;
   freshness: { sourceSql: string | null; targetSql: string | null; retryEveryMinutes: number; maxWaitMinutes: number } | null;
   upstreamRunId: string | null;
+  /** MR §7.3: the keys of identical rows are kept for this run. */
+  keepMatchedKeys?: boolean;
 }
 
 interface ProjectForSnapshot {

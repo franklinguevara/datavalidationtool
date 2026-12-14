@@ -100,7 +100,7 @@ export function RunActions({
             </label>
             <Textarea id="signoff-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={2000} />
           </div>
-          {status === 'FAILED' ? (
+          {status === 'FAILED' || status === 'NEEDS_REVIEW' ? (
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" className="mt-1" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />{a.confirmOpen}
             </label>
@@ -110,7 +110,7 @@ export function RunActions({
               {t.common.cancel}
             </Button>
             <Button
-              disabled={busy || note.trim().length < 3 || (status === 'FAILED' && !confirm)}
+              disabled={busy || note.trim().length < 3 || ((status === 'FAILED' || status === 'NEEDS_REVIEW') && !confirm)}
               onClick={() => act(() => api(`/api/runs/${runId}/sign-off`, { body: { note, confirmOpenDefects: confirm } }), a.signedOffToast)}
             >
               {a.signOff}

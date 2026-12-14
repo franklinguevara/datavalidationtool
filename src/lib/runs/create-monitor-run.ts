@@ -122,8 +122,15 @@ export async function createMonitorRun(monitorId: string, o: MonitorRunOptions):
     const freshness = (m.freshnessConfig as FreshnessConfig | null) ?? null;
     const snapshot: RunSnapshot = {
       project: { name: m.project.name, timezone: m.timezone },
-      source: snapshotConnection({ ...m.sourceConnection, label: m.sourceConnection.name ?? m.sourceConnection.label, sqlFileContent: null }),
-      target: snapshotConnection({ ...m.targetConnection, label: m.targetConnection.name ?? m.targetConnection.label, sqlFileContent: null }),
+      // The connection's display label (renamed in the form without touching its name), and the query set's
+      // file on each side as the checks file (no target file = the source file on both sides, SPEC §5).
+      source: snapshotConnection({ ...m.sourceConnection, sqlFileName: m.querySet.sourceFileName, sqlFileContent: m.querySet.sourceFile, sqlUploadedAt: m.querySet.updatedAt }),
+      target: snapshotConnection({
+        ...m.targetConnection,
+        sqlFileName: m.querySet.targetFile ? m.querySet.targetFileName : m.querySet.sourceFileName,
+        sqlFileContent: m.querySet.targetFile ?? m.querySet.sourceFile,
+        sqlUploadedAt: m.querySet.updatedAt,
+      }),
       checks: checks.map(snapshotCheck),
       limits: { maxRowsPerCheck: e.DVT_MAX_ROWS_PER_CHECK, maxDefectsStoredPerCheck: e.DVT_MAX_DEFECTS_STORED_PER_CHECK },
       window: window ? { start: window.start.toISOString(), end: window.end.toISOString() } : null,
@@ -139,6 +146,7 @@ export async function createMonitorRun(monitorId: string, o: MonitorRunOptions):
           ? { sourceSql: freshness.sourceSql ?? null, targetSql: freshness.targetSql ?? null, retryEveryMinutes: freshness.retryEveryMinutes, maxWaitMinutes: freshness.maxWaitMinutes }
           : null,
         upstreamRunId: o.upstream?.runId ?? null,
+        keepMatchedKeys: m.keepMatchedKeys,
       },
       querySet: {
         id: m.querySet.id,

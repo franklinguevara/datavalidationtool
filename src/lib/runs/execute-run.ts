@@ -1,5 +1,5 @@
 import 'server-only';
-import { effectiveCheckStatus, effectiveRunStatus, matchingRule } from './effective-status';
+import { matchingRule } from './effective-status';
 import { audit, SYSTEM_AUDIT } from '@/lib/repos/audit';
 import type { Prisma } from '@/generated/prisma/client';
 import { connectionFromRecord } from '@/lib/connections';
@@ -9,11 +9,11 @@ import { env } from '@/lib/env';
 import { logger } from '@/lib/logger';
 import { runCheck, type CheckOutcome, type Side } from './check-runner';
 import type { RunSnapshot, SnapshotCheck } from './snapshot';
-import { runStatusFrom } from './status';
-import { currentTierCounts, readTierCounts } from './tier-counts';
+import { checkCounters, checkStatusFromTiers, runStatusFromChecks, type TierCheckStatus } from './status';
+import { currentTierCounts } from './tier-counts';
 import { acquireSlot } from './connection-slots';
 import { snapshotWindow } from './window';
-import { parseRuleSet, runTierStatus, type RuleSet } from '@/lib/rules';
+import { parseRuleSet, type RuleSet } from '@/lib/rules';
 import { freshnessVerdict, nextFreshnessAttempt } from '@/lib/monitors/freshness';
 import { bindWindow, usesWindow, type Engine, type TimeWindow } from '@/lib/windows';
 import { enqueueRun } from '@/lib/jobs/enqueue';
@@ -55,10 +55,10 @@ function loadRules(projectId: string) {
 
 /**
  * Persists one check result and its (capped) defects immediately, so the report fills in live.
- * Defects matching an active acceptance rule are stored ACCEPTED with the rule's reason; the check's
- * effective status follows (P2 §5.2).
+ * Defects matching an active acceptance rule are stored ACCEPTED with the rule's reason and count as
+ * Expected; the check's status is its worst current tier, its raw status the worst tier as classified (D-122).
  */
-async function persistOutcome(runId: string, o: CheckOutcome, rules: readonly Rule[] = []): Promise<void> {
+async function persistOutcome(runId: string, o: CheckOutcome, rules: readonly Rule[] = [], ruleSetVersion: number | null = null): Promise<void> {
   const now = new Date();
   const ruleFor = o.defects.map((d) => (rules.length ? matchingRule(rules, o.checkName, d, now) : null));
   const defectsAccepted = ruleFor.filter(Boolean).length;
@@ -67,13 +67,14 @@ async function persistOutcome(runId: string, o: CheckOutcome, rules: readonly Ru
     o.status !== 'ERROR' && o.tierCounts
       ? currentTierCounts(o.tierCounts, o.defects.map((d, i) => ({ tier: d.tier ?? null, status: ruleFor[i] ? 'ACCEPTED' : 'OPEN' })))
       : null;
-  const status = effectiveCheckStatus({ rawStatus: o.status, defectCount: o.defectCount, defectsStored: o.defects.length, defectsAccepted });
+  const status = checkStatusFromTiers(tierCounts);
+  const rawStatus = checkStatusFromTiers(tierCounts?.raw ?? null);
   const cr = await prisma.checkResult.create({
     data: {
       runId,
       checkName: o.checkName,
       status,
-      rawStatus: o.status,
+      rawStatus,
       defectsAccepted,
       errorSide: o.errorSide,
       errorMessage: o.errorMessage,
@@ -87,9 +88,23 @@ async function persistOutcome(runId: string, o: CheckOutcome, rules: readonly Ru
       sourceColumns: o.sourceColumns ?? [],
       targetColumns: o.targetColumns ?? [],
       tierCounts: (tierCounts ?? undefined) as Prisma.InputJsonValue | undefined,
+      rowsCompared: o.rowsCompared ?? null,
+      rowsIdentical: o.rowsIdentical ?? null,
+      columnStats: (o.matchStats ?? undefined) as Prisma.InputJsonValue | undefined,
     },
     select: { id: true },
   });
+  if (o.matchedKeys && o.matchStats?.matchedKeys) {
+    const keyColumns = Object.keys(o.matchedKeys[0] ?? {});
+    await prisma.checkMatchedKeys.create({
+      data: {
+        checkResultId: cr.id,
+        keyColumns,
+        keys: o.matchedKeys.map((k) => keyColumns.map((c) => k[c] ?? null)),
+        truncated: o.matchStats.matchedKeys.truncated,
+      },
+    });
+  }
   for (let i = 0; i < o.defects.length; i += DEFECT_BATCH) {
     await prisma.defect.createMany({
       data: o.defects.slice(i, i + DEFECT_BATCH).map((d, j) => ({
@@ -106,15 +121,16 @@ async function persistOutcome(runId: string, o: CheckOutcome, rules: readonly Ru
         row: (d.row ?? undefined) as Prisma.InputJsonValue | undefined,
         tier: d.tier ?? null,
         ruleName: d.ruleName ?? null,
+        ruleSetVersion, // the version that classified it (also for unmatched_tier); null = no rule set
       })),
     });
   }
   await prisma.run.update({
     where: { id: runId },
     data: {
-      checksPassed: { increment: o.status === 'PASS' ? 1 : 0 },
-      checksFailed: { increment: o.status === 'FAIL' ? 1 : 0 },
-      checksErrored: { increment: o.status === 'ERROR' ? 1 : 0 },
+      checksPassed: { increment: checkCounters([rawStatus]).passed },
+      checksFailed: { increment: checkCounters([rawStatus]).failed },
+      checksErrored: { increment: checkCounters([rawStatus]).errored },
       defectsTotal: { increment: o.defectCount },
     },
   });
@@ -182,22 +198,15 @@ async function finalize(
 ): Promise<void> {
   const results = await prisma.checkResult.findMany({
     where: { runId },
-    select: { status: true, rawStatus: true, defectCount: true, tierCounts: true },
+    select: { status: true, rawStatus: true, defectCount: true },
   });
-  // Counters and the raw status come from what the checks found; the effective status applies acceptance rules.
-  const counts = {
-    passed: results.filter((r) => r.rawStatus === 'PASS').length,
-    failed: results.filter((r) => r.rawStatus === 'FAIL').length,
-    errored: results.filter((r) => r.rawStatus === 'ERROR').length,
-  };
+  // A3 (D-122): the raw status from the tiers as classified, the status from the current tiers
+  // (acceptance rules applied). A run that failed as a whole is ERROR.
+  const counts = checkCounters(results.map((r) => r.rawStatus as TierCheckStatus));
   const finishedAt = new Date();
-  const rawStatus = statusReason ? 'ERROR' : runStatusFrom(counts);
-  const status = effectiveRunStatus(rawStatus, results.map((r) => r.status));
+  const rawStatus = statusReason ? 'ERROR' : runStatusFromChecks(results.map((r) => r.rawStatus as TierCheckStatus));
+  const status = statusReason ? 'ERROR' : runStatusFromChecks(results.map((r) => r.status as TierCheckStatus));
   const defectsTotal = results.reduce((n, r) => n + r.defectCount, 0);
-  // A3 over the classified checks that ran (ERROR checks have no tiers). A run that failed as a whole,
-  // or where no check could be classified, stays "Not classified" (null) rather than a false PASSED.
-  const classified = results.filter((r) => r.rawStatus !== 'ERROR').map((r) => readTierCounts(r.tierCounts)).filter((c) => c !== null);
-  const tierStatus = statusReason || classified.length === 0 ? null : runTierStatus(classified);
   await prisma.$transaction(async (tx) => {
     await tx.run.update({
       where: { id: runId },
@@ -211,7 +220,6 @@ async function finalize(
         checksFailed: counts.failed,
         checksErrored: counts.errored,
         defectsTotal,
-        tierStatus,
         ruleSetName,
       },
     });
@@ -229,7 +237,6 @@ async function finalize(
         checksFailed: counts.failed,
         checksErrored: counts.errored,
         defectsTotal,
-        tierStatus,
       },
     });
   });
@@ -386,6 +393,7 @@ export async function executeRun(runId: string): Promise<void> {
       sourceEngine: srcRec.engine,
       targetEngine: tgtRec.engine,
       gate,
+      keepMatchedKeys: snapshot.monitor?.keepMatchedKeys ?? false,
     };
     // Checks run one after another; within a check, the source and target queries run in parallel.
     for (const check of checks) {
@@ -401,7 +409,7 @@ export async function executeRun(runId: string): Promise<void> {
         'check finished',
       );
       try {
-        await persistOutcome(run.id, outcome, rules);
+        await persistOutcome(run.id, outcome, rules, snapshot.ruleSet?.version ?? null);
       } catch (err) {
         projectLog.error({ checkName: check.name, err: msg(err) }, 'could not persist check result');
       }

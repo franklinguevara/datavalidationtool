@@ -165,13 +165,13 @@ describe('runs bind the previous interval of the schedule (fixtures/checks/windo
     const mar = await runAt(projects[name], new Date('2026-03-29T00:45:00Z'));
     expect((await getRun(mar))?.window).toEqual({ start: '2026-03-28T00:00:00.000Z', end: '2026-03-29T00:00:00.000Z' });
     const r = await result(mar, 'orders_in_window');
-    expect(r).toMatchObject({ status: 'FAIL', defectCount: 2 });
+    expect(r).toMatchObject({ status: 'REVIEW', defectCount: 2 });
     const byColumn = Object.fromEntries(r.defects.map((d) => [d.column, [d.sourceValue, d.targetValue]]));
     expect(byColumn.orders).toEqual(['1', '0']);
     expect(Number(byColumn.revenue![0])).toBe(33.33);
     expect(Number(byColumn.revenue![1])).toBe(0);
     // The check without placeholders runs exactly as before (10 vs 9 customers).
-    expect(await result(mar, 'customers_row_count')).toMatchObject({ status: 'FAIL', defectCount: 1 });
+    expect(await result(mar, 'customers_row_count')).toMatchObject({ status: 'REVIEW', defectCount: 1 });
   }, 120_000);
 
   it('a Chicago DAILY schedule: PG and MySQL both bind the Chicago calendar day and see the same orders', async () => {
@@ -189,7 +189,7 @@ describe('runs bind the previous interval of the schedule (fixtures/checks/windo
     expect((await getRun(runId))?.window).toBeNull();
     expect(await result(runId, 'orders_in_window')).toMatchObject({ status: 'ERROR', errorMessage: NO_WINDOW_MESSAGE });
     expect(NO_WINDOW_MESSAGE).toBe('This check uses {{window_start}}/{{window_end}}, but this run has no window (give the monitor a window or run it with a custom window)');
-    expect(await result(runId, 'customers_row_count')).toMatchObject({ status: 'FAIL', defectCount: 1 });
+    expect(await result(runId, 'customers_row_count')).toMatchObject({ status: 'REVIEW', defectCount: 1 });
     expect(await prisma.run.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'ERROR', checksErrored: 1 });
   }, 120_000);
 });

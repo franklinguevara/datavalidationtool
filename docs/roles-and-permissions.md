@@ -29,7 +29,11 @@ For BU Owners and Admins. SPEC_PHASE2 §1. The single source of truth in the cod
 | Create / edit / delete projects, connections, checks, schedules | ✅ | ✅ | ✅ | ✅ | — |
 | Test a connection | ✅ | ✅ | ✅ | ✅ | — |
 | Run now | ✅ | ✅ | ✅ | ✅ | — |
-| Read reports, export CSV/JSON, print | ✅ | ✅ | ✅ | ✅ | assigned |
+| See monitors (schedule, window, last run) | ✅ | ✅ | ✅ | ✅ | assigned, no SQL |
+| Create / edit / delete / run monitors | ✅ | ✅ | ✅ | ✅ | — |
+| Rule sets: read the YAML, create / edit / delete, dry run | ✅ | ✅ | ✅ | ✅ | — (sees tiers and rule names only) |
+| Apply current rules to a run (re-classify) | ✅ | ✅ | ✅ | ✅ | — |
+| Read reports and match statistics, export CSV/JSON, matched keys, print | ✅ | ✅ | ✅ | ✅ | assigned |
 | Comment on checks and defects | ✅ | ✅ | ✅ | ✅ | assigned |
 | Accept / un-accept defects, acceptance rules | ✅ | ✅ | ✅ | ✅ | — |
 | Sign off a run | ✅ | ✅ | ✅ | ✅ | — |
@@ -66,11 +70,18 @@ System Admin un-archives it.
 Reader). People who have never signed in appear as *Invited* until their first sign-in. They must also be assigned to
 the DVT application in Entra (`docs/entra-setup.md` §4), or Microsoft will not let them in.
 
-## Accepting differences
+## Statuses and accepting differences
+
+Every difference has a tier: **Expected** (explained by a rule or accepted), **Review** (not explained: the default
+when no rule applies) or **Extreme** (blocks cutover). A run is **Failed** when any difference is Extreme, **Needs
+review** when any is Review, **Passed with exceptions** when all are Expected, and **Passed** when there are none.
+**Couldn't run** means a query or connection failed; **Data not ready** means the monitor's freshness check never
+passed.
 
 A Maintainer can **accept** defects that are expected (for example a column renamed on purpose), with a reason of at
-least 10 characters. A check whose defects are all accepted shows **Accepted**; a run whose remaining problems are all
-accepted shows **Passed with exceptions** (the report also shows the original status). Ticking **Also accept in future
+least 10 characters. Accepted defects count as Expected, so a check whose defects are all accepted shows **Expected
+only**, and a run whose differences are all Expected shows **Passed with exceptions** (the report also shows the
+original status). Ticking **Also accept in future
 runs** creates an *acceptance rule* (project page → Accepted differences); rules apply to runs that start later and can
 be disabled, given an expiry date, or deleted. Every acceptance is in the audit log.
 

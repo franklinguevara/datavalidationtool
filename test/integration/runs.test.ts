@@ -13,6 +13,13 @@ import { sha256 } from '@/lib/runs/evidence';
 import type { RunSnapshot } from '@/lib/runs/snapshot';
 import { expectedChecks, readFixture } from './helpers';
 
+/** The answer keys record the comparison (SPEC §16): PASS/FAIL. Without a rule set a check with differences is REVIEW (A2, D-122). */
+const asComparison = (status: string) => {
+  if (status === 'EXPECTED' || status === 'EXTREME') throw new Error(`unexpected tier status ${status} without a rule set`);
+  return status === 'REVIEW' ? 'FAIL' : status;
+};
+const asTierRunStatus = (status: string) => (status === 'FAILED' ? 'NEEDS_REVIEW' : status);
+
 /** Phase 3 checkpoint: run pipeline persisted in the app DB matches fixtures/expected.json. */
 const PREFIX = 'itest-';
 let ids: Record<string, string>;
@@ -76,8 +83,9 @@ describe('executeRun persists results that match fixtures/expected.json', () => 
       where: { id: created.runId },
       include: { results: true },
     });
+    // No rule set: every difference is Review (A2, D-122), so the answer key's FAILED run needs review.
     expect(run).toMatchObject({
-      status: expected.runStatus,
+      status: asTierRunStatus(expected.runStatus),
       checksTotal: expected.checksTotal,
       checksPassed: expected.checksPassed,
       checksFailed: expected.checksFailed,
@@ -92,7 +100,7 @@ describe('executeRun persists results that match fixtures/expected.json', () => 
       run.results.map((r) => [
         r.checkName,
         {
-          status: r.status,
+          status: asComparison(r.status),
           sourceRowCount: r.sourceRowCount,
           targetRowCount: r.targetRowCount,
           defectCount: r.defectCount,
@@ -117,9 +125,9 @@ describe('executeRun on the test report 1650 demo matches its answer key', () =>
     if (created.status !== 'RUNNING') throw new Error(created.status);
     await executeRun(created.runId);
     const run = await prisma.run.findUniqueOrThrow({ where: { id: created.runId }, include: { results: true } });
-    expect(run).toMatchObject({ status: 'FAILED', checksTotal: 2, checksFailed: 2, defectsTotal: key.defectsTotal });
+    expect(run).toMatchObject({ status: 'NEEDS_REVIEW', checksTotal: 2, checksFailed: 2, defectsTotal: key.defectsTotal });
     const actual = Object.fromEntries(
-      run.results.map((r) => [r.checkName, { status: r.status, sourceRowCount: r.sourceRowCount, targetRowCount: r.targetRowCount, byType: r.defectSummary }]),
+      run.results.map((r) => [r.checkName, { status: asComparison(r.status), sourceRowCount: r.sourceRowCount, targetRowCount: r.targetRowCount, byType: r.defectSummary }]),
     );
     expect(actual).toEqual(
       Object.fromEntries(Object.entries(key.checks).map(([n, c]) => [n, { status: c.status, sourceRowCount: c.sourceRowCount, targetRowCount: c.targetRowCount, byType: c.byType }])),
@@ -289,7 +297,7 @@ describe('maintenance', () => {
         startedAt: new Date(Date.now() - 200 * 86_400_000),
         snapshot: {},
         results: {
-          create: { checkName: 'x', status: 'FAIL', rawStatus: 'FAIL', defects: { create: { type: 'VALUE_MISMATCH' } } },
+          create: { checkName: 'x', status: 'REVIEW', rawStatus: 'REVIEW', defects: { create: { type: 'VALUE_MISMATCH' } } },
         },
       },
     });
@@ -375,7 +383,7 @@ describe('pg-boss schedules and jobs', () => {
     await handleRunJob({ projectId: p.id, trigger: 'SCHEDULED' });
     const runs = await prisma.run.findMany({ where: { projectId: p.id } });
     expect(runs).toHaveLength(1);
-    expect(runs[0]).toMatchObject({ trigger: 'SCHEDULED', status: 'FAILED', defectsTotal: 19 });
+    expect(runs[0]).toMatchObject({ trigger: 'SCHEDULED', status: 'NEEDS_REVIEW', defectsTotal: 19 });
 
     const queued = await requestManualRun(p.id);
     expect(queued.status).toBe('QUEUED');
@@ -383,7 +391,7 @@ describe('pg-boss schedules and jobs', () => {
     await handleRunJob({ projectId: p.id, trigger: 'MANUAL', runId: queued.runId });
     expect(await prisma.run.findUniqueOrThrow({ where: { id: queued.runId } })).toMatchObject({
       trigger: 'MANUAL',
-      status: 'FAILED',
+      status: 'NEEDS_REVIEW',
     });
 
     // Invalid payloads and deleted projects are ignored without throwing.

@@ -109,7 +109,7 @@ export async function listMonitors(projectId: string) {
         where: { deletedAt: null },
         orderBy: { startedAt: 'desc' },
         take: 1,
-        select: { id: true, status: true, tierStatus: true, startedAt: true, finishedAt: true, windowStart: true, windowEnd: true },
+        select: { id: true, status: true, startedAt: true, finishedAt: true, windowStart: true, windowEnd: true },
       },
     },
   });
@@ -280,7 +280,7 @@ export async function listMonitorRuns(monitorId: string, page = 1, pageSize = 25
       skip: (page - 1) * pageSize,
       take: pageSize,
       select: {
-        id: true, trigger: true, status: true, tierStatus: true, statusReason: true, startedAt: true, finishedAt: true, durationMs: true,
+        id: true, trigger: true, status: true, rawStatus: true, statusReason: true, startedAt: true, finishedAt: true, durationMs: true,
         windowStart: true, windowEnd: true, checksTotal: true, checksPassed: true, checksFailed: true, checksErrored: true, defectsTotal: true,
         freshnessAttempts: true, upstreamRunId: true, querySetVersion: true, ruleSetVersion: true,
       },

@@ -9,7 +9,6 @@ import { RunProgress, RunsHistory } from '@/components/RunsHistory';
 import { Pager } from '@/components/RunsTable';
 import { Breadcrumbs } from '@/components/shell/Breadcrumbs';
 import { IssueList } from '@/components/SqlFilePicker';
-import { runDisplayStatus } from '@/components/status';
 import { t } from '@/i18n/en';
 import { formatDateTime, formatRelative } from '@/lib/format';
 import { guard, pageActor } from '@/lib/auth/page-guard';
@@ -73,7 +72,7 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
         snowflake={source?.engine === 'SNOWFLAKE' || target?.engine === 'SNOWFLAKE'}
         running={Boolean(project.runningRunId)}
         blockedReason={blockedReason}
-        latestStatus={facts.latest ? runDisplayStatus(facts.latest) : null}
+        latestStatus={facts.latest ? facts.latest.status : null}
         nextRun={project.enabled && project.nextRuns[0] ? formatRelative(project.nextRuns[0], now) : null}
         runCount={facts.runCount}
         canManage={can(actor, 'project:update', scope)}

@@ -4,9 +4,9 @@ import { can, type Actor } from '@/lib/authz/can';
 import { prisma } from '@/lib/db';
 import { env } from '@/lib/env';
 import { ServiceError } from '@/lib/projects/errors';
-import { canonicalJson, effectiveCheckStatus, effectiveRunStatus } from '@/lib/runs/effective-status';
+import { canonicalJson } from '@/lib/runs/effective-status';
+import { checkStatusFromTiers, OPEN_DIFFERENCE_RUN_STATUSES, runStatusFromChecks, type TierCheckStatus } from '@/lib/runs/status';
 import { currentTierCounts, readTierCounts } from '@/lib/runs/tier-counts';
-import { runTierStatus } from '@/lib/rules/tiers';
 import { COMMENT_EDIT_MINUTES } from '@/lib/validation/reports';
 import { audit, type AuditCtx } from './audit';
 import type { CheckResultScope, CommentScope, RunScope } from './scope';
@@ -25,34 +25,29 @@ async function assertFinished(tx: Tx, runId: string) {
 }
 
 /**
- * Effective statuses after acceptance changed (P2 §5.2): each touched check, then the run. For a
- * classified run (SPEC_MONITORS_AND_RULES §5) the check's current tier counts and the run's tier
- * status follow too: an accepted defect counts as Expected.
+ * Statuses after tiers changed (Phase 2 acceptance now, analyst decisions in MR6): each touched check's
+ * current tier counts (an accepted defect counts as Expected; D-105) and status, then the run's status
+ * (A3, D-122). Raw statuses never change. A run that failed as a whole (a status reason) stays ERROR.
  */
 export async function recomputeEffective(tx: Tx, runId: string, checkResultIds: readonly string[]): Promise<void> {
   for (const id of new Set(checkResultIds)) {
-    const cr = await tx.checkResult.findUniqueOrThrow({ where: { id }, select: { rawStatus: true, defectCount: true, defectsStored: true, tierCounts: true } });
+    const cr = await tx.checkResult.findUniqueOrThrow({ where: { id }, select: { rawStatus: true, tierCounts: true } });
     const defectsAccepted = await tx.defect.count({ where: { checkResultId: id, status: 'ACCEPTED' } });
     const stored = readTierCounts(cr.tierCounts);
-    let tierCounts: Prisma.InputJsonValue | undefined;
-    if (stored) {
-      const groups = await tx.defect.groupBy({ by: ['tier', 'status'], where: { checkResultId: id }, _count: { _all: true } });
-      tierCounts = currentTierCounts(stored.raw, groups.map((g) => ({ tier: g.tier, status: g.status, n: g._count._all }))) as unknown as Prisma.InputJsonValue;
+    if (!stored || cr.rawStatus === 'ERROR') {
+      await tx.checkResult.update({ where: { id }, data: { defectsAccepted } });
+      continue;
     }
-    await tx.checkResult.update({ where: { id }, data: { defectsAccepted, status: effectiveCheckStatus({ ...cr, defectsAccepted }), ...(tierCounts ? { tierCounts } : {}) } });
+    const groups = await tx.defect.groupBy({ by: ['tier', 'status'], where: { checkResultId: id }, _count: { _all: true } });
+    const tierCounts = currentTierCounts(stored.raw, groups.map((g) => ({ tier: g.tier, status: g.status, n: g._count._all })));
+    await tx.checkResult.update({
+      where: { id },
+      data: { defectsAccepted, status: checkStatusFromTiers(tierCounts), tierCounts: tierCounts as unknown as Prisma.InputJsonValue },
+    });
   }
-  const run = await tx.run.findUniqueOrThrow({
-    where: { id: runId },
-    select: { rawStatus: true, tierStatus: true, results: { select: { status: true, rawStatus: true, tierCounts: true } } },
-  });
-  const classified = run.results.filter((r) => r.rawStatus !== 'ERROR').map((r) => readTierCounts(r.tierCounts)).filter((c) => c !== null);
-  await tx.run.update({
-    where: { id: runId },
-    data: {
-      status: effectiveRunStatus(run.rawStatus, run.results.map((r) => r.status)),
-      ...(run.tierStatus !== null && classified.length ? { tierStatus: runTierStatus(classified) } : {}),
-    },
-  });
+  const run = await tx.run.findUniqueOrThrow({ where: { id: runId }, select: { status: true, statusReason: true, results: { select: { status: true } } } });
+  if (run.statusReason || run.status === 'ERROR') return;
+  await tx.run.update({ where: { id: runId }, data: { status: runStatusFromChecks(run.results.map((r) => r.status as TierCheckStatus)) } });
 }
 
 /** The selected defects, all within this run (never trust IDs from the client to belong to it). */
@@ -311,7 +306,7 @@ export async function deleteComment(scope: CommentScope, by: AuditCtx) {
 
 // ── Sign-off ────────────────────────────────────────────────────────────────
 
-/** One active sign-off per run; a FAILED run needs "I confirm the open defects are understood" (P2 §5.2). */
+/** One active sign-off per run; a run with open differences (FAILED, NEEDS_REVIEW) needs "I confirm the open defects are understood" (P2 §5.2). */
 export async function signOffRun(scope: RunScope, note: string, confirmOpenDefects: boolean, by: AuditCtx) {
   const userId = actorId(by);
   if (!userId) throw new ServiceError(403, 'FORBIDDEN', 'Only people can sign off');
@@ -319,7 +314,7 @@ export async function signOffRun(scope: RunScope, note: string, confirmOpenDefec
     const run = await tx.run.findUniqueOrThrow({ where: { id: scope.runId }, select: { status: true, signOff: true } });
     if (run.status === 'RUNNING') throw new ServiceError(409, 'RUN_IN_PROGRESS', 'Wait for the run to finish');
     if (run.signOff && !run.signOff.revokedAt) throw new ServiceError(409, 'ALREADY_SIGNED_OFF', 'This run is already signed off');
-    if (run.status === 'FAILED' && !confirmOpenDefects) throw new ServiceError(400, 'CONFIRM_REQUIRED', 'Confirm that the open defects are understood');
+    if (OPEN_DIFFERENCE_RUN_STATUSES.includes(run.status) && !confirmOpenDefects) throw new ServiceError(400, 'CONFIRM_REQUIRED', 'Confirm that the open defects are understood');
     const data = { signedById: userId, note, signedAt: new Date(), revokedAt: null, revokedById: null };
     await tx.runSignOff.upsert({ where: { runId: scope.runId }, update: data, create: { runId: scope.runId, ...data } });
     await audit(tx, { ...by, action: 'run.signedOff', buId: scope.buId, target: { type: 'run', id: scope.runId, label: scope.projectName }, details: { status: run.status, note } });

@@ -573,7 +573,6 @@ export async function listRuns(projectId: string, page = 1) {
         checksErrored: true,
         defectsTotal: true,
         rawStatus: true,
-        tierStatus: true,
         ruleSetName: true,
         signOff: { select: { revokedAt: true } },
       },
@@ -593,7 +592,8 @@ export async function listRuns(projectId: string, page = 1) {
 }
 export type RunListItem = Awaited<ReturnType<typeof listRuns>>['runs'][number];
 
-const STATUS_ORDER = { ERROR: 0, FAIL: 1, ACCEPTED: 2, PASS: 3 } as const;
+/** Report order: worst first (D-122). */
+const STATUS_ORDER = { ERROR: 0, EXTREME: 1, REVIEW: 2, EXPECTED: 3, PASS: 4 } as const;
 
 /** A run report; soft-deleted runs are not returned (P2 §5.3). */
 export async function getRun(runId: string) {
@@ -626,8 +626,6 @@ export async function getRun(runId: string) {
     checksFailed: run.checksFailed,
     checksErrored: run.checksErrored,
     defectsTotal: run.defectsTotal,
-    /** SPEC_MONITORS_AND_RULES A3; null = not classified (runs before the rules demo, or a failed run). */
-    tierStatus: run.tierStatus,
     /** The rule set's `name` when the run used one. */
     ruleSetName: run.ruleSetName,
     snapshot: run.snapshot as unknown as import('@/lib/runs/snapshot').RunSnapshot,
@@ -743,13 +741,13 @@ export async function projectOverviewFacts(projectId: string) {
     prisma.run.findFirst({
       where: { projectId, deletedAt: null },
       orderBy: { startedAt: 'desc' },
-      select: { id: true, status: true, tierStatus: true, checksTotal: true, checksPassed: true, checksFailed: true, checksErrored: true },
+      select: { id: true, status: true, checksTotal: true, checksPassed: true, checksFailed: true, checksErrored: true },
     }),
     prisma.run.count({ where: { projectId, deletedAt: null } }),
   ]);
   return {
     latest: latest
-      ? { id: latest.id, status: latest.status as string, tierStatus: latest.tierStatus, total: latest.checksTotal ?? 0, done: (latest.checksPassed ?? 0) + (latest.checksFailed ?? 0) + (latest.checksErrored ?? 0) }
+      ? { id: latest.id, status: latest.status as string, total: latest.checksTotal ?? 0, done: (latest.checksPassed ?? 0) + (latest.checksFailed ?? 0) + (latest.checksErrored ?? 0) }
       : null,
     runCount,
   };

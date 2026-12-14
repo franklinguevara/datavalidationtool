@@ -19,7 +19,7 @@ test.beforeAll(async ({ request }) => {
   owner = await userIdByOid(PEOPLE.owner.oid);
   ledger = await createProject(request, owner, bu.id, 'Ledger');
   payroll = await createProject(request, owner, bu.id, 'Payroll', ['customers_row_count']);
-  expect((await runAndWait(request, owner, ledger)).status).toBe('FAILED');
+  expect((await runAndWait(request, owner, ledger)).status).toBe('NEEDS_REVIEW');
 });
 
 test('Owner adds a Maintainer and a Reader; the Reader sees only their project, can comment and export, cannot accept or run', async ({ browser, request }) => {
@@ -84,7 +84,7 @@ test('Maintainer accepts all defects with a rule: the run passes with exceptions
   const maintainer = await userIdByOid(PEOPLE.maintainer.oid);
   const revenue = await createProject(request, maintainer, bu.id, 'Revenue', ['revenue_total']);
   const first = await runAndWait(request, maintainer, revenue);
-  expect(first.status).toBe('FAILED');
+  expect(first.status).toBe('NEEDS_REVIEW');
 
   const ctx = await actAs(browser, maintainer);
   const page = await ctx.newPage();

@@ -55,11 +55,11 @@ Rough total: 9–10 working days for one developer with a single Claude Code ses
 **Checkpoint:** demo project with 3 monitors (hourly windowed, end-of-day, chained Oracle) runs on a fast test cron; freshness and chaining integration tests green.
 
 ## MR4 — Rules engine and classification (spec §5–7)
-- [ ] `src/lib/rules/`: YAML parse (zod schema), validation + warnings (shadowing, order), transform library, evaluation (first match), numeric conditions with `decimal.js`.
-- [ ] Classification hook after `compare()`; per-tier defect capping (Extreme first); `ruleName`, `ruleSetVersion` on defects.
-- [ ] Tier counts, column stats, matched keys (optional); statuses per A3 with `rawStatus`.
-- [ ] Dry run and "apply current rules to this run".
-- [ ] `examples/transaction-rules.yaml` used in integration tests; `fixtures/expected-tiers.json`.
+- [x] `src/lib/rules/`: YAML parse (zod schema), validation + warnings (shadowing, order), transform library, evaluation (first match), numeric conditions with `decimal.js`.
+- [x] Classification hook after `compare()`; per-tier defect capping (Extreme first); `ruleName`, `ruleSetVersion` on defects.
+- [x] Tier counts, column stats, matched keys (optional); statuses per A3 with `rawStatus`.
+- [x] Dry run and "apply current rules to this run".
+- [x] `examples/transaction-rules.yaml` used in integration tests; `fixtures/expected-tiers.json`.
 
 **Checkpoint:** unit tests for every rule feature green; fixture run produces the expected tier counts.
 

@@ -122,7 +122,7 @@ describe('a run with the rule set (fixtures/expected-tiers.json)', () => {
 
   it('stores tier counts per check, the run tier status and the rule set name', async () => {
     const run = await prisma.run.findUniqueOrThrow({ where: { id: runId }, include: { results: true } });
-    expect(run).toMatchObject({ status: 'FAILED', tierStatus: expected.tierStatus, ruleSetName: expected.ruleSetName, defectsTotal: 19 });
+    expect(run).toMatchObject({ status: expected.runStatus, rawStatus: expected.runStatus, ruleSetName: expected.ruleSetName, defectsTotal: 19 });
     for (const [name, want] of Object.entries<{ tierCounts: Record<string, number> }>(expected.checks)) {
       const r = run.results.find((x) => x.checkName === name)!;
       expect(r.tierCounts, name).toEqual({ ...want.tierCounts, raw: want.tierCounts });
@@ -144,7 +144,7 @@ describe('a run with the rule set (fixtures/expected-tiers.json)', () => {
 
   it('exposes tiers to the report and filters defects by effective tier', async () => {
     const report = await getRun(runId);
-    expect(report).toMatchObject({ tierStatus: 'FAILED', ruleSetName: 'transaction-rules' });
+    expect(report).toMatchObject({ status: 'FAILED', ruleSetName: 'transaction-rules' });
     const cr = await checkResult(runId, 'customers_full_compare');
     const url = (q: string) => `http://dvt.test/api/runs/${runId}/checks/${cr.id}/defects${q}`;
     // Report Readers see tiers and rule names (report:read).
@@ -171,24 +171,24 @@ describe('a run with the rule set (fixtures/expected-tiers.json)', () => {
     expect(csv).toContain(',EXPECTED,Balance within tolerance');
   });
 
-  it('accepting a defect moves it to Expected and recomputes counts and the run tier status', async () => {
+  it('accepting a defect moves it to Expected and recomputes counts and the run status', async () => {
     const cr = await checkResult(runId, 'orders_by_month');
     const res = await acceptRoute(call(maintainer, { checkResultId: cr.id, type: 'VALUE_MISMATCH', reason: 'March order 12 is migrated in wave 2' }), ctx({ runId }));
     expect(res.status, await res.clone().text()).toBe(200);
     const raw = expected.checks.orders_by_month.tierCounts;
     expect((await checkResult(runId, 'orders_by_month')).tierCounts).toEqual({ expected: 2, review: 0, extreme: 0, raw });
-    expect((await prisma.run.findUniqueOrThrow({ where: { id: runId } })).tierStatus).toBe('FAILED'); // other Extremes remain
+    expect((await prisma.run.findUniqueOrThrow({ where: { id: runId } })).status).toBe('FAILED'); // other Extremes remain
 
     // Accept every remaining Extreme and Review: the run becomes "Passed with exceptions".
     const open = await prisma.defect.findMany({ where: { checkResult: { runId }, status: 'OPEN', tier: { in: ['EXTREME', 'REVIEW'] } }, select: { id: true } });
     const all = await acceptRoute(call(maintainer, { defectIds: open.map((d) => d.id), reason: 'Demo: accepted for the walkthrough' }), ctx({ runId }));
     expect(all.status).toBe(200);
-    expect((await prisma.run.findUniqueOrThrow({ where: { id: runId } })).tierStatus).toBe('PASSED_WITH_EXCEPTIONS');
+    expect((await prisma.run.findUniqueOrThrow({ where: { id: runId } })).status).toBe('PASSED_WITH_EXCEPTIONS');
 
     const un = await unacceptRoute(call(maintainer, { checkResultId: cr.id, type: 'VALUE_MISMATCH' }), ctx({ runId }));
     expect(un.status).toBe(200);
     expect((await checkResult(runId, 'orders_by_month')).tierCounts).toEqual({ ...raw, raw });
-    expect((await prisma.run.findUniqueOrThrow({ where: { id: runId } })).tierStatus).toBe('FAILED');
+    expect((await prisma.run.findUniqueOrThrow({ where: { id: runId } })).status).toBe('FAILED');
   });
 
   it('removing the rule set (empty YAML) is audited; the next run is all Review (A2)', async () => {
@@ -198,7 +198,7 @@ describe('a run with the rule set (fixtures/expected-tiers.json)', () => {
     expect(await prisma.auditEvent.count({ where: { action: 'ruleSet.deleted', targetId: projectId } })).toBe(1);
     const next = await freshRun();
     const run = await prisma.run.findUniqueOrThrow({ where: { id: next } });
-    expect(run).toMatchObject({ tierStatus: 'NEEDS_REVIEW', ruleSetName: null });
+    expect(run).toMatchObject({ status: 'NEEDS_REVIEW', ruleSetName: null });
     const defects = await prisma.defect.findMany({ where: { checkResult: { runId: next } }, select: { tier: true, ruleName: true } });
     expect(defects.length).toBe(19);
     expect(defects.every((d) => d.tier === 'REVIEW' && d.ruleName === null)).toBe(true);

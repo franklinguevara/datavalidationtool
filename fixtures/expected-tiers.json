@@ -1,7 +1,7 @@
 {
   "$comment": "Tiers of a run of fixtures/checks/source_checks.sql against the fixture target with examples/transaction-rules.yaml as the project's rule set (SPEC_MONITORS_AND_RULES §5, §6.3). Defects as in fixtures/expected.json; ruleName null = no rule applied (unmatched_tier: review).",
   "ruleSetName": "transaction-rules",
-  "tierStatus": "FAILED",
+  "runStatus": "FAILED",
   "totals": { "expected": 5, "review": 9, "extreme": 5 },
   "checks": {
     "customers_row_count": {

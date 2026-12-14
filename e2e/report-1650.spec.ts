@@ -44,7 +44,7 @@ test.beforeAll(async ({ request }) => {
   projectId = project.id;
   projectUrl = `/bu/${bu.slug}/projects/${project.id}`;
   const run = await runAndWait(request, owner, project.id);
-  expect(run.status).toBe('FAILED');
+  expect(run.status).toBe('NEEDS_REVIEW'); // no rule set: every difference is Review (D-122)
   const [full] = await sql<{ id: string }>(`SELECT id FROM "CheckResult" WHERE "runId" = $1 AND "checkName" = 'customers_full_compare'`, [run.id]);
   report = `/bu/${bu.slug}/projects/${project.id}/runs/${run.id}?check=${full.id}`;
 });
@@ -222,13 +222,8 @@ test('a run recorded before the evidence trail and column order still opens (D-0
   await expect(page.getByRole('region', { name: 'Appendix: checks as run' })).toBeVisible();
   await expect(page.getByText(/something went wrong/i)).toHaveCount(0);
 
-  // A run recorded before deviation rules (no tier status) keeps the Phase 1 verdict and counts.
-  await sql(`UPDATE "Run" SET "tierStatus" = NULL WHERE id = $1`, [run.id]);
-  await page.goto(`${projectUrl}/runs/${run.id}?check=${full.id}`, { waitUntil: 'networkidle' });
-  await expect(page.getByRole('heading', { level: 1, name: '2 of 2 checks found differences' })).toBeVisible();
-  await expect(page.getByText('14 defects, 0 accepted')).toBeVisible();
-  await expect(page.getByText('Not classified').first()).toBeVisible();
-  await expect(page.getByRole('group', { name: 'Tier' })).toHaveCount(0);
+  // Runs recorded before deviation rules were classified by the D-122 migration (every difference Review),
+  // so there is no unclassified run left to show.
   expect(errors).toEqual([]);
 });
 
@@ -242,7 +237,7 @@ test('a connection is renamed without re-entering its password (test report 1650
   await expect(sheet).toBeHidden();
   // The saved password was kept: the next run connects and finds the same differences.
   const run = await runAndWait(request, owner, projectId);
-  expect(run.status).toBe('FAILED');
+  expect(run.status).toBe('NEEDS_REVIEW'); // no rule set: every difference is Review (D-122)
   await page.goto(`${projectUrl}/runs/${run.id}`, { waitUntil: 'networkidle' });
   await expect(page.getByText('Target PostgreSQL', { exact: true })).toBeVisible();
   await expect(page.getByText('14 to review across 2 checks.')).toBeVisible();
