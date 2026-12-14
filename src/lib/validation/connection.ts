@@ -78,6 +78,8 @@ export const connectionInputSchema = z
 export type ConnectionInput = z.infer<typeof connectionInputSchema>;
 
 export const testConnectionRequestSchema = z.object({
+  /** A saved workspace connection (MR §12.2): blank secrets are taken from it. */
+  connectionId: z.string().min(1).max(64).optional(),
   /** When testing a saved connection, blank secrets are taken from it. */
   projectId: z.string().min(1).max(64).optional(),
   role: z.enum(DB_ROLES).optional(),
@@ -85,3 +87,15 @@ export const testConnectionRequestSchema = z.object({
   buId: z.string().min(1).max(64).optional(),
   connection: connectionInputSchema,
 });
+
+/** `POST /api/projects/:id/connections`, `PUT /api/connections/:id` (MR §1, §3, §12.2). Blank secrets on update keep the stored ones. */
+export const workspaceConnectionSchema = z
+  .object({
+    name: z.string().trim().min(1, 'Name is required').max(100),
+    /** MR §3: 1–3, capped by DVT_MAX_CONNECTION_CONCURRENCY. */
+    maxConcurrentQueries: z.coerce.number().int().min(1).max(3).default(3),
+    connection: connectionInputSchema,
+    lastTest: z.object({ ok: z.boolean(), message: z.string().max(500) }).nullish(),
+  })
+  .strict();
+export type WorkspaceConnectionInput = z.infer<typeof workspaceConnectionSchema>;

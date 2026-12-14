@@ -90,6 +90,8 @@ describe('connection form state', () => {
       lastTestedAt: null,
       lastTestOk: null,
       lastTestMessage: null,
+      name: 'Target',
+      maxConcurrentQueries: 3,
     } satisfies ConnectionDto;
     const s = stateFromDto(dto);
     expect(s).toMatchObject({ engine: 'MYSQL', port: '3306', sshHost: 'bastion', sshPort: '2222', queryTimeoutSec: '120', password: '', sshPrivateKey: '' });

@@ -3,8 +3,13 @@ import type { DbRole } from '@/generated/prisma/client';
 /** A connection as sent to the browser: no secrets, only `has*` flags (SPEC §9.2). */
 export interface ConnectionDto {
   id: string;
-  role: DbRole;
+  /** SOURCE/TARGET for the project form's two connections; null for workspace connections (D-121). */
+  role: DbRole | null;
+  /** Unique in the project (workspace identity); null only before the monitors migration. */
+  name: string | null;
   label: string;
+  /** MR §3: at most this many DVT queries at once (1–3). */
+  maxConcurrentQueries: number;
   engine: 'POSTGRES' | 'MYSQL' | 'MSSQL' | 'SNOWFLAKE' | 'ORACLE';
   connectionType: 'DIRECT' | 'SSH_TUNNEL';
   host: string | null;
@@ -44,7 +49,9 @@ export interface ConnectionDto {
 
 interface ConnectionRow {
   id: string;
-  role: DbRole;
+  role: DbRole | null;
+  name?: string | null;
+  maxConcurrentQueries?: number;
   label: string;
   engine: ConnectionDto['engine'];
   connectionType: ConnectionDto['connectionType'];
@@ -85,7 +92,9 @@ export function toConnectionDto(c: ConnectionRow): ConnectionDto {
   return {
     id: c.id,
     role: c.role,
+    name: c.name ?? null,
     label: c.label,
+    maxConcurrentQueries: c.maxConcurrentQueries ?? 3,
     engine: c.engine,
     connectionType: c.connectionType,
     host: c.host,

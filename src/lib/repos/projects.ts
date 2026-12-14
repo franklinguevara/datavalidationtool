@@ -20,7 +20,7 @@ import { notFound, ServiceError } from '@/lib/projects/errors';
 import { pairStoredFiles, type StoredPairing } from '@/lib/projects/pairing';
 
 type Role = 'SOURCE' | 'TARGET';
-type LastTest = { ok: boolean; message: string } | null | undefined;
+export type LastTest = { ok: boolean; message: string } | null | undefined;
 
 const blank = (v: string | null | undefined) => v === undefined || v === null || v === '';
 
@@ -31,7 +31,7 @@ function secretField(applies: boolean, provided: string | null | undefined, exis
   return existing ?? null;
 }
 
-type ExistingSecrets = Partial<
+export type ExistingSecrets = Partial<
   Record<
     | 'passwordEnc'
     | 'privateKeyEnc'
@@ -46,12 +46,13 @@ type ExistingSecrets = Partial<
 >;
 
 /** Connection fields for Prisma (never stores plaintext secrets). */
-function connectionData(input: ConnectionInput, role: Role, lastTest: LastTest, existing: ExistingSecrets = {}) {
+/** `role` null = a workspace connection (D-121): its label is the input's label. */
+export function connectionData(input: ConnectionInput, role: Role | null, lastTest: LastTest, existing: ExistingSecrets = {}) {
   const knownSecrets = [...secretsOfInput(input), ...storedSecrets(existing)];
   const sf = input.engine === 'SNOWFLAKE';
   const ssh = !sf && input.connectionType === 'SSH_TUNNEL' ? input.ssh : null;
   return {
-    label: input.label?.trim() || (role === 'SOURCE' ? 'Source database' : 'Target database'),
+    label: input.label?.trim() || (role === 'SOURCE' ? 'Source database' : role === 'TARGET' ? 'Target database' : 'Database'),
     engine: input.engine,
     connectionType: ssh ? ('SSH_TUNNEL' as const) : ('DIRECT' as const),
     host: sf ? null : (input.host ?? null),
@@ -159,7 +160,7 @@ function scheduleColumns(schedule: ScheduleConfig) {
 
 // ── Commands ────────────────────────────────────────────────────────────────
 
-const SECRET_COLUMNS = [
+export const SECRET_COLUMNS = [
   'passwordEnc',
   'privateKeyEnc',
   'privateKeyPassphraseEnc',
@@ -170,12 +171,12 @@ const SECRET_COLUMNS = [
   'sshPassphraseEnc',
 ] as const;
 /** Connection columns that describe it in audit details (no test bookkeeping). */
-const AUDITED_CONNECTION_COLUMNS = [
+export const AUDITED_CONNECTION_COLUMNS = [
   'label', 'engine', 'connectionType', 'host', 'port', 'database', 'username', 'authMethod', 'sfAccount', 'sfWarehouse',
   'sfSchema', 'sfRole', 'sslMode', 'options', 'queryTimeoutSec', 'sshHost', 'sshPort', 'sshUsername', 'sshAuthMethod',
   ...SECRET_COLUMNS,
 ] as const;
-const pick = (o: Record<string, unknown>, keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, o[k]]));
+export const pick = (o: Record<string, unknown>, keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, o[k]]));
 const roleLabel = (role: Role) => (role === 'SOURCE' ? 'source' : 'target');
 
 export async function createProject(input: ProjectCreateInput, buId: string, by: AuditCtx): Promise<{ id: string }> {

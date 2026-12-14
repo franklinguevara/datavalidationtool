@@ -66,9 +66,10 @@ export const ENGINE_DEFAULT_PORTS: Record<Engine, number | null> = {
   ORACLE: 1521,
 };
 
-export function emptyConnectionState(role: Role): ConnectionFormState {
+/** `role` null = a workspace connection (D-121): no default label. */
+export function emptyConnectionState(role: Role | null): ConnectionFormState {
   return {
-    label: role === 'SOURCE' ? 'Source database' : 'Target database',
+    label: role === 'SOURCE' ? 'Source database' : role === 'TARGET' ? 'Target database' : '',
     engine: 'POSTGRES',
     connectionType: 'DIRECT',
     host: '',

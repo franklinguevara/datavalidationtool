@@ -122,3 +122,25 @@ export function defectQueryInput(sp: URLSearchParams): Record<string, string> {
   if (tiers.length) o.tier = tiers.join(',');
   return o;
 }
+
+/** `POST /api/projects/:id/query-sets` (MR §4.1). No target file = the source file on both sides (SPEC §5.3). */
+export const querySetCreateSchema = z
+  .object({
+    name: z.string().trim().min(1, 'Name is required').max(100),
+    description: z.string().trim().max(2000).nullish(),
+    sourceFile: sqlFileSchema,
+    targetFile: sqlFileSchema.nullish(),
+  })
+  .strict();
+export type QuerySetCreateInput = z.infer<typeof querySetCreateSchema>;
+
+/** `PUT /api/query-sets/:id`: omitted fields are kept; `targetFile: null` = reuse the source file. */
+export const querySetUpdateSchema = z
+  .object({
+    name: z.string().trim().min(1).max(100).optional(),
+    description: z.string().trim().max(2000).nullish(),
+    sourceFile: sqlFileSchema.optional(),
+    targetFile: sqlFileSchema.nullable().optional(),
+  })
+  .strict();
+export type QuerySetUpdateInput = z.infer<typeof querySetUpdateSchema>;

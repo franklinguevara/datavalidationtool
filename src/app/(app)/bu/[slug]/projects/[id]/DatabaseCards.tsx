@@ -110,7 +110,8 @@ function EditConnection({
   onDone: () => void;
 }) {
   const router = useRouter();
-  const role = connection.role;
+  // The project form's cards are its two role connections (D-121).
+  const role = connection.role ?? 'SOURCE';
   const saved = useMemo(() => savedSecretsFromDto(connection), [connection]);
   const [form, setForm] = useState<ConnectionFormState>(() => stateFromDto(connection));
   const [formDirty, setFormDirty] = useState(false);

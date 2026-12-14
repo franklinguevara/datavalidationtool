@@ -481,8 +481,8 @@ model Check {
   querySetId      String?
   querySet        QuerySet? @relation(fields: [querySetId], references: [id], onDelete: Cascade)
 
-  @@unique([projectId, name])
   @@unique([querySetId, name])
+  @@index([projectId])
 }
 
 model Run {
