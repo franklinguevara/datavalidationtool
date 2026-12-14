@@ -16,7 +16,7 @@ import { POST as previewRoute } from '@/app/api/schedule/preview/route';
 import { decrypt } from '@/lib/crypto';
 import { prisma } from '@/lib/db';
 import { getBoss, RUN_QUEUE, stopBoss } from '@/lib/jobs/boss';
-import { scheduleKey, syncProjectSchedules } from '@/lib/jobs/schedules';
+import { monitorScheduleKey, syncProjectSchedules } from '@/lib/jobs/schedules';
 import { executeRun } from '@/lib/runs/execute-run';
 import { FIXTURES, readFixture } from './helpers';
 
@@ -188,10 +188,13 @@ describe('projects API (SPEC §12)', () => {
     const p = await patchProjectRoute(json({ schedule: { type: 'TWICE_DAILY', times: ['18:00', '06:30'] } }, 'PATCH'), ctx({ id }));
     expect(p.status).toBe(200);
     const boss = await getBoss();
-    const mine = (await boss.getSchedules(RUN_QUEUE)).filter((s) => s.key.startsWith(`project/${id}/`));
+    // The project form edits the schedule of its Default monitor (D-119).
+    const monitor = await prisma.monitor.findFirstOrThrow({ where: { projectId: id }, select: { id: true } });
+    const mine = (await boss.getSchedules(RUN_QUEUE)).filter((s) => s.key.startsWith(`monitor/${monitor.id}/`));
     expect(mine.map((s) => s.cron).sort()).toEqual(['0 18 * * *', '30 6 * * *']);
     expect(mine.every((s) => s.options?.tz === 'America/Guatemala')).toBe(true);
-    expect(mine.map((s) => s.key)).toContain(scheduleKey(id, 0));
+    expect(mine.map((s) => s.key)).toContain(monitorScheduleKey(monitor.id, 0));
+    expect((await boss.getSchedules(RUN_QUEUE)).filter((s) => s.key.startsWith(`project/${id}/`))).toEqual([]);
 
     const detail = await (await getProjectRoute(get(), ctx({ id }))).json();
     expect(detail.scheduleSummary).toBe('Twice daily 06:30, 18:00 America/Guatemala');
@@ -200,7 +203,7 @@ describe('projects API (SPEC §12)', () => {
     expect((await patchProjectRoute(json({}, 'PATCH'), ctx({ id }))).status).toBe(400);
 
     expect((await deleteProjectRoute(get(), ctx({ id }))).status).toBe(204);
-    expect((await boss.getSchedules(RUN_QUEUE)).filter((s) => s.key.startsWith(`project/${id}/`))).toEqual([]);
+    expect((await boss.getSchedules(RUN_QUEUE)).filter((s) => s.key.startsWith(`monitor/${monitor.id}/`))).toEqual([]);
     expect((await getProjectRoute(get(), ctx({ id }))).status).toBe(404);
     expect((await deleteProjectRoute(get(), ctx({ id }))).status).toBe(404);
   });

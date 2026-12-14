@@ -56,7 +56,7 @@ export interface CheckRunOptions {
 }
 
 export const NO_WINDOW_MESSAGE =
-  'This check uses {{window_start}}/{{window_end}}, but the project has no schedule to take a window from';
+  'This check uses {{window_start}}/{{window_end}}, but this run has no window (give the monitor a window or run it with a custom window)';
 
 /** One side's SQL ready to run: placeholders become the engine's bind markers (never substituted text). */
 function prepareSide(sql: string, engine: Engine | undefined, o: CheckRunOptions): { sql: string; params?: unknown[] } | { error: string } {

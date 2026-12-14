@@ -3,7 +3,7 @@ import { DEFECT_TYPES } from '@/lib/compare/types';
 
 /** P2 §5.4: a saved view stores a definition, never data. Validated on write and again on read. */
 
-export const VIEW_RUN_STATUSES = ['RUNNING', 'PASSED', 'PASSED_WITH_EXCEPTIONS', 'FAILED', 'ERROR', 'SKIPPED'] as const;
+export const VIEW_RUN_STATUSES = ['RUNNING', 'PASSED', 'PASSED_WITH_EXCEPTIONS', 'FAILED', 'ERROR', 'SKIPPED', 'NOT_READY'] as const;
 export const RELATIVE_RANGES = { '24h': 1, '7d': 7, '30d': 30 } as const;
 export const MAX_RANGE_DAYS = 366;
 export const WIDGETS = ['latestStatus', 'statusOverTime', 'defectsOverTime', 'topFailingChecks', 'runsList'] as const;

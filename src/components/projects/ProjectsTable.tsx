@@ -31,7 +31,7 @@ export interface ProjectRow {
   nextRun: { relative: string; absolute: string } | null;
 }
 
-const STATUS_OPTIONS = ['FAILED', 'ERROR', 'RUNNING', 'PASSED_WITH_EXCEPTIONS', 'PASSED', 'SKIPPED', 'NONE'];
+const STATUS_OPTIONS = ['FAILED', 'ERROR', 'RUNNING', 'PASSED_WITH_EXCEPTIONS', 'PASSED', 'SKIPPED', 'NOT_READY', 'NONE'];
 
 const list = (v: string | null) => (v ? v.split(',').filter(Boolean) : []);
 

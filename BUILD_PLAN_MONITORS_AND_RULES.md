@@ -45,12 +45,12 @@ Rough total: 9–10 working days for one developer with a single Claude Code ses
 **Checkpoint:** concurrency tests green across two worker processes; Oracle integration green.
 
 ## MR3 — Monitor execution (spec §2)
-- [ ] pg-boss schedules per monitor (`monitor:{id}:{n}`), boot reconcile, per-monitor overlap → `SKIPPED`.
-- [ ] Window calculation (`src/lib/monitors/window.ts`, pure, DST-tested) and binding.
-- [ ] Chaining: on run completion, enqueue downstream monitors by condition; inherit window; cycle/depth validation on save.
-- [ ] Freshness checks with retries → `NOT_READY`.
-- [ ] Run now with checks subset and custom window; run snapshot (versions, window).
-- [ ] Monitor validation (§2.6).
+- [x] pg-boss schedules per monitor (`monitor/{id}/{n}`), boot reconcile, per-monitor overlap → `SKIPPED`.
+- [x] Window calculation (`src/lib/windows/`, pure, DST-tested — D-119) and binding.
+- [x] Chaining: on run completion, enqueue downstream monitors by condition; inherit window; cycle/depth validation on save.
+- [x] Freshness checks with retries → `NOT_READY`.
+- [x] Run now with checks subset and custom window; run snapshot (versions, window).
+- [x] Monitor validation (§2.6).
 
 **Checkpoint:** demo project with 3 monitors (hourly windowed, end-of-day, chained Oracle) runs on a fast test cron; freshness and chaining integration tests green.
 

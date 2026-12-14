@@ -4,7 +4,7 @@
 
 export type RawCheckStatus = 'PASS' | 'FAIL' | 'ERROR';
 export type CheckStatus = RawCheckStatus | 'ACCEPTED';
-export type RunStatus = 'RUNNING' | 'PASSED' | 'FAILED' | 'ERROR' | 'SKIPPED' | 'PASSED_WITH_EXCEPTIONS';
+export type RunStatus = 'RUNNING' | 'PASSED' | 'FAILED' | 'ERROR' | 'SKIPPED' | 'PASSED_WITH_EXCEPTIONS' | 'NOT_READY';
 
 /**
  * A failing check becomes ACCEPTED only when it has defects, all of them were stored

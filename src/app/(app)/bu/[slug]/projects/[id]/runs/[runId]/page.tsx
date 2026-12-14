@@ -231,6 +231,8 @@ function verdictText(run: Run): { heading: string; summary: string } {
       return { heading: v.RUNNING, summary: t.report.progress(run.results.length, total) };
     case 'SKIPPED':
       return { heading: v.SKIPPED, summary: run.statusReason ?? t.report.summarySkipped };
+    case 'NOT_READY':
+      return { heading: v.NOT_READY, summary: run.statusReason ?? t.report.summaryNotReady };
   }
 }
 

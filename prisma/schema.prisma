@@ -56,6 +56,7 @@ enum ScheduleType {
 enum RunTrigger {
   MANUAL
   SCHEDULED
+  CHAINED // MR §2.3 (D-114)
 }
 
 enum RunStatus {
@@ -65,6 +66,7 @@ enum RunStatus {
   ERROR
   SKIPPED
   PASSED_WITH_EXCEPTIONS // effective status only (P2 §5.2)
+  NOT_READY // MR §2.5: freshness check never passed within maxWaitMinutes
 }
 
 // Rules demo (SPEC_MONITORS_AND_RULES §5, A3): additive only. Null on runs/defects recorded before
@@ -414,7 +416,7 @@ model Connection {
   id                      String                @id @default(cuid())
   projectId               String
   project                 Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  role                    DbRole
+  role                    DbRole? // legacy (SOURCE/TARGET of the project form); null for connections added for monitors (D-121)
   label                   String
   engine                  DbEngine
   connectionType          ConnectionType        @default(DIRECT)
@@ -686,6 +688,9 @@ model Monitor {
   windowConfig       Json? // { rollingMinutes?, lagMinutes? }
   freshnessConfig    Json? // { sourceSql?, targetSql?, retryEveryMinutes, maxWaitMinutes }
   keepMatchedKeys    Boolean       @default(false)
+  /// The migrated "Default" monitor follows the project form (connections, checks, schedule) until it is
+  /// edited through the monitor API (D-119). Always false for monitors created through the API.
+  syncFromProject    Boolean       @default(false)
   upstream           MonitorLink[] @relation("downstream")
   downstream         MonitorLink[] @relation("upstream")
   runs               Run[]

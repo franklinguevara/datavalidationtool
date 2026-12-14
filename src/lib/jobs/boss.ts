@@ -8,12 +8,17 @@ export const MAINTENANCE_QUEUE = 'dvt-maintenance';
 export const ENTRA_SYNC_QUEUE = 'dvt-entra-sync';
 export const PGBOSS_SCHEMA = 'pgboss';
 
-export interface RunJobData {
-  projectId: string;
-  trigger: 'MANUAL' | 'SCHEDULED';
-  /** Set for "Run now": the run row was created by the API (so it can return the id). */
-  runId?: string;
-}
+/**
+ * Jobs on the run queue:
+ * - `{ runId }`: execute an existing RUNNING run (Run now, chained runs, freshness retries).
+ * - `{ monitorId, trigger: 'SCHEDULED' }`: a monitor's schedule tick (MR §2.2).
+ * - `{ projectId, trigger, runId? }`: jobs queued before monitors (schedules `project/{id}/{n}`); they run the
+ *   project's Default monitor until boot reconciliation removes those schedules.
+ */
+export type RunJobData =
+  | { runId: string }
+  | { monitorId: string; trigger: 'SCHEDULED' }
+  | { projectId: string; trigger: 'MANUAL' | 'SCHEDULED'; runId?: string };
 
 const g = globalThis as unknown as { __dvtBoss?: Promise<PgBoss> };
 

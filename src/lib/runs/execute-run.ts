@@ -14,6 +14,10 @@ import { currentTierCounts, readTierCounts } from './tier-counts';
 import { acquireSlot } from './connection-slots';
 import { snapshotWindow } from './window';
 import { parseRuleSet, runTierStatus, type RuleSet } from '@/lib/rules';
+import { freshnessVerdict, nextFreshnessAttempt } from '@/lib/monitors/freshness';
+import { bindWindow, usesWindow, type Engine, type TimeWindow } from '@/lib/windows';
+import { enqueueRun } from '@/lib/jobs/enqueue';
+import { startDownstream } from '@/lib/jobs/monitor-runs';
 
 const DEFECT_BATCH = 1000;
 
@@ -116,6 +120,58 @@ async function persistOutcome(runId: string, o: CheckOutcome, rules: readonly Ru
   });
 }
 
+/** MR §2.5: the freshness check never passed within maxWaitMinutes. No checks ran. */
+async function finalizeNotReady(runId: string, startedAt: Date, detail: string, attempts: number, project: { buId: string; name: string }, trigger: string): Promise<void> {
+  const finishedAt = new Date();
+  const statusReason = `Data not ready after ${attempts} ${attempts === 1 ? 'attempt' : 'attempts'}: ${detail}`;
+  await prisma.$transaction(async (tx) => {
+    await tx.run.update({
+      where: { id: runId },
+      data: { status: 'NOT_READY', rawStatus: 'NOT_READY', statusReason, finishedAt, durationMs: finishedAt.getTime() - startedAt.getTime(), freshnessAttempts: attempts },
+    });
+    await audit(tx, { ...SYSTEM_AUDIT, action: 'run.notReady', buId: project.buId, target: { type: 'run', id: runId, label: project.name }, details: { trigger, attempts } });
+    await audit(tx, { ...SYSTEM_AUDIT, action: 'run.completed', buId: project.buId, target: { type: 'run', id: runId, label: project.name }, details: { trigger, status: 'NOT_READY' } });
+  });
+}
+
+/**
+ * MR §2.5: runs the freshness queries (each holding a connection slot). 'ready' lets the checks run;
+ * otherwise the detail says why not, or the problem that makes the run an ERROR.
+ */
+async function checkFreshness(
+  f: NonNullable<NonNullable<RunSnapshot['monitor']>['freshness']>,
+  lane: Lane,
+  ctx: { window: TimeWindow | null; startedAt: Date; timezone: string; engines: { SOURCE: Engine; TARGET: Engine }; timeoutMs: { SOURCE: number; TARGET: number }; gate: (side: Side, checkName: string) => Promise<{ release(): Promise<void> | void }> },
+): Promise<{ state: 'ready' } | { state: 'waiting'; detail: string } | { state: 'error'; message: string }> {
+  const threshold = ctx.window?.end ?? ctx.startedAt;
+  const sides: [Side, string | null][] = [['SOURCE', f.sourceSql], ['TARGET', f.targetSql]];
+  for (const [side, sql] of sides) {
+    if (!sql) continue;
+    const label = side === 'SOURCE' ? 'source' : 'target';
+    let bound: { sql: string; params: unknown[] };
+    try {
+      if (!ctx.window && usesWindow(sql)) return { state: 'error', message: `Freshness check (${label}) uses {{window_start}}/{{window_end}}, but this run has no window` };
+      bound = ctx.window ? bindWindow(sql, ctx.engines[side], ctx.window, ctx.timezone) : { sql, params: [] };
+    } catch (err) {
+      return { state: 'error', message: `Freshness check (${label}): ${msg(err)}` };
+    }
+    const lease = await ctx.gate(side, 'Freshness check').catch((err: unknown) => err);
+    if (lease instanceof Error) return { state: 'error', message: `Freshness check (${label}): ${lease.message}` };
+    try {
+      const conn = side === 'SOURCE' ? lane.source.connector : lane.target.connector;
+      const result = await conn.query(bound.sql, { timeoutMs: ctx.timeoutMs[side], maxRows: 2, ...(bound.params.length ? { params: bound.params } : {}) });
+      const v = freshnessVerdict(result, threshold, ctx.timezone);
+      if (v.ready === 'invalid') return { state: 'error', message: `Freshness check (${label}): ${v.detail}` };
+      if (!v.ready) return { state: 'waiting', detail: `${label}: ${v.detail}` };
+    } catch (err) {
+      return { state: 'error', message: `Freshness check (${label}) failed: ${msg(err)}` };
+    } finally {
+      await (lease as { release(): Promise<void> | void }).release();
+    }
+  }
+  return { state: 'ready' };
+}
+
 async function finalize(
   runId: string,
   startedAt: Date,
@@ -195,6 +251,16 @@ function loadRuleSet(yaml: string | null, log: { warn: (o: object, m: string) =>
   return null;
 }
 
+/** The rule set YAML at the version recorded when the run was created (MR §2.2), else the current one. */
+async function monitorRuleSetYaml(snapshot: RunSnapshot): Promise<string | null> {
+  const rs = snapshot.ruleSet;
+  if (!rs) return null;
+  const version = await prisma.ruleSetVersion.findUnique({ where: { ruleSetId_version: { ruleSetId: rs.id, version: rs.version } }, select: { yaml: true } });
+  if (version) return version.yaml;
+  const current = await prisma.ruleSet.findUnique({ where: { id: rs.id }, select: { yaml: true } });
+  return current?.yaml ?? null;
+}
+
 /**
  * Executes a RUNNING run (SPEC §8.1). Never throws: any failure ends as run status ERROR,
  * and connectors/tunnels are always closed.
@@ -203,7 +269,7 @@ export async function executeRun(runId: string): Promise<void> {
   const log = logger.child({ runId });
   const run = await prisma.run.findUnique({
     where: { id: runId },
-    include: { project: { include: { connections: true } } },
+    include: { project: { include: { connections: true } }, monitor: { include: { sourceConnection: true, targetConnection: true } } },
   });
   if (!run || run.status !== 'RUNNING') {
     log.warn({ status: run?.status }, 'run not found or not RUNNING; nothing to execute');
@@ -216,15 +282,20 @@ export async function executeRun(runId: string): Promise<void> {
     log.error({ err: msg(err) }, 'could not load acceptance rules; defects stay open');
     return [];
   });
-  const ruleSet = loadRuleSet(run.project.ruleSetYaml, projectLog);
+  const ruleSet = loadRuleSet(run.monitorId ? await monitorRuleSetYaml(snapshot) : run.project.ruleSetYaml, projectLog);
   const e = env();
+  const timezone = run.monitor?.timezone ?? run.project.timezone;
+  const label = run.monitor ? `${run.project.name} · ${run.monitor.name}` : run.project.name;
   let lane: Lane | null = null;
   let statusReason: string | null = null;
+  /** Set when the run waits for its data (freshness retry queued): it stays RUNNING, nothing is finalized. */
+  let deferred = false;
+  let notReady: { detail: string; attempts: number } | null = null;
   projectLog.info({ trigger: run.trigger, checks: checks.length }, 'run started');
 
   try {
-    const srcRec = run.project.connections.find((c) => c.role === 'SOURCE');
-    const tgtRec = run.project.connections.find((c) => c.role === 'TARGET');
+    const srcRec = run.monitor ? run.monitor.sourceConnection : run.project.connections.find((c) => c.role === 'SOURCE');
+    const tgtRec = run.monitor ? run.monitor.targetConnection : run.project.connections.find((c) => c.role === 'TARGET');
     if (!srcRec || !tgtRec) {
       statusReason = 'Project is missing its source or target connection';
       return;
@@ -264,6 +335,44 @@ export async function executeRun(runId: string): Promise<void> {
       return;
     }
     lane = first.lane;
+    // Every query holds a slot on its connection (SPEC_MONITORS_AND_RULES §3, D-117).
+    const gate = (side: 'SOURCE' | 'TARGET', checkName: string) =>
+      acquireSlot(side === 'SOURCE' ? srcRec.id : tgtRec.id, { label, runId: run.id, checkName });
+    // Monitor runs bind the window stored on the run; older runs compute it from the project (D-108).
+    const window: TimeWindow | null = run.monitorId
+      ? run.windowStart && run.windowEnd
+        ? { start: run.windowStart, end: run.windowEnd }
+        : null
+      : snapshotWindow(snapshot, run.project, run.startedAt);
+
+    const freshness = snapshot.monitor?.freshness;
+    if (freshness) {
+      const attempts = run.freshnessAttempts + 1;
+      const f = await checkFreshness(freshness, lane, {
+        window,
+        startedAt: run.startedAt,
+        timezone,
+        engines: { SOURCE: srcRec.engine as Engine, TARGET: tgtRec.engine as Engine },
+        timeoutMs: { SOURCE: srcRec.queryTimeoutSec * 1000, TARGET: tgtRec.queryTimeoutSec * 1000 },
+        gate,
+      });
+      if (f.state === 'error') {
+        statusReason = f.message;
+        return;
+      }
+      if (f.state === 'waiting') {
+        const next = nextFreshnessAttempt(run.startedAt, new Date(), freshness);
+        if (!next) {
+          notReady = { detail: f.detail, attempts };
+          return;
+        }
+        await prisma.run.update({ where: { id: run.id }, data: { freshnessAttempts: attempts, statusReason: `Waiting for data (attempt ${attempts}): ${f.detail}` } });
+        deferred = await enqueueRun(run.id, next);
+        projectLog.info({ attempts, next: next.toISOString(), detail: f.detail }, 'data not ready; freshness check retries later');
+        return;
+      }
+      await prisma.run.update({ where: { id: run.id }, data: { freshnessAttempts: attempts, statusReason: null } });
+    }
 
     const opts = {
       sourceTimeoutMs: srcRec.queryTimeoutSec * 1000,
@@ -272,13 +381,11 @@ export async function executeRun(runId: string): Promise<void> {
       maxDefects: e.DVT_MAX_DEFECTS_STORED_PER_CHECK,
       ruleSet,
       // {{window_start}}/{{window_end}} bind per side's engine (SPEC_MONITORS_AND_RULES §2.4).
-      window: snapshotWindow(snapshot, run.project, run.startedAt),
-      timezone: run.project.timezone,
+      window,
+      timezone,
       sourceEngine: srcRec.engine,
       targetEngine: tgtRec.engine,
-      // Every query holds a slot on its connection (SPEC_MONITORS_AND_RULES §3, D-117).
-      gate: (side: 'SOURCE' | 'TARGET', checkName: string) =>
-        acquireSlot(side === 'SOURCE' ? srcRec.id : tgtRec.id, { label: run.project.name, runId: run.id, checkName }),
+      gate,
     };
     // Checks run one after another; within a check, the source and target queries run in parallel.
     for (const check of checks) {
@@ -304,10 +411,16 @@ export async function executeRun(runId: string): Promise<void> {
     projectLog.error({ err: msg(err) }, 'run failed');
   } finally {
     if (lane) await Promise.all([lane.source.release(), lane.target.release()]);
-    try {
-      await finalize(run.id, run.startedAt, statusReason, run.project, run.trigger, ruleSet ? ruleSet.name || null : null); // name defaults to "" in the engine
-    } catch (err) {
-      projectLog.error({ err: msg(err) }, 'could not finalize run');
+    // A run waiting for its data (freshness retry queued) stays RUNNING: nothing to finalize yet.
+    if (!deferred) {
+      try {
+        const auditTarget = { buId: run.project.buId, name: label };
+        if (notReady) await finalizeNotReady(run.id, run.startedAt, notReady.detail, notReady.attempts, auditTarget, run.trigger);
+        else await finalize(run.id, run.startedAt, statusReason, auditTarget, run.trigger, ruleSet ? ruleSet.name || null : null); // name defaults to "" in the engine
+      } catch (err) {
+        projectLog.error({ err: msg(err) }, 'could not finalize run');
+      }
+      if (run.monitorId) await startDownstream(run.id);
     }
     const done = await prisma.run
       .findUnique({ where: { id: run.id }, select: { status: true, durationMs: true, defectsTotal: true } })

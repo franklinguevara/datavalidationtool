@@ -14,6 +14,12 @@ import { DEFAULT_MONITOR, DEFAULT_QUERY_SET, planProjectMigration, type Migratio
  */
 
 /** Marks the AnalystDecision rows written for Phase 2 acceptances (§11.1 step 4). */
+/**
+ * The checks the project form owns (D-119): not yet in a query set, or in the Default query set. Checks of
+ * query sets added for other monitors share the project (until MR5) but the form never reads or replaces them.
+ */
+export const PROJECT_FORM_CHECKS = { OR: [{ querySetId: null }, { querySet: { name: DEFAULT_QUERY_SET } }] } satisfies Prisma.CheckWhereInput;
+
 export const PHASE2_ACCEPTANCE_GROUP = 'migration:phase2-acceptance';
 /** Author of a decision whose Phase 2 acceptance has no surviving user (rule since deleted). */
 export const UNKNOWN_AUTHOR = 'system';
@@ -42,7 +48,8 @@ async function loadProject(db: Tx | typeof prisma, projectId: string) {
     where: { id: projectId },
     include: {
       connections: { orderBy: { role: 'asc' } }, // SOURCE before TARGET
-      checks: { orderBy: { sortOrder: 'asc' } },
+      // The project form's checks: not yet in a query set, or in Default. Checks of other query sets are not its own.
+      checks: { where: PROJECT_FORM_CHECKS, orderBy: { sortOrder: 'asc' } },
       acceptanceRules: { orderBy: { createdAt: 'asc' } },
       querySets: { where: { name: DEFAULT_QUERY_SET } },
       monitors: { where: { name: DEFAULT_MONITOR } },
@@ -60,7 +67,8 @@ function toInput(p: LoadedProject): ProjectForMigration {
     cronExpressions: p.cronExpressions,
     timezone: p.timezone,
     ruleSetYaml: p.ruleSetYaml,
-    connections: p.connections.map((c) => ({ id: c.id, role: c.role, label: c.label, name: c.name, sqlFileName: c.sqlFileName, sqlFileContent: c.sqlFileContent })),
+    // Only the project form's two connections; connections added for monitors have no role (D-121).
+    connections: p.connections.flatMap((c) => (c.role ? [{ id: c.id, role: c.role, label: c.label, name: c.name, sqlFileName: c.sqlFileName, sqlFileContent: c.sqlFileContent }] : [])),
     checks: p.checks.map((c) => ({ id: c.id, name: c.name, disabled: c.disabled, sourceSql: c.sourceSql, targetSql: c.targetSql })),
     acceptanceRules: p.acceptanceRules.map((r) => ({
       id: r.id,
@@ -227,7 +235,10 @@ async function applyPlan(tx: Tx, p: LoadedProject, plan: MigrationPlan, write: b
   };
   const monExisting = p.monitors[0] ?? null;
   let monAction: Action = 'create';
-  if (monExisting) {
+  if (monExisting && !monExisting.syncFromProject) {
+    // Edited through the monitor API: it no longer follows the project form (D-119).
+    monAction = 'unchanged';
+  } else if (monExisting) {
     const same =
       monExisting.sourceConnectionId === monitorData.sourceConnectionId &&
       monExisting.targetConnectionId === monitorData.targetConnectionId &&
@@ -246,7 +257,7 @@ async function applyPlan(tx: Tx, p: LoadedProject, plan: MigrationPlan, write: b
   if (write && monAction !== 'unchanged') {
     const row = monExisting
       ? await tx.monitor.update({ where: { id: monExisting.id }, data: monitorData })
-      : await tx.monitor.create({ data: { projectId: p.id, name: m.name, ...monitorData } });
+      : await tx.monitor.create({ data: { projectId: p.id, name: m.name, ...monitorData, syncFromProject: true } });
     monitorId = row.id;
   }
 

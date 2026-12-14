@@ -5,6 +5,7 @@ import { sanitize } from '@/lib/connectors/errors';
 import { DEFAULT_PORTS } from '@/lib/connectors/types';
 import { prisma } from '@/lib/db';
 import { syncProjectSchedules } from '@/lib/jobs/schedules';
+import { PROJECT_FORM_CHECKS } from './monitor-migration';
 import { logger } from '@/lib/logger';
 import { audit, diff, type AuditCtx } from './audit';
 import { describeSchedule, nextRunTimes, toCronExpressions, type ScheduleConfig } from '@/lib/schedule';
@@ -327,9 +328,9 @@ export async function uploadSql(projectId: string, role: Role, file: SqlFileInpu
     });
     // Runs are blocked until the files pair; keep the last good checks (and their toggles) meanwhile (D-031).
     if (!p.pairing.errors.length) {
-      const previous = await tx.check.findMany({ where: { projectId }, select: { name: true, disabled: true } });
+      const previous = await tx.check.findMany({ where: { projectId, ...PROJECT_FORM_CHECKS }, select: { name: true, disabled: true } });
       const previouslyDisabled = new Map(previous.map((c) => [c.name, c.disabled]));
-      await tx.check.deleteMany({ where: { projectId } });
+      await tx.check.deleteMany({ where: { projectId, ...PROJECT_FORM_CHECKS } });
       await tx.check.createMany({ data: checkRows(projectId, p.pairing.checks, previouslyDisabled) });
     }
     await audit(tx, {
@@ -351,7 +352,7 @@ export async function uploadSql(projectId: string, role: Role, file: SqlFileInpu
 
 export async function setCheckDisabled(projectId: string, checkId: string, disabled: boolean, by: AuditCtx): Promise<void> {
   await prisma.$transaction(async (tx) => {
-    const check = await tx.check.findFirst({ where: { id: checkId, projectId }, include: { project: { select: { name: true, buId: true } } } });
+    const check = await tx.check.findFirst({ where: { id: checkId, projectId, ...PROJECT_FORM_CHECKS }, include: { project: { select: { name: true, buId: true } } } });
     if (!check) throw notFound('Check');
     if (check.disabled === disabled) return;
     await tx.check.update({ where: { id: checkId }, data: { disabled } });
@@ -483,7 +484,7 @@ export async function projectsHomeStats(projectIds: string[], now: Date = new Da
 export async function getProjectDetail(id: string) {
   const p = await prisma.project.findUnique({
     where: { id },
-    include: { connections: true, checks: { orderBy: { sortOrder: 'asc' } }, bu: { select: { id: true, slug: true, name: true } } },
+    include: { connections: true, checks: { where: PROJECT_FORM_CHECKS, orderBy: { sortOrder: 'asc' } }, bu: { select: { id: true, slug: true, name: true } } },
   });
   if (!p) return null;
   const source = p.connections.find((c) => c.role === 'SOURCE');
@@ -510,8 +511,8 @@ export async function getProjectDetail(id: string) {
     scheduleSummary: s.summary,
     nextRuns: s.nextRuns,
     connections: {
-      SOURCE: source ? toConnectionDto(source) : null,
-      TARGET: target ? toConnectionDto(target) : null,
+      SOURCE: source ? toConnectionDto({ ...source, role: 'SOURCE' }) : null,
+      TARGET: target ? toConnectionDto({ ...target, role: 'TARGET' }) : null,
     },
     checks: p.checks.map((c) => ({
       id: c.id,

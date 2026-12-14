@@ -188,7 +188,7 @@ describe('runs bind the previous interval of the schedule (fixtures/checks/windo
     const runId = await runAt(projects.manual, new Date('2026-03-29T00:45:00Z'));
     expect((await getRun(runId))?.window).toBeNull();
     expect(await result(runId, 'orders_in_window')).toMatchObject({ status: 'ERROR', errorMessage: NO_WINDOW_MESSAGE });
-    expect(NO_WINDOW_MESSAGE).toBe('This check uses {{window_start}}/{{window_end}}, but the project has no schedule to take a window from');
+    expect(NO_WINDOW_MESSAGE).toBe('This check uses {{window_start}}/{{window_end}}, but this run has no window (give the monitor a window or run it with a custom window)');
     expect(await result(runId, 'customers_row_count')).toMatchObject({ status: 'FAIL', defectCount: 1 });
     expect(await prisma.run.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'ERROR', checksErrored: 1 });
   }, 120_000);

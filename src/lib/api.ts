@@ -51,11 +51,14 @@ async function readCapped(req: Request, limit: number): Promise<string | null> {
 export async function readJson(
   req: Request,
   limit = MAX_JSON_BODY_BYTES,
+  /** `allowEmpty`: an empty body is `undefined` instead of INVALID_JSON (optional bodies such as Run now). */
+  opts: { allowEmpty?: boolean } = {},
 ): Promise<{ ok: true; body: unknown } | { ok: false; response: NextResponse }> {
-  const text = await readCapped(req, limit).catch(() => ''); // a broken stream → INVALID_JSON below
+  const text = req.body === null && opts.allowEmpty ? '' : await readCapped(req, limit).catch(() => ''); // a broken stream → INVALID_JSON below
   if (text === null) {
     return { ok: false, response: apiError(413, 'PAYLOAD_TOO_LARGE', `The request body must be at most ${Math.round(limit / 1024 / 1024)} MB`) };
   }
+  if (opts.allowEmpty && text.trim() === '') return { ok: true, body: undefined };
   try {
     return { ok: true, body: JSON.parse(text) };
   } catch {

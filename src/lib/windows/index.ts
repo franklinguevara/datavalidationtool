@@ -193,3 +193,73 @@ export function bindWindow(sql: string, engine: Engine, w: TimeWindow, timezone:
   out += sql.slice(last);
   return { sql: out, params };
 }
+
+// ---------------------------------------------------------------------------------------------
+// Monitor windows (MR §2.4)
+
+export type WindowMode = 'NONE' | 'PREVIOUS_INTERVAL' | 'ROLLING';
+export interface WindowConfig {
+  /** ROLLING: length of the window. */
+  rollingMinutes?: number;
+  /** Shifts the window back to allow for late postings (default 0). */
+  lagMinutes?: number;
+}
+export interface MonitorWindowSettings {
+  windowMode: WindowMode;
+  windowConfig: WindowConfig | null;
+  scheduleType: ScheduleType;
+  cronExpressions: string[];
+  timezone: string;
+}
+
+const MINUTE = 60_000;
+const MAX_CUSTOM_WINDOW_DAYS = 366;
+
+/**
+ * The window a monitor run binds, fixed at `now` (the run's start, or the schedule tick).
+ * - NONE → null (queries run as written).
+ * - PREVIOUS_INTERVAL → the schedule's interval that just ended (`previousInterval`), shifted back by lag;
+ *   null when the monitor has no schedule (manual only).
+ * - ROLLING → [now − lag − rollingMinutes, now − lag), whole seconds.
+ */
+export function monitorWindow(m: MonitorWindowSettings, now: Date): TimeWindow | null {
+  const lag = (m.windowConfig?.lagMinutes ?? 0) * MINUTE;
+  if (m.windowMode === 'NONE') return null;
+  if (m.windowMode === 'ROLLING') {
+    const minutes = m.windowConfig?.rollingMinutes;
+    if (!minutes || minutes <= 0) throw new Error('ROLLING window needs rollingMinutes > 0');
+    const end = Math.floor(now.getTime() / 1000) * 1000 - lag;
+    return { start: new Date(end - minutes * MINUTE), end: new Date(end) };
+  }
+  const w = previousInterval(m, now);
+  return w ? { start: new Date(w.start.getTime() - lag), end: new Date(w.end.getTime() - lag) } : null;
+}
+
+/** "Run now → Custom window": null when the range is usable, otherwise why not. */
+export function customWindowProblem(w: TimeWindow, now: Date): string | null {
+  if (!(w.end.getTime() > w.start.getTime())) return 'The window end must be after its start';
+  if (w.start.getTime() > now.getTime()) return 'The window cannot start in the future';
+  if (w.end.getTime() - w.start.getTime() > MAX_CUSTOM_WINDOW_DAYS * 86_400_000) return `A custom window can cover at most ${MAX_CUSTOM_WINDOW_DAYS} days`;
+  return null;
+}
+
+/**
+ * The instant of a zone-less timestamp text read as wall-clock time in `tz` (MR §2.4: columns without a
+ * time zone hold the monitor-zone wall clock). Text with an offset or `Z` is exact. null if unreadable.
+ */
+export function instantOfTimestamp(text: string, tz: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$/i.exec(text.trim());
+  if (!m) return null;
+  const [, y, mo, d, h, mi, s = '0', frac = '', zone] = m;
+  const ms = +(frac + '000').slice(0, 3);
+  const asUtc = Date.UTC(+y!, +mo! - 1, +d!, +h!, +mi!, +s, ms);
+  if (Number.isNaN(asUtc)) return null;
+  if (zone) {
+    if (zone.toUpperCase() === 'Z') return new Date(asUtc);
+    const sign = zone[0] === '-' ? -1 : 1;
+    const digits = zone.slice(1).replace(':', '');
+    return new Date(asUtc - sign * (+digits.slice(0, 2) * 60 + +(digits.slice(2, 4) || '0')) * 60_000);
+  }
+  const first = asUtc - offsetAt(asUtc, tz);
+  return new Date(asUtc - offsetAt(first, tz));
+}

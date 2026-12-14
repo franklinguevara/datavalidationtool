@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, CircleDashed, Eye, Loader, MinusCircle, ShieldCheck, XCircle, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CircleDashed, Clock, Eye, Loader, MinusCircle, ShieldCheck, XCircle, type LucideIcon } from 'lucide-react';
 import { t } from '@/i18n/en';
 
 /**
@@ -45,6 +45,7 @@ const DEF: Record<StatusKey, { Icon: LucideIcon; tone: StatusTone; rank: number 
   OPEN: { Icon: CircleDashed, tone: 'skipped', rank: 3 },
   PASSED_WITH_EXCEPTIONS: { Icon: ShieldCheck, tone: 'accepted', rank: 4 },
   ACCEPTED: { Icon: ShieldCheck, tone: 'accepted', rank: 4 },
+  NOT_READY: { Icon: Clock, tone: 'error', rank: 1.5 },
   SKIPPED: { Icon: MinusCircle, tone: 'skipped', rank: 5 },
   PASS: { Icon: CheckCircle2, tone: 'pass', rank: 6 },
   PASSED: { Icon: CheckCircle2, tone: 'pass', rank: 6 },
@@ -61,8 +62,8 @@ export function statusMeta(status: string | null | undefined): StatusMeta {
 /** Compare two statuses for "needs attention first" sorting (§6.1, §6.4). */
 /** The status a run shows: its tier status (A3) once classified, else the Phase 1 status. */
 export function runDisplayStatus(run: { status: string; tierStatus?: string | null }): string {
-  // RUNNING / ERROR / SKIPPED say more than a tier status computed from the checks that did run.
-  if (run.tierStatus && run.status !== 'RUNNING' && run.status !== 'ERROR' && run.status !== 'SKIPPED') return run.tierStatus;
+  // RUNNING / ERROR / SKIPPED / NOT_READY say more than a tier status computed from the checks that did run.
+  if (run.tierStatus && !['RUNNING', 'ERROR', 'SKIPPED', 'NOT_READY'].includes(run.status)) return run.tierStatus;
   return run.status;
 }
 

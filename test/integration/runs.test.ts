@@ -4,7 +4,7 @@ import { DEMO_PROJECTS, seedDemoProjects } from '@/lib/demo/seed';
 import { getBoss, RUN_QUEUE, stopBoss } from '@/lib/jobs/boss';
 import { deleteExpiredRuns, recoverStaleRuns, STALE_REASON } from '@/lib/jobs/maintenance';
 import { requestManualRun } from '@/lib/jobs/run-now';
-import { reconcileSchedules, scheduleKey, syncProjectSchedules } from '@/lib/jobs/schedules';
+import { monitorScheduleKey, reconcileSchedules, syncProjectSchedules } from '@/lib/jobs/schedules';
 import { handleRunJob } from '@/lib/jobs/worker';
 import { createRun, OVERLAP_REASON } from '@/lib/runs/create-run';
 import { executeRun } from '@/lib/runs/execute-run';
@@ -315,23 +315,25 @@ describe('pg-boss schedules and jobs', () => {
       },
     });
     await syncProjectSchedules(p.id);
+    // The project is migrated: its schedule now belongs to the Default monitor (D-119).
+    const m = await prisma.monitor.findFirstOrThrow({ where: { projectId: p.id }, select: { id: true } });
     const boss = await getBoss();
     const mine = async () =>
       (await boss.getSchedules(RUN_QUEUE))
-        .filter((s) => s.key.startsWith(`project/${p.id}/`))
+        .filter((s) => s.key.startsWith(`monitor/${m.id}/`))
         .sort((a, b) => a.key.localeCompare(b.key));
     expect((await mine()).map((s) => ({ key: s.key, cron: s.cron, tz: s.timezone, data: s.data }))).toEqual([
       {
-        key: scheduleKey(p.id, 0),
+        key: monitorScheduleKey(m.id, 0),
         cron: '15 6 * * *',
         tz: 'America/Guatemala',
-        data: { projectId: p.id, trigger: 'SCHEDULED' },
+        data: { monitorId: m.id, trigger: 'SCHEDULED' },
       },
       {
-        key: scheduleKey(p.id, 1),
+        key: monitorScheduleKey(m.id, 1),
         cron: '45 18 * * *',
         tz: 'America/Guatemala',
-        data: { projectId: p.id, trigger: 'SCHEDULED' },
+        data: { monitorId: m.id, trigger: 'SCHEDULED' },
       },
     ]);
 
@@ -348,24 +350,24 @@ describe('pg-boss schedules and jobs', () => {
     expect(await mine()).toEqual([]);
   });
 
-  it('reconcile removes schedules of deleted projects and recreates missing ones', async () => {
+  it('reconcile migrates projects, removes orphan and pre-monitor schedules, and recreates missing ones', async () => {
     const boss = await getBoss();
-    await boss.schedule(
-      RUN_QUEUE,
-      '0 0 * * *',
-      { projectId: 'gone', trigger: 'SCHEDULED' },
-      { key: scheduleKey('gone', 0), tz: 'UTC' },
-    );
+    await boss.schedule(RUN_QUEUE, '0 0 * * *', { monitorId: 'gone', trigger: 'SCHEDULED' }, { key: monitorScheduleKey('gone', 0), tz: 'UTC' });
+    await boss.schedule(RUN_QUEUE, '0 0 * * *', { projectId: 'old', trigger: 'SCHEDULED' }, { key: 'project/old/0', tz: 'UTC' });
     const p = await cloneProject(ids['Demo: Postgres → Postgres'], 'reconcile');
     await prisma.project.update({
       where: { id: p.id },
       data: { scheduleType: 'EVERY_N_HOURS', cronExpressions: ['0 */4 * * *'] },
     });
     const r = await reconcileSchedules();
-    expect(r.removed).toBeGreaterThanOrEqual(1);
+    expect(r.removed).toBeGreaterThanOrEqual(2);
+    expect(r.migrated).toBeGreaterThanOrEqual(1);
+    const m = await prisma.monitor.findFirstOrThrow({ where: { projectId: p.id }, select: { id: true, syncFromProject: true } });
+    expect(m.syncFromProject).toBe(true);
     const keys = (await boss.getSchedules(RUN_QUEUE)).map((s) => s.key);
-    expect(keys).not.toContain(scheduleKey('gone', 0));
-    expect(keys).toContain(scheduleKey(p.id, 0));
+    expect(keys).not.toContain(monitorScheduleKey('gone', 0));
+    expect(keys).not.toContain('project/old/0');
+    expect(keys).toContain(monitorScheduleKey(m.id, 0));
   });
 
   it('a scheduled job creates and executes a run; a manual job executes its pre-created run', async () => {

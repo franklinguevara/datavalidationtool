@@ -6,6 +6,7 @@ import type { Prisma } from '@/generated/prisma/client';
 import { blockingPairingProblem, pairStoredFiles } from '@/lib/projects/pairing';
 import { buildSnapshot } from './snapshot';
 import { runWindow } from './window';
+import { PROJECT_FORM_CHECKS } from '@/lib/repos/monitor-migration';
 
 export const OVERLAP_REASON = 'previous run still in progress';
 
@@ -38,7 +39,7 @@ export async function createRun(
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`dvt-run:${projectId}`}))`;
     const project = await tx.project.findUnique({
       where: { id: projectId },
-      include: { connections: true, checks: true },
+      include: { connections: true, checks: { where: PROJECT_FORM_CHECKS } },
     });
     if (!project) return { status: 'NOT_FOUND' } as const;
 

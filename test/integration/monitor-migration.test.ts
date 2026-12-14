@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { POST as createProjectRoute } from '@/app/api/projects/route';
 import { PUT as putRuleSetRoute } from '@/app/api/projects/[id]/rule-set/route';
 import { POST as acceptRoute } from '@/app/api/runs/[runId]/defects/accept/route';
@@ -12,6 +12,10 @@ import { createRun } from '@/lib/runs/create-run';
 import { executeRun } from '@/lib/runs/execute-run';
 import { FIXTURES, readFixture } from './helpers';
 import { as, createUser } from './personas';
+
+// The project below is built as a Phase 2 project would be: since MR3 a project save migrates it at once
+// (syncProjectSchedules → migrateProject, D-119), so saving must not reach that path here.
+vi.mock('@/lib/jobs/schedules', () => ({ syncProjectSchedules: async () => undefined }));
 
 /** MR1 checkpoint (SPEC_MONITORS_AND_RULES §11.1): a Phase 2 project moves onto monitors with nothing lost. */
 const tag = randomUUID().slice(0, 8);

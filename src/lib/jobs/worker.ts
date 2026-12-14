@@ -10,15 +10,20 @@ import { ENTRA_SYNC_QUEUE, getBoss, MAINTENANCE_QUEUE, RUN_QUEUE, stopBoss } fro
 import { syncEntraUsers } from './entra-sync';
 import { deleteExpiredRuns, purgeAuditEvents, purgeDeletedRuns, recoverStaleRuns } from './maintenance';
 import { reconcileSchedules } from './schedules';
+import { runScheduledMonitor } from './monitor-runs';
+import { prisma } from '@/lib/db';
 
-const runJobSchema = z.object({
-  projectId: z.string().min(1),
-  trigger: z.enum(['MANUAL', 'SCHEDULED']),
-  runId: z.string().min(1).optional(),
-});
+const runJobSchema = z.union([
+  z.object({ monitorId: z.string().min(1), trigger: z.literal('SCHEDULED') }),
+  z.object({ projectId: z.string().min(1), trigger: z.enum(['MANUAL', 'SCHEDULED']), runId: z.string().min(1).optional() }),
+  z.object({ runId: z.string().min(1) }),
+]);
 
-/** Runs of different projects may run side by side; one project never overlaps (createRun guard). */
-const RUN_CONCURRENCY = 2;
+/**
+ * Runs of different monitors may run side by side; one monitor never overlaps (createMonitorRun guard).
+ * Each query still waits for a slot on its connection (MR §3), which is what protects the databases.
+ */
+const RUN_CONCURRENCY = 4;
 
 /** Handles one run-project job. Never throws: a failing run must not crash the worker (SPEC §14). */
 export async function handleRunJob(data: unknown): Promise<void> {
@@ -27,10 +32,21 @@ export async function handleRunJob(data: unknown): Promise<void> {
     logger.error({ issues: parsed.error.issues.map((i) => i.message) }, 'invalid run-project job ignored');
     return;
   }
-  const { projectId, trigger, runId } = parsed.data;
+  const job = parsed.data;
   try {
-    if (runId) {
-      await executeRun(runId);
+    if ('monitorId' in job) {
+      await runScheduledMonitor(job.monitorId);
+      return;
+    }
+    if (!('projectId' in job) || job.runId) {
+      await executeRun(job.runId!);
+      return;
+    }
+    const { projectId, trigger } = job;
+    // A schedule tick from before monitors: run the project's Default monitor (D-119).
+    const monitor = await prisma.monitor.findFirst({ where: { projectId, syncFromProject: true }, select: { id: true } });
+    if (monitor) {
+      await runScheduledMonitor(monitor.id);
       return;
     }
     const created = await createRun(projectId, trigger, 'skip');
@@ -44,10 +60,7 @@ export async function handleRunJob(data: unknown): Promise<void> {
       await executeRun(created.runId);
     }
   } catch (err) {
-    logger.error(
-      { projectId, runId, err: err instanceof Error ? err.message : String(err) },
-      'run job failed',
-    );
+    logger.error({ job, err: err instanceof Error ? err.message : String(err) }, 'run job failed');
   }
 }
 

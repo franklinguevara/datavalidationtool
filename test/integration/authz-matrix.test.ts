@@ -37,6 +37,8 @@ interface Fixtures {
   check: Record<Target, string>;
   run: Record<Target, string>;
   checkResult: Record<Target, string>;
+  /** A monitor in each project (MR §13). */
+  monitor: Record<Target, string>;
   /** A BU-visible saved view in each BU. */
   view: Record<Target, string>;
   users: Record<Persona, string | null>;
@@ -82,6 +84,8 @@ interface Helpers {
   comment: () => Promise<string>;
   /** A new BU-visible saved view in the target BU. */
   view: () => Promise<string>;
+  /** A new monitor in the target project. */
+  monitor: () => Promise<string>;
 }
 
 interface Case {
@@ -195,6 +199,16 @@ const CASES: Case[] = [
   // Rules demo: the YAML is Maintainer and above (ruleSet:read) — same grants as projectWrite.
   { method: 'GET', route: 'projects/[id]/rule-set', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
   { method: 'PUT', route: 'projects/[id]/rule-set', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: { yaml: '' } }) },
+  // MR3: monitors (monitor:read like project:read; create/update/delete/run without Readers).
+  { method: 'GET', route: 'projects/[id]/monitors', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
+  { method: 'POST', route: 'projects/[id]/monitors', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: await MONITOR_BODY(fx.monitor[t]) }) },
+  { method: 'GET', route: 'monitors/[id]', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.monitor[t] } }) },
+  { method: 'PUT', route: 'monitors/[id]', kind: 'projectWrite', build: async (_fx, _t, h) => { const id = await h.monitor(); return { params: { id }, body: await MONITOR_BODY(id) }; } },
+  { method: 'DELETE', route: 'monitors/[id]', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { id: await h.monitor() } }) },
+  { method: 'GET', route: 'monitors/[id]/runs', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.monitor[t] } }) },
+  // An allowed Run now creates a run (no worker here) and later personas get 409: both are past authorization.
+  { method: 'POST', route: 'monitors/[id]/runs', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.monitor[t] }, body: {} }) },
+  { method: 'GET', route: 'monitors/[id]/next-runs', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.monitor[t] } }) },
   { method: 'GET', route: 'check-results/[id]/comments', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.checkResult[t] } }) },
   { method: 'POST', route: 'check-results/[id]/comments', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.checkResult[t] }, body: { body: 'matrix comment' } }) },
   { method: 'PATCH', route: 'comments/[id]', kind: 'projectRead', build: async (_fx, _t, h) => ({ params: { id: await h.comment() }, body: { body: 'edited' } }) },
@@ -279,6 +293,28 @@ const tag = randomUUID().slice(0, 8);
 const fx = {} as Fixtures;
 const createdProjects: string[] = [];
 
+/** Two connections, a query set and a monitor in the project (no secrets: never run for real here). */
+async function makeMonitor(projectId: string): Promise<string> {
+  const suffix = randomUUID().slice(0, 6);
+  const conn = (n: string) => prisma.connection.create({ data: { projectId, name: `${n} ${suffix}`, label: n, engine: 'POSTGRES', host: '127.0.0.1', port: 1, database: 'none', username: 'none' } });
+  const [src, tgt] = await Promise.all([conn('Matrix source'), conn('Matrix target')]);
+  const file = '-- @check: matrix_ping\nSELECT 1 AS n;\n';
+  const qs = await prisma.querySet.create({ data: { projectId, name: `matrix ${suffix}`, sourceFileName: 'm.sql', sourceFile: file } });
+  const m = await prisma.monitor.create({
+    data: { projectId, name: `Matrix monitor ${suffix}`, sourceConnectionId: src.id, targetConnectionId: tgt.id, querySetId: qs.id, checkSelection: 'ALL', cronExpressions: [] },
+  });
+  return m.id;
+}
+
+const MONITOR_BODY = (fxMonitor: string) =>
+  prisma.monitor.findUniqueOrThrow({ where: { id: fxMonitor } }).then((m) => ({
+    name: `Matrix copy ${randomUUID().slice(0, 6)}`,
+    sourceConnectionId: m.sourceConnectionId,
+    targetConnectionId: m.targetConnectionId,
+    querySetId: m.querySetId,
+    timezone: 'UTC',
+  }));
+
 async function makeProject(buId: string, name: string): Promise<{ projectId: string; checkId: string; runId: string; checkResultId: string }> {
   const project = await prisma.project.create({ data: { buId, name: `${name}-${tag}-${randomUUID().slice(0, 6)}` } });
   createdProjects.push(project.id);
@@ -299,6 +335,7 @@ beforeAll(async () => {
     fx.check = { ...fx.check, [t]: p.checkId } as Fixtures['check'];
     fx.run = { ...fx.run, [t]: p.runId } as Fixtures['run'];
     fx.checkResult = { ...fx.checkResult, [t]: p.checkResultId } as Fixtures['checkResult'];
+    fx.monitor = { ...fx.monitor, [t]: await makeMonitor(p.projectId) } as Fixtures['monitor'];
   }
   const users: Partial<Record<Persona, string | null>> = { SYSADMIN: await systemAdminId(), ANON: null };
   const member = async (p: Persona, buId: string, role: 'OWNER' | 'ADMIN' | 'MAINTAINER' | 'READER', status: 'ACTIVE' | 'DISABLED' = 'ACTIVE') => {
@@ -390,6 +427,7 @@ describe('authorization matrix (P2 §4, §10)', () => {
               (await prisma.savedView.create({ data: { buId: fx.bu[t].id, name: `matrix fresh ${randomUUID()}`, definition: VIEW_DEF, createdById: fx.users.SYSADMIN! } })).id,
             comment: async () =>
               (await prisma.defectComment.create({ data: { checkResultId: fx.checkResult[t], authorId: fx.users[p] ?? fx.users.SYSADMIN!, body: 'mine' } })).id,
+            monitor: () => makeMonitor(fx.project[t]),
           };
           const r = await c.build(fx, t, h);
           const url = `http://dvt.test${r.url ?? `/api/${c.route}`}`;
