@@ -67,6 +67,22 @@ enum RunStatus {
   PASSED_WITH_EXCEPTIONS // effective status only (P2 §5.2)
 }
 
+// Rules demo (SPEC_MONITORS_AND_RULES §5, A3): additive only. Null on runs/defects recorded before
+// classification existed ("Not classified").
+enum Tier {
+  MATCH
+  EXPECTED
+  REVIEW
+  EXTREME
+}
+
+enum TierRunStatus {
+  PASSED
+  PASSED_WITH_EXCEPTIONS
+  NEEDS_REVIEW
+  FAILED
+}
+
 enum CheckStatus {
   PASS
   FAIL
@@ -340,23 +356,27 @@ model AuditEvent {
 }
 
 model Project {
-  id              String           @id @default(cuid())
-  buId            String
-  bu              BusinessUnit     @relation(fields: [buId], references: [id], onDelete: Restrict)
-  name            String // unique per BU (gap analysis C-1)
-  description     String?
-  enabled         Boolean          @default(true)
-  scheduleType    ScheduleType     @default(MANUAL)
-  scheduleConfig  Json? // UI inputs, e.g. { times: ["06:00","18:00"] } or { everyHours: 4, minute: 0 }
-  cronExpressions String[] // derived from scheduleConfig
-  timezone        String           @default("UTC")
-  connections     Connection[]
-  checks          Check[]
-  runs            Run[]
-  readers         ProjectAccess[]
-  acceptanceRules AcceptanceRule[]
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  id                 String           @id @default(cuid())
+  buId               String
+  bu                 BusinessUnit     @relation(fields: [buId], references: [id], onDelete: Restrict)
+  name               String // unique per BU (gap analysis C-1)
+  description        String?
+  enabled            Boolean          @default(true)
+  scheduleType       ScheduleType     @default(MANUAL)
+  scheduleConfig     Json? // UI inputs, e.g. { times: ["06:00","18:00"] } or { everyHours: 4, minute: 0 }
+  cronExpressions    String[] // derived from scheduleConfig
+  timezone           String           @default("UTC")
+  connections        Connection[]
+  checks             Check[]
+  runs               Run[]
+  readers            ProjectAccess[]
+  acceptanceRules    AcceptanceRule[]
+  /// Rules demo: the project's one rule set (YAML, §6). Null = no rule set (every difference is Review, A2).
+  ruleSetYaml        String?
+  ruleSetUpdatedAt   DateTime?
+  ruleSetUpdatedById String?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
 
   @@unique([buId, name])
   @@index([buId])
@@ -427,9 +447,9 @@ model Check {
 }
 
 model Run {
-  id                String        @id @default(cuid())
+  id                String         @id @default(cuid())
   projectId         String
-  project           Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project           Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
   trigger           RunTrigger
   status            RunStatus // effective status (P2 §5.2)
   rawStatus         RunStatus // status computed by the run itself
@@ -438,15 +458,19 @@ model Run {
   deletedByUserId   String?
   signOff           RunSignOff?
   statusReason      String?
-  startedAt         DateTime      @default(now())
+  startedAt         DateTime       @default(now())
   finishedAt        DateTime?
   durationMs        Int?
-  checksTotal       Int           @default(0)
-  checksPassed      Int           @default(0)
-  checksFailed      Int           @default(0)
-  checksErrored     Int           @default(0)
-  defectsTotal      Int           @default(0)
+  checksTotal       Int            @default(0)
+  checksPassed      Int            @default(0)
+  checksFailed      Int            @default(0)
+  checksErrored     Int            @default(0)
+  defectsTotal      Int            @default(0)
   snapshot          Json // connection labels/engines/hosts (no secrets) + checks as executed
+  /// Rules demo (A3): status from current tiers. Null = run recorded before classification ("Not classified").
+  tierStatus        TierRunStatus?
+  /// Rule set name used to classify this run (null = none; every difference Review).
+  ruleSetName       String?
   results           CheckResult[]
 
   @@index([projectId, startedAt])
@@ -473,6 +497,9 @@ model CheckResult {
   /// Result column names in query order (D-098): Defect.row is jsonb, which does not keep key order.
   sourceColumns    String[]        @default([])
   targetColumns    String[]        @default([])
+  /// Rules demo (§7.3): exact defect counts per tier over ALL defects (stored or capped), see
+  /// src/lib/rules/tiers.ts StoredTierCounts: { expected, review, extreme, raw: {…} }. Null = not classified.
+  tierCounts       Json?
   defects          Defect[]
   comments         DefectComment[]
 
@@ -495,6 +522,10 @@ model Defect {
   acceptedAt       DateTime?
   acceptanceReason String?
   acceptedByRuleId String?
+  /// Rules demo (§7.2): tier from the rule set at run time; null = not classified. A Phase 2 acceptance
+  /// (status ACCEPTED) counts as EXPECTED wherever tiers are shown or counted.
+  tier             Tier?
+  ruleName         String?
   comments         DefectComment[]
 
   @@index([checkResultId, type])

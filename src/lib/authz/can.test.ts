@@ -37,6 +37,7 @@ const SPEC_MATRIX: Record<Permission, string> = {
   'report:restore': 'Y----',
   'defect:comment': 'YYYYa',
   'defect:accept': 'YYYY-',
+  'ruleSet:read': 'YYYY-',
   'report:signOff': 'YYYY-',
   'view:read': 'YYYYY',
   'view:create': 'YYYY-',

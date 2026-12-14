@@ -77,6 +77,9 @@ export const PERMISSIONS = {
   'report:restore': { scope: 'project', archivedOk: true, grants: SYS() },
   'defect:comment': { scope: 'project', grants: g(true, true, true, 'assigned') },
   'defect:accept': { scope: 'project', grants: g(true, true, true, false) },
+  // Rules demo (SPEC_MONITORS_AND_RULES §0.3): the rule set YAML is Maintainer and above; Report Readers
+  // see tiers and rule names on differences only. Editing the rule set is `project:update`.
+  'ruleSet:read': { scope: 'project', archivedOk: true, grants: g(true, true, true, false) },
   'report:signOff': { scope: 'project', grants: g(true, true, true, false) },
   'view:read': { scope: 'bu', archivedOk: true, grants: g(true, true, true, true) },
   'view:create': { scope: 'bu', grants: g(true, true, true, false) },
