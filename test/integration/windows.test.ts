@@ -75,6 +75,12 @@ describe('connectors bind the window as parameters', () => {
     };
     // TIMESTAMP column: the offset is dropped, so the Chicago wall clock applies (08:00:01–10:45:01) → order 4.
     expect(await ids('SELECT order_id FROM orders WHERE created_at >= {{window_start}} AND created_at < {{window_end}} ORDER BY 1')).toEqual(['4']);
+    // MySQL with the same Chicago window (plain wall-clock strings) selects the same order.
+    const my = bindWindow('SELECT order_id FROM orders WHERE created_at >= {{window_start}} AND created_at < {{window_end}} ORDER BY 1', 'MYSQL', w, 'America/Chicago');
+    expect(my.params).toEqual(['2026-02-02 08:00:01', '2026-02-10 10:45:01']);
+    expect((await withConnector(FIXTURES.targetMysql, (c) => c.query(my.sql, { ...Q, params: my.params }))).rows.map((r) => String(r[0]))).toEqual(['4']);
+    // timestamptz from the stored Chicago wall clock: the same instants as the TIMESTAMP comparison → order 4.
+    expect(await ids("SELECT order_id FROM orders WHERE created_at AT TIME ZONE 'America/Chicago' >= {{window_start}} AND created_at AT TIME ZONE 'America/Chicago' < {{window_end}} ORDER BY 1")).toEqual(['4']);
     // timestamptz expression (stored values read as UTC instants): exact instants → order 5 (16:45Z), not 4 (14:00Z).
     expect(await ids("SELECT order_id FROM orders WHERE created_at AT TIME ZONE 'UTC' >= {{window_start}} AND created_at AT TIME ZONE 'UTC' < {{window_end}} ORDER BY 1")).toEqual(['5']);
   });
@@ -168,7 +174,17 @@ describe('runs bind the previous interval of the schedule (fixtures/checks/windo
     expect(await result(mar, 'customers_row_count')).toMatchObject({ status: 'FAIL', defectCount: 1 });
   }, 120_000);
 
-  it('a MANUAL project has no window: placeholder checks are ERROR with a clear message, others run', async () => {
+  it('a Chicago DAILY schedule: PG and MySQL both bind the Chicago calendar day and see the same orders', async () => {
+    const id = await create('chicago', FIXTURES.targetMysql, 'fixtures/checks/window/target_window_checks.mysql.sql', { type: 'DAILY', time: '00:30' });
+    projects.chicago = id;
+    await prisma.project.update({ where: { id }, data: { timezone: 'America/Chicago' } });
+    // 2026-02-19 01:45 CST → window = 2026-02-18 00:00–24:00 Chicago (06:00Z–06:00Z): order 6 (08:00) on both sides.
+    const runId = await runAt(id, new Date('2026-02-19T07:45:00Z'));
+    expect((await getRun(runId))?.window).toEqual({ start: '2026-02-18T06:00:00.000Z', end: '2026-02-19T06:00:00.000Z' });
+    expect(await result(runId, 'orders_in_window')).toMatchObject({ status: 'PASS', errorMessage: null, defectCount: 0 });
+  }, 120_000);
+
+    it('a MANUAL project has no window: placeholder checks are ERROR with a clear message, others run', async () => {
     const runId = await runAt(projects.manual, new Date('2026-03-29T00:45:00Z'));
     expect((await getRun(runId))?.window).toBeNull();
     expect(await result(runId, 'orders_in_window')).toMatchObject({ status: 'ERROR', errorMessage: NO_WINDOW_MESSAGE });
