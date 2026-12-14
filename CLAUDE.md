@@ -8,6 +8,8 @@ You are building **DVT**, an internal tool that validates data after a database 
 - `examples/` — sample checks files showing the `.sql` format (SPEC §5).
 - **Phase 2 (branch `phase-2`):** `SPEC_PHASE2.md` ("P2 §n") extends SPEC.md and **wins where they differ**. `BUILD_PLAN_PHASE2.md` gives the stages (P2.0–P2.9), `docs/phase2-gap-analysis.md` maps every Phase 1 route/page to its Phase 2 permission.
 
+- **Monitors & rules (branch `monitors-and-rules`):** `SPEC_MONITORS_AND_RULES.md` ("MR §n") extends SPEC.md and SPEC_PHASE2.md and **wins where they differ**. `BUILD_PLAN_MONITORS_AND_RULES.md` gives the stages (MR0–MR7); `docs/monitors-gap-analysis.md` is the change list from the current code.
+
 If SPEC and this file disagree, SPEC wins. If SPEC is ambiguous, pick the simplest option that satisfies the acceptance criteria (SPEC §16), note the decision in `docs/decisions.md`, and keep going — do not stop to ask unless the choice would be hard to undo.
 
 ## How to work
@@ -37,6 +39,13 @@ If SPEC and this file disagree, SPEC wins. If SPEC is ambiguous, pick the simple
 - Every audited action (P2 §6) writes its `AuditEvent` in the same transaction as the change; audit details never contain secrets.
 - The test-only auth bypass works only with `NODE_ENV=test` **and** `DVT_TEST_AUTH=true`; the app refuses to boot otherwise if `DVT_TEST_AUTH` is set.
 - Match Entra users by `oid` + `tid`, never by email.
+
+## Monitors & rules hard rules
+- **The rules engine (`src/lib/rules`) and the pattern detector (`src/lib/rules/patterns.ts`) are pure**: no I/O, no framework or Prisma imports, like `compare` and `sql-parser`.
+- **Every query DVT sends to a validated database holds a connection slot** (checks, freshness queries, Test connection), released in a `finally` block (MR §3).
+- **Window values are always bind parameters** (`{{window_start}}`/`{{window_end}}` → the engine's bind syntax), never string substitution into SQL (MR A6).
+- **Rule suggestions never auto-apply**: a person accepts each one, and accepting writes a new rule set version (MR §9).
+- A project is a workspace: connections have no source/target role; schedules, overlap protection and windows belong to the **monitor**; checks belong to a **query set**.
 
 ## Project layout (target)
 ```
