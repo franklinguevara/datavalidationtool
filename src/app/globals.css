@@ -46,6 +46,10 @@
   --color-status-accepted-bg: var(--status-accepted-bg);
   --color-status-skipped: var(--status-skipped);
   --color-status-skipped-bg: var(--status-skipped-bg);
+  --color-tier-expected: var(--tier-expected);
+  --color-tier-expected-bg: var(--tier-expected-bg);
+  --color-tier-review: var(--tier-review);
+  --color-tier-review-bg: var(--tier-review-bg);
   --color-overlay: var(--overlay);
   --color-code-keyword: var(--code-keyword);
   --color-code-string: var(--code-string);

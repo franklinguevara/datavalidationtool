@@ -2,7 +2,7 @@ import { ArrowRight, CalendarClock } from 'lucide-react';
 import { EngineTag } from '@/components/EngineTag';
 import { Pager, RunsTable } from '@/components/RunsTable';
 import { Breadcrumbs } from '@/components/shell/Breadcrumbs';
-import { StatusBadge } from '@/components/status';
+import { runDisplayStatus, StatusBadge } from '@/components/status';
 import { t } from '@/i18n/en';
 import { formatRelative } from '@/lib/format';
 import type { listRuns, readerProjectView } from '@/lib/repos/projects';
@@ -20,12 +20,15 @@ export function ReadOnlyProject({
   projectPath,
   buSlug,
   buName,
+  rules,
 }: {
   project: View;
   runs: Awaited<ReturnType<typeof listRuns>> | null;
   projectPath: string;
   buSlug: string;
   buName: string;
+  /** Read-only rule set section, for actors with ruleSet:read but not project:update (e.g. an archived BU). */
+  rules?: React.ReactNode;
 }) {
   const latest = runs?.page === 1 ? runs.runs[0] : undefined;
   return (
@@ -34,7 +37,7 @@ export function ReadOnlyProject({
       <header className="space-y-2">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-2xl font-semibold">{project.name}</h1>
-          {latest ? <StatusBadge status={latest.status} size="lg" /> : null}
+          {latest ? <StatusBadge status={runDisplayStatus(latest)} size="lg" /> : null}
         </div>
         {project.description ? <p className="max-w-prose text-sm text-muted-foreground">{project.description}</p> : null}
         <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
@@ -108,6 +111,8 @@ export function ReadOnlyProject({
           </table>
         </div>
       </section>
+
+      {rules ? <section className="space-y-3">{rules}</section> : null}
 
       {runs ? (
         <section aria-labelledby="runs-heading" className="space-y-3">

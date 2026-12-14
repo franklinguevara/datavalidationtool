@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { StatusBadge, statusMeta } from '@/components/status';
+import { runDisplayStatus, StatusBadge, statusMeta } from '@/components/status';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -79,7 +79,7 @@ export function RunsHistory({ basePath, runs, timezone, canDelete }: { basePath:
                   <td className="px-4 py-3 whitespace-nowrap">{when}</td>
                   <td className="px-4 py-3">
                     <span className="flex flex-wrap items-center gap-1.5">
-                      <StatusBadge status={r.status} />
+                      <StatusBadge status={runDisplayStatus(r)} />
                       {r.signedOff ? (
                         <span className="inline-flex items-center gap-1 text-xs font-medium text-status-pass">
                           <ShieldCheck className="size-3.5" aria-hidden />
@@ -87,7 +87,8 @@ export function RunsHistory({ basePath, runs, timezone, canDelete }: { basePath:
                         </span>
                       ) : null}
                     </span>
-                    {r.status !== r.rawStatus ? <p className="mt-1 text-xs text-muted-foreground">{t.report.originally(statusMeta(r.rawStatus).label)}</p> : null}
+                    {/* Classified runs show their tier status (A3); the Phase 1 "originally" note applies to the others. */}
+                    {!(r as { tierStatus?: string | null }).tierStatus && r.status !== r.rawStatus ? <p className="mt-1 text-xs text-muted-foreground">{t.report.originally(statusMeta(r.rawStatus).label)}</p> : null}
                     {r.statusReason && (
                       <p className="mt-1 max-w-xs truncate text-xs text-muted-foreground" title={r.statusReason}>
                         {r.statusReason}

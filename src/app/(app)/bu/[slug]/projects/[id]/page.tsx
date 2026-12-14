@@ -4,10 +4,12 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { AutoRefresh } from '@/components/AutoRefresh';
 import { ProjectTabs } from '@/components/projects/ProjectTabs';
+import { RuleSetEditor } from '@/components/rules/RuleSetEditor';
 import { RunProgress, RunsHistory } from '@/components/RunsHistory';
 import { Pager } from '@/components/RunsTable';
 import { Breadcrumbs } from '@/components/shell/Breadcrumbs';
 import { IssueList } from '@/components/SqlFilePicker';
+import { runDisplayStatus } from '@/components/status';
 import { t } from '@/i18n/en';
 import { oracleEnabled } from '@/lib/connectors/oracle-flag';
 import { formatDateTime, formatRelative } from '@/lib/format';
@@ -39,9 +41,13 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
   const runs = can(actor, 'report:read', scope)
     ? await listRuns(project.id, pageParam(typeof sp.page === 'string' ? sp.page : null))
     : null;
+  // Rule set (SPEC_MONITORS_AND_RULES §12.2): ruleSet:read to see it (never Report Readers), project:update
+  // to edit. The API enforces the same permissions; this only decides what to render.
+  const canEditRules = can(actor, 'project:update', scope);
+  const rulesSection = can(actor, 'ruleSet:read', scope) ? <RuleSetEditor projectId={project.id} canEdit={canEditRules} timezone={project.timezone} /> : null;
   // Readers (and System Admins in an archived BU) get the read-only overview (P2 §1.3 note).
   if (!can(actor, 'project:update', scope)) {
-    return <ReadOnlyProject project={readerProjectView(project)} runs={runs} projectPath={projectPath} buSlug={slug} buName={project.bu.name} />;
+    return <ReadOnlyProject project={readerProjectView(project)} runs={runs} projectPath={projectPath} buSlug={slug} buName={project.bu.name} rules={rulesSection} />;
   }
   const { SOURCE: source, TARGET: target } = project.connections;
   const readers = can(actor, 'member:read', scope) ? await projectReaders(project.id) : null;
@@ -68,7 +74,7 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
         snowflake={source?.engine === 'SNOWFLAKE' || target?.engine === 'SNOWFLAKE'}
         running={Boolean(project.runningRunId)}
         blockedReason={blockedReason}
-        latestStatus={facts.latest?.status ?? null}
+        latestStatus={facts.latest ? runDisplayStatus(facts.latest) : null}
         nextRun={project.enabled && project.nextRuns[0] ? formatRelative(project.nextRuns[0], now) : null}
         runCount={facts.runCount}
         canManage={can(actor, 'project:update', scope)}
@@ -149,6 +155,7 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
               </>
             ),
           },
+          ...(rulesSection ? [{ value: 'rules', label: t.ruleSet.tab, content: rulesSection }] : []),
           {
             value: 'settings',
             label: P.tabs.settings,

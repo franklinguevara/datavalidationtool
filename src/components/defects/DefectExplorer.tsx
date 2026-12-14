@@ -7,7 +7,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { cn } from 'cn';
 import { CommentThread, useComments } from '@/components/Comments';
-import { StatusBadge } from '@/components/status';
+import { byTier, StatusBadge, TierBadge, tierCountList } from '@/components/status';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -17,6 +17,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { t } from '@/i18n/en';
 import { api } from '@/lib/client-api';
 import { formatCount } from '@/lib/format';
+import { effectiveTier, TIER_DISPLAY_ORDER, type RuleTier } from '@/lib/rules/tiers';
 import { keyColumnsOf, orderedRow, rowPreview, rowText, sideCell, type ResultColumns } from '@/lib/defect-display';
 import { Difference, KeyValue, RawValue, SideValue, defectTypeLabel, pairs } from './values';
 
@@ -34,15 +35,22 @@ export interface ExplorerDefect {
   acceptedAt: string | null;
   acceptanceReason: string | null;
   comments: number;
+  /** Tier as classified by the rules (SPEC_MONITORS_AND_RULES §7.2); null/absent before classification. */
+  tier?: RuleTier | null;
+  ruleName?: string | null;
 }
+
+/** Effective tier (§8): a defect accepted through Phase 2 counts as Expected. */
+const tierOf = (d: ExplorerDefect): RuleTier | null => effectiveTier({ tier: d.tier ?? null, status: d.status });
+const TIER_PARAM = new Set<string>(TIER_DISPLAY_ORDER);
 
 type StatusFilter = 'ALL' | 'OPEN' | 'ACCEPTED';
 type Selection = { defectIds: string[] } | { checkResultId: string; type: string };
 
-const COLUMNS = ['select', 'type', 'key', 'column', 'source', 'target', 'difference', 'count', 'status', 'open'] as const;
+const COLUMNS = ['select', 'tier', 'type', 'key', 'column', 'source', 'target', 'difference', 'count', 'status', 'open'] as const;
 type Col = (typeof COLUMNS)[number];
-const DEFAULT_WIDTHS: Record<Col, number> = { select: 44, type: 136, key: 160, column: 120, source: 180, target: 180, difference: 128, count: 64, status: 120, open: 48 };
-const RESIZABLE: Col[] = ['type', 'key', 'column', 'source', 'target', 'difference'];
+const DEFAULT_WIDTHS: Record<Col, number> = { select: 44, tier: 200, type: 136, key: 160, column: 120, source: 180, target: 180, difference: 128, count: 64, status: 120, open: 48 };
+const RESIZABLE: Col[] = ['tier', 'type', 'key', 'column', 'source', 'target', 'difference'];
 const ROW_ESTIMATE = 44;
 
 /**
@@ -62,6 +70,7 @@ export function DefectExplorer({
   canComment,
   finished,
   initial,
+  classified = false,
 }: {
   runId: string;
   checkResultId: string;
@@ -72,13 +81,16 @@ export function DefectExplorer({
   canAccept: boolean;
   canComment: boolean;
   finished: boolean;
-  initial: { type?: string; column?: string; q?: string; status?: string };
+  initial: { type?: string; column?: string; q?: string; status?: string; tier?: string };
+  /** The run was classified by deviation rules: show tiers, tier chips and rule names. */
+  classified?: boolean;
 }) {
   const router = useRouter();
   const { comments, reload } = useComments(checkResultId);
   const [type, setType] = useState<string | null>(initial.type ?? null);
   const [column, setColumn] = useState(initial.column ?? '');
   const [q, setQ] = useState(initial.q ?? '');
+  const [tier, setTier] = useState<string | null>(classified && initial.tier && TIER_PARAM.has(initial.tier) ? initial.tier : null);
   const [status, setStatus] = useState<StatusFilter>(initial.status === 'OPEN' || initial.status === 'ACCEPTED' ? initial.status : 'ALL');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [panel, setPanel] = useState<string | null>(null);
@@ -98,8 +110,22 @@ export function DefectExplorer({
     set('column', column.trim() || null);
     set('q', q.trim() || null);
     set('status', status === 'ALL' ? null : status);
+    set('tier', tier);
     window.history.replaceState(window.history.state, '', u);
-  }, [type, column, q, status]);
+  }, [type, column, q, status, tier]);
+
+  /** Effective tier counts for the chips, worst first (§12.5). */
+  const tierCounts = useMemo(() => {
+    if (!classified) return [];
+    const c = { expected: 0, review: 0, extreme: 0 };
+    for (const d of defects) {
+      const x = tierOf(d);
+      if (x === 'EXPECTED') c.expected++;
+      else if (x === 'REVIEW') c.review++;
+      else if (x === 'EXTREME') c.extreme++;
+    }
+    return tierCountList(c);
+  }, [defects, classified]);
 
   const typeCounts = useMemo(() => {
     const m = new Map<string, number>();
@@ -110,14 +136,17 @@ export function DefectExplorer({
   const shown = useMemo(() => {
     const col = column.trim().toLowerCase();
     const query = q.trim().toLowerCase();
-    return defects.filter(
+    const list = defects.filter(
       (d) =>
+        (!tier || tierOf(d) === tier) &&
         (!type || d.type === type) &&
         (status === 'ALL' || d.status === status) &&
         (!col || (d.column ?? '').toLowerCase().includes(col)) &&
         (!query || (pairs(d.key) ?? pairs(d.row) ?? '').toLowerCase().includes(query)),
     );
-  }, [defects, type, column, q, status]);
+    // Classified runs list the worst differences first (Extreme → Review → Expected); stable otherwise.
+    return classified ? list.map((d, i) => [d, i] as const).sort((a, b) => byTier(tierOf(a[0]), tierOf(b[0])) || a[1] - b[1]).map(([d]) => d) : list;
+  }, [defects, type, column, q, status, tier, classified]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual returns functions React Compiler can't memoize; this component isn't compiled-memoized
@@ -196,9 +225,10 @@ export function DefectExplorer({
   }
 
   const keyColumns = useMemo(() => keyColumnsOf(defects), [defects]);
-  const filtersActive = Boolean(type || column.trim() || q.trim() || status !== 'ALL');
+  const filtersActive = Boolean(type || tier || column.trim() || q.trim() || status !== 'ALL');
   const c = t.defects.col;
   const headers: { col: Col; label: string; className?: string }[] = [
+    ...(classified ? [{ col: 'tier' as const, label: t.tiers.col }] : []),
     { col: 'type', label: c.type },
     { col: 'key', label: t.defects.keyCol(keyColumns) },
     { col: 'column', label: c.column },
@@ -213,6 +243,14 @@ export function DefectExplorer({
     <div className="space-y-4">
       {/* Toolbar: type chips, then search and filters */}
       <div className="space-y-3 print:hidden">
+        {classified ? (
+          <div role="group" aria-label={t.tiers.filter} className="flex flex-wrap gap-2">
+            <Chip active={!tier} onClick={() => setTier(null)} label={t.tiers.all} count={defects.length} />
+            {tierCounts.map(({ tier: x, count }) => (
+              <Chip key={x} active={tier === x} onClick={() => setTier(tier === x ? null : x)} label={<TierChipLabel tier={x} />} count={count} />
+            ))}
+          </div>
+        ) : null}
         <div role="group" aria-label={t.defects.filterByType} className="flex flex-wrap gap-2">
           <Chip active={!type} onClick={() => setType(null)} label={t.defects.allTypes} count={defects.length} />
           {typeCounts.map(([ty, n]) => (
@@ -249,6 +287,7 @@ export function DefectExplorer({
               size="sm"
               onClick={() => {
                 setType(null);
+                setTier(null);
                 setColumn('');
                 setQ('');
                 setStatus('ALL');
@@ -282,7 +321,7 @@ export function DefectExplorer({
           <table className="w-full table-fixed border-separate border-spacing-0 text-sm" aria-rowcount={shown.length + 1}>
             <caption className="sr-only">{t.defects.caption(checkName)}</caption>
             <colgroup>
-              {COLUMNS.filter((col) => selectable || col !== 'select').map((col) => (
+              {COLUMNS.filter((col) => (selectable || col !== 'select') && (classified || col !== 'tier')).map((col) => (
                 <col key={col} style={{ width: widths[col] }} />
               ))}
             </colgroup>
@@ -340,6 +379,7 @@ export function DefectExplorer({
                     index={vi.index}
                     isSel={selected.has(d.id)}
                     selectable={selectable}
+                    classified={classified}
                     measure={virtualizer.measureElement}
                     columns={columns}
                     keyColumns={keyColumns}
@@ -407,6 +447,7 @@ export function DefectExplorer({
               checkName={checkName}
               columns={columns}
               selectable={selectable}
+              classified={classified}
               busy={busy}
               onAccept={() => setAccepting({ defectIds: [panelDefect.id] })}
               onReopen={() => reopen({ defectIds: [panelDefect.id] })}
@@ -479,7 +520,26 @@ export function DefectExplorer({
   );
 }
 
-function Chip({ active, onClick, label, count }: { active: boolean; onClick: () => void; label: string; count: number }) {
+function TierChipLabel({ tier }: { tier: RuleTier }) {
+  return <TierBadge tier={tier} size="sm" className="-mx-1.5 bg-transparent" />;
+}
+
+/** Badge plus the rule that decided it (or the default / the acceptance). */
+function TierCell({ d }: { d: ExplorerDefect }) {
+  const rule = d.status === 'ACCEPTED' ? t.tiers.accepted(d.acceptedBy ?? t.common.none) : (d.ruleName ?? (d.tier ? t.tiers.noRule : null));
+  return (
+    <span className="flex min-w-0 flex-col items-start gap-1">
+      <TierBadge tier={tierOf(d)} size="sm" />
+      {rule ? (
+        <span className={cn('max-w-full truncate text-xs', d.ruleName && d.status !== 'ACCEPTED' ? 'text-foreground' : 'text-muted-foreground')} title={rule}>
+          {rule}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function Chip({ active, onClick, label, count }: { active: boolean; onClick: () => void; label: React.ReactNode; count: number }) {
   return (
     <button
       type="button"
@@ -514,6 +574,7 @@ const DefectRow = memo(function DefectRow({
   index,
   isSel,
   selectable,
+  classified,
   measure,
   columns,
   keyColumns,
@@ -524,6 +585,7 @@ const DefectRow = memo(function DefectRow({
   index: number;
   isSel: boolean;
   selectable: boolean;
+  classified: boolean;
   measure: (el: Element | null) => void;
   columns: ResultColumns;
   keyColumns: string[];
@@ -546,6 +608,11 @@ const DefectRow = memo(function DefectRow({
         {selectable ? (
           <td className="border-b px-3 py-2.5 print:hidden">
             <Checkbox aria-label={t.defects.selectOne} checked={isSel} onCheckedChange={() => onToggle(d.id)} />
+          </td>
+        ) : null}
+        {classified ? (
+          <td className="border-b px-3 py-2">
+            <TierCell d={d} />
           </td>
         ) : null}
         <td className="border-b px-3 py-2.5 text-xs">{defectTypeLabel(d.type)}</td>
@@ -624,6 +691,7 @@ function DefectPanel({
   checkName,
   columns,
   selectable,
+  classified,
   busy,
   onAccept,
   onReopen,
@@ -634,6 +702,7 @@ function DefectPanel({
   checkName: string;
   columns: ResultColumns;
   selectable: boolean;
+  classified: boolean;
   busy: boolean;
   onAccept: () => void;
   onReopen: () => void;
@@ -658,6 +727,15 @@ function DefectPanel({
         </SheetDescription>
       </SheetHeader>
 
+      {classified ? (
+        <div className="space-y-1">
+          <TierBadge tier={tierOf(d)} />
+          <p className="text-sm">
+            <span className="text-muted-foreground">{t.tiers.rule}: </span>
+            {d.ruleName ?? t.tiers.noRule}
+          </p>
+        </div>
+      ) : null}
       <div className="flex flex-wrap items-center gap-3">
         <StatusBadge status={d.status === 'ACCEPTED' ? 'ACCEPTED' : 'OPEN'} />
         {d.status === 'ACCEPTED' && d.acceptedBy ? (

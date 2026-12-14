@@ -47,6 +47,12 @@
   --status-skipped: #5b6b82; /* adjusted from #64748B */
   --status-skipped-bg: #f4f5f6;
 
+  /* Difference tiers (SPEC_MONITORS_AND_RULES §12.1). Match = --status-pass, Extreme = --status-fail. */
+  --tier-expected: #0e7490;
+  --tier-expected-bg: #edf5f7;
+  --tier-review: #b45309;
+  --tier-review-bg: #faf3ee;
+
   /* Scrim behind dialogs and sheets */
   --overlay: rgb(10 34 64 / 0.45);
 
@@ -140,6 +146,11 @@
   --status-accepted-bg: #292c4c;
   --status-skipped: #94a3b8;
   --status-skipped-bg: #263042;
+
+  --tier-expected: #22b8cf;
+  --tier-expected-bg: #15323d;
+  --tier-review: #f0a04b;
+  --tier-review-bg: #352f30;
 
   --overlay: rgb(0 0 0 / 0.6);
 

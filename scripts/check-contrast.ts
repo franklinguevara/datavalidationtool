@@ -40,6 +40,13 @@ const PAIRS: [string, string, number, string][] = [
     [`--status-${s}`, '--surface', TEXT, `${s} text on card`],
     [`--status-${s}`, '--bg', TEXT, `${s} text on page`],
   ]),
+  // Difference tiers (SPEC_MONITORS_AND_RULES §12.1): label on its tint, on surfaces, and as icons
+  ...['expected', 'review'].flatMap((s): [string, string, number, string][] => [
+    [`--tier-${s}`, `--tier-${s}-bg`, TEXT, `${s} tier badge`],
+    [`--tier-${s}`, '--surface', TEXT, `${s} tier text on card`],
+    [`--tier-${s}`, '--surface-raised', TEXT, `${s} tier text on raised card`],
+    [`--tier-${s}`, '--bg', TEXT, `${s} tier text on page`],
+  ]),
   // Diff highlights keep body text readable
   ['--text', '--diff-source-bg', TEXT, 'diff source highlight'],
   ['--text', '--diff-target-bg', TEXT, 'diff target highlight'],

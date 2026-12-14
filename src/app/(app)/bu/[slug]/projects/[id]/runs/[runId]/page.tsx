@@ -17,7 +17,7 @@ import { RunActions } from '@/components/RunActions';
 import { Breadcrumbs } from '@/components/shell/Breadcrumbs';
 import { ErrorState } from '@/components/states/ErrorState';
 import { TableSkeleton } from '@/components/states/Skeletons';
-import { byAttention, StatusBadge, StatusIcon, statusMeta } from '@/components/status';
+import { byAttention, byTier, readTierCounts, runDisplayStatus, StatusBadge, StatusIcon, statusMeta, TierBadge, tierCountList } from '@/components/status';
 import { buttonVariants } from '@/components/ui/button';
 import { t } from '@/i18n/en';
 import { DEFECT_TYPES } from '@/lib/compare/types';
@@ -29,6 +29,7 @@ import { can } from '@/lib/authz/can';
 import { getRun, listDefects, type RunDetail } from '@/lib/repos/projects';
 import { authorize, runScope } from '@/lib/repos/scope';
 import type { SnapshotConnection } from '@/lib/runs/snapshot';
+import { addCounts, worstTier, zeroCounts, type StoredTierCounts, type TierCounts } from '@/lib/rules/tiers';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: t.report.eyebrow };
@@ -39,8 +40,19 @@ const CHUNK = 500;
 
 const str = (v: string | string[] | undefined) => (typeof v === 'string' ? v : undefined);
 
-type Result = RunDetail['results'][number];
-type Initial = { type?: string; column?: string; q?: string; status?: string };
+/**
+ * Tier fields (SPEC_MONITORS_AND_RULES §7.2, §11) as the report repo returns them once classification
+ * lands; optional so runs recorded before rules (null) render exactly as before.
+ */
+type Run = RunDetail & { tierStatus?: string | null; ruleSetName?: string | null };
+type Result = RunDetail['results'][number] & { tierCounts?: unknown };
+type Initial = { type?: string; column?: string; q?: string; status?: string; tier?: string };
+
+const countsOf = (r: Result): StoredTierCounts | null => readTierCounts(r.tierCounts);
+/** A check's worst tier; couldn't-run checks have none. */
+const checkTier = (r: Result) => (r.rawStatus === 'ERROR' ? null : worstTier(countsOf(r) ?? zeroCounts()));
+/** §12.5 failing order: Extreme → couldn't run → Review → Expected → Match. */
+const tierRank = (r: Result) => (r.rawStatus === 'ERROR' ? 0.5 : byTier(checkTier(r), 'EXTREME'));
 
 /** Run report — the most important screen (DESIGN_SPEC §6.4). */
 export default async function RunReportPage({ params, searchParams }: PageProps<'/bu/[slug]/projects/[id]/runs/[runId]'>) {
@@ -51,18 +63,23 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
   // before any Suspense boundary so out-of-reach runs answer a real 404 (D-080, D-086).
   const scope = await guard(async () => authorize(actor, 'report:read', await runScope(runId)));
   if (scope.projectId !== id || scope.buSlug !== slug) notFound();
-  const run = await getRun(scope.runId);
+  const run: Run | null = await getRun(scope.runId);
   if (!run) notFound();
+  const classified = Boolean(run.tierStatus);
   const canExport = can(actor, 'report:export', scope);
   const tz = run.project.timezone;
   const print = str(sp.print) === '1' && canExport;
 
   // Failed → couldn't run → accepted → passed (§6.4), then by name.
-  const results = [...run.results].sort((a, b) => byAttention(a.status, b.status) || a.checkName.localeCompare(b.checkName));
+  // Classified runs: Extreme → couldn't run → Review → Expected → Match (§12.5).
+  const results = [...(run.results as Result[])].sort(
+    (a, b) => (classified ? tierRank(a) - tierRank(b) : byAttention(a.status, b.status)) || a.checkName.localeCompare(b.checkName),
+  );
   /** Each check as run (test report 1650, F9, F10), in the project's check order. */
   const evidence = (run.snapshot?.checks ?? []).map(checkEvidence);
   const evidenceOf = new Map(evidence.map((ev) => [ev.name, ev]));
-  const selected = results.find((r) => r.id === str(sp.check)) ?? results.find((r) => r.status !== 'PASS') ?? null;
+  const selected =
+    results.find((r) => r.id === str(sp.check)) ?? (classified ? results.find((r) => checkTier(r) !== 'MATCH') : results.find((r) => r.status !== 'PASS')) ?? null;
   const canSignOff = can(actor, 'report:signOff', scope);
   // Revoke: the signer, or whoever manages the BU (D-070).
   const canRevoke = Boolean(run.signOff) && canSignOff && (run.signOff?.signedById === actor.user?.id || can(actor, 'member:updateRole', scope));
@@ -116,14 +133,14 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
           <h2 id="checks-heading" className="text-lg font-semibold">
             {t.report.checksHeading}
           </h2>
-          {!print && results.length > 1 ? <p className="text-sm text-muted-foreground">{t.report.checksCaption}</p> : null}
+          {!print && results.length > 1 ? <p className="text-sm text-muted-foreground">{classified ? t.tiers.checksCaption : t.report.checksCaption}</p> : null}
         </div>
         {results.length === 0 ? (
           <p className="rounded-md border border-dashed bg-surface px-4 py-8 text-center text-sm text-muted-foreground">
             {run.status === 'RUNNING' ? t.report.noChecksYet : t.report.noChecks}
           </p>
         ) : (
-          <CheckSummary results={results} evidenceOf={evidenceOf} selectedId={print ? null : (selected?.id ?? null)} hrefFor={(checkId) => `${base}?check=${checkId}#check-detail`} linked={!print} />
+          <CheckSummary classified={classified} results={results} evidenceOf={evidenceOf} selectedId={print ? null : (selected?.id ?? null)} hrefFor={(checkId) => `${base}?check=${checkId}#check-detail`} linked={!print} />
         )}
       </section>
 
@@ -139,8 +156,9 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
             <h2 id="check-detail-heading" className="font-mono text-lg font-semibold">
               {selected.checkName}
             </h2>
-            <StatusBadge status={selected.status} />
-            {selected.rawStatus !== selected.status ? <span className="text-sm text-muted-foreground">{t.report.originally(statusMeta(selected.rawStatus).label)}</span> : null}
+            {classified && checkTier(selected) ? <TierBadge tier={checkTier(selected)} /> : <StatusBadge status={selected.status} />}
+            {classified && countsOf(selected) ? <TierCountChips counts={countsOf(selected)!} /> : null}
+            {!classified && selected.rawStatus !== selected.status ? <span className="text-sm text-muted-foreground">{t.report.originally(statusMeta(selected.rawStatus).label)}</span> : null}
           </div>
           {evidenceOf.get(selected.checkName) ? <CheckEvidencePanel ev={evidenceOf.get(selected.checkName)!} /> : null}
           <CheckDetail
@@ -149,7 +167,8 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
             canAccept={can(actor, 'defect:accept', scope)}
             canComment={can(actor, 'defect:comment', scope)}
             finished={run.status !== 'RUNNING'}
-            initial={{ type: str(sp.type), column: str(sp.column), q: str(sp.q), status: str(sp.status) }}
+            classified={classified}
+            initial={{ type: str(sp.type), column: str(sp.column), q: str(sp.q), status: str(sp.status), tier: str(sp.tier) }}
           />
         </section>
       ) : null}
@@ -157,7 +176,29 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
   );
 }
 
-function verdictText(run: RunDetail): { heading: string; summary: string } {
+function runTierCounts(run: Run): TierCounts {
+  return (run.results as Result[]).reduce<TierCounts>((acc, r) => addCounts(acc, countsOf(r) ?? zeroCounts()), zeroCounts());
+}
+
+function verdictText(run: Run): { heading: string; summary: string } {
+  const shown = runDisplayStatus(run);
+  if (shown !== run.status) {
+    // Classified (A3): the heading follows the tier status; the summary gives the tier counts.
+    const c = runTierCounts(run);
+    const total = run.checksTotal ?? run.results.length;
+    const summary = t.tiers.bannerSummary(t.tiers.summary(c.extreme, c.review, c.expected), total);
+    const v = t.tiers.verdict;
+    switch (shown) {
+      case 'FAILED':
+        return { heading: v.FAILED(c.extreme), summary };
+      case 'NEEDS_REVIEW':
+        return { heading: v.NEEDS_REVIEW(c.review), summary };
+      case 'PASSED_WITH_EXCEPTIONS':
+        return { heading: v.PASSED_WITH_EXCEPTIONS, summary };
+      case 'PASSED':
+        return { heading: v.PASSED, summary: t.report.summaryPassed(total) };
+    }
+  }
   const accepted = run.results.reduce((n, r) => n + (r.defectsAccepted ?? 0), 0);
   const total = run.checksTotal ?? run.results.length;
   const v = t.report.verdict;
@@ -184,11 +225,16 @@ const BORDER: Record<string, string> = {
   running: 'border-l-status-running',
   accepted: 'border-l-status-accepted',
   skipped: 'border-l-status-skipped',
+  expected: 'border-l-tier-expected',
+  review: 'border-l-tier-review',
 };
 
 /** §6.4 verdict banner: big status, one-sentence outcome, run facts, sign-off, actions. */
-function VerdictBanner({ run, started, children }: { run: RunDetail; started: string; children: React.ReactNode }) {
-  const m = statusMeta(run.status);
+function VerdictBanner({ run, started, children }: { run: Run; started: string; children: React.ReactNode }) {
+  const shown = runDisplayStatus(run);
+  const classified = Boolean(run.tierStatus);
+  const m = statusMeta(shown);
+  const tiers = classified ? runTierCounts(run) : null;
   const { heading, summary } = verdictText(run);
   const total = run.checksTotal ?? run.results.length;
   const pct = total ? Math.round((run.results.length / total) * 100) : 0;
@@ -197,12 +243,12 @@ function VerdictBanner({ run, started, children }: { run: RunDetail; started: st
       <div className="flex flex-col gap-6 p-6 lg:flex-row lg:items-start lg:justify-between">
         <div className="flex min-w-0 gap-4">
           <span className={cn('flex size-12 shrink-0 items-center justify-center rounded-full', m.bg)}>
-            <StatusIcon status={run.status} size={28} />
+            <StatusIcon status={shown} size={28} />
           </span>
           <div className="min-w-0 space-y-1">
             <p className="text-sm font-medium text-muted-foreground">
               {t.report.title(run.project.name)} · <span className={m.text}>{m.label}</span>
-              {run.rawStatus !== run.status ? <span> · {t.report.originally(statusMeta(run.rawStatus).label)}</span> : null}
+              {!classified && run.rawStatus !== run.status ? <span> · {t.report.originally(statusMeta(run.rawStatus).label)}</span> : null}
             </p>
             <h1 id="verdict" className="text-2xl font-semibold text-balance">
               {heading}
@@ -235,7 +281,7 @@ function VerdictBanner({ run, started, children }: { run: RunDetail; started: st
           <ErrorState title={run.statusReason} />
         </div>
       ) : null}
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-3 border-t bg-surface-sunken/60 px-6 py-4 text-sm sm:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-3 border-t bg-surface-sunken/60 px-6 py-4 text-sm sm:grid-cols-3 lg:grid-cols-5">
         <Fact label={t.report.started}>{started}</Fact>
         <Fact label={t.report.duration}>{run.status === 'RUNNING' ? statusMeta('RUNNING').label : formatDuration(run.durationMs)}</Fact>
         <Fact label={t.report.trigger}>{run.trigger === 'MANUAL' ? t.report.manual : t.report.scheduled}</Fact>
@@ -246,15 +292,42 @@ function VerdictBanner({ run, started, children }: { run: RunDetail; started: st
             t.report.notSignedOff
           )}
         </Fact>
+        <Fact label={t.tiers.rulesFact}>
+          {classified ? (
+            run.ruleSetName ? (
+              <span className="font-medium">{t.tiers.rules(run.ruleSetName)}</span>
+            ) : (
+              t.tiers.noRuleSet
+            )
+          ) : run.status === 'RUNNING' ? (
+            t.common.none
+          ) : (
+            <span title={t.tiers.notClassified}>
+              <StatusBadge status="NOT_CLASSIFIED" size="sm" />
+            </span>
+          )}
+        </Fact>
       </dl>
       {run.signOff?.note ? <p className="border-t px-6 py-3 text-sm whitespace-pre-wrap">“{run.signOff.note}”</p> : null}
-      <dl className="grid grid-cols-3 divide-x border-t text-center sm:grid-cols-5">
-        <Count label={t.report.checksHeading} value={run.checksTotal} />
-        <Count label={statusMeta('PASS').label} value={run.checksPassed} tone="text-status-pass" />
-        <Count label={statusMeta('FAIL').label} value={run.checksFailed} tone="text-status-fail" />
-        <Count label={statusMeta('ERROR').label} value={run.checksErrored} tone="text-status-error" />
-        <Count label={t.report.col.defects} value={run.defectsTotal} />
-      </dl>
+      {tiers ? (
+        // Classified: differences by tier, worst first (§12.5), next to the check and error counts.
+        <dl className="grid grid-cols-3 divide-x border-t text-center sm:grid-cols-6" aria-label={t.tiers.countsFact}>
+          <Count label={t.report.checksHeading} value={run.checksTotal} />
+          <Count label={t.tiers.EXTREME.label} value={tiers.extreme} tone="text-status-fail" />
+          <Count label={t.tiers.REVIEW.label} value={tiers.review} tone="text-tier-review" />
+          <Count label={t.tiers.EXPECTED.label} value={tiers.expected} tone="text-tier-expected" />
+          <Count label={statusMeta('ERROR').label} value={run.checksErrored} tone="text-status-error" />
+          <Count label={t.report.col.defects} value={run.defectsTotal} />
+        </dl>
+      ) : (
+        <dl className="grid grid-cols-3 divide-x border-t text-center sm:grid-cols-5">
+          <Count label={t.report.checksHeading} value={run.checksTotal} />
+          <Count label={statusMeta('PASS').label} value={run.checksPassed} tone="text-status-pass" />
+          <Count label={statusMeta('FAIL').label} value={run.checksFailed} tone="text-status-fail" />
+          <Count label={statusMeta('ERROR').label} value={run.checksErrored} tone="text-status-error" />
+          <Count label={t.report.col.defects} value={run.defectsTotal} />
+        </dl>
+      )}
     </section>
   );
 }
@@ -316,13 +389,30 @@ function Connections({ source, target, tz }: { source: SnapshotConnection | null
 }
 
 /** §6.4 check summary: failing first; each row links to its detail on the same page. */
+/** Per-check tier counts as small badges, worst first; nothing when every value matched. */
+function TierCountChips({ counts }: { counts: TierCounts }) {
+  const list = tierCountList(counts);
+  if (!list.length) return null;
+  return (
+    <ul className="flex flex-wrap gap-1.5">
+      {list.map(({ tier, count }) => (
+        <li key={tier}>
+          <TierBadge tier={tier} count={count} size="sm" />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function CheckSummary({
+  classified,
   results,
   evidenceOf,
   selectedId,
   hrefFor,
   linked,
 }: {
+  classified: boolean;
   results: Result[];
   evidenceOf: Map<string, CheckEvidence>;
   selectedId: string | null;
@@ -336,7 +426,8 @@ function CheckSummary({
         <thead className="bg-surface-sunken text-left text-xs text-muted-foreground">
           <tr>
             <th scope="col" className="px-4 py-2.5 font-semibold">{c.check}</th>
-            <th scope="col" className="px-4 py-2.5 font-semibold">{c.status}</th>
+            <th scope="col" className="px-4 py-2.5 font-semibold">{classified ? t.tiers.worst : c.status}</th>
+            {classified ? <th scope="col" className="px-4 py-2.5 font-semibold">{t.tiers.countsFact}</th> : null}
             <th scope="col" className="px-4 py-2.5 text-right font-semibold">{c.sourceRows}</th>
             <th scope="col" className="px-4 py-2.5 text-right font-semibold">{c.targetRows}</th>
             <th scope="col" className="px-4 py-2.5 font-semibold">{c.defects}</th>
@@ -369,8 +460,13 @@ function CheckSummary({
                   {evidenceOf.get(r.checkName)?.description ? <span className="block text-xs text-muted-foreground">{evidenceOf.get(r.checkName)!.description}</span> : null}
                 </th>
                 <td className="px-4 py-2.5">
-                  <StatusBadge status={r.status} />
+                  {classified && checkTier(r) ? <TierBadge tier={checkTier(r)} /> : <StatusBadge status={r.status} />}
                 </td>
+                {classified ? (
+                  <td className="px-4 py-2.5">
+                    {countsOf(r) && tierCountList(countsOf(r)!).length ? <TierCountChips counts={countsOf(r)!} /> : <span className="text-muted-foreground">{t.common.none}</span>}
+                  </td>
+                ) : null}
                 <td className="px-4 py-2.5 text-right tabular-nums">{rows(r.sourceRowCount)}</td>
                 <td className={cn('px-4 py-2.5 text-right tabular-nums', rowMismatch && 'font-semibold text-status-fail')}>{rows(r.targetRowCount)}</td>
                 <td className="px-4 py-2.5">
@@ -398,7 +494,23 @@ function CheckSummary({
   );
 }
 
-function CheckDetail({ runId, result, canAccept, canComment, finished, initial }: { runId: string; result: Result; canAccept: boolean; canComment: boolean; finished: boolean; initial: Initial }) {
+function CheckDetail({
+  runId,
+  result,
+  canAccept,
+  canComment,
+  finished,
+  classified,
+  initial,
+}: {
+  runId: string;
+  result: Result;
+  canAccept: boolean;
+  canComment: boolean;
+  finished: boolean;
+  classified: boolean;
+  initial: Initial;
+}) {
   if (result.rawStatus === 'ERROR') {
     const side = t.report.errorSide[(result.errorSide ?? 'COMPARE') as keyof typeof t.report.errorSide] ?? t.report.errorSide.COMPARE;
     return (
@@ -436,13 +548,13 @@ function CheckDetail({ runId, result, canAccept, canComment, finished, initial }
         </p>
       ) : null}
       <Suspense fallback={<TableSkeleton rows={8} columns={7} />}>
-        <DefectsLoader runId={runId} result={result} canAccept={canAccept} canComment={canComment} finished={finished} initial={initial} />
+        <DefectsLoader runId={runId} result={result} canAccept={canAccept} canComment={canComment} finished={finished} classified={classified} initial={initial} />
       </Suspense>
     </>
   );
 }
 
-async function DefectsLoader(props: { runId: string; result: Result; canAccept: boolean; canComment: boolean; finished: boolean; initial: Initial }) {
+async function DefectsLoader(props: { runId: string; result: Result; canAccept: boolean; canComment: boolean; finished: boolean; classified: boolean; initial: Initial }) {
   const { runId, result } = props;
   const defects: Awaited<ReturnType<typeof listDefects>>['defects'] = [];
   for (let page = 1; ; page++) {
@@ -460,6 +572,7 @@ async function DefectsLoader(props: { runId: string; result: Result; canAccept: 
       canAccept={props.canAccept}
       canComment={props.canComment}
       finished={props.finished}
+      classified={props.classified}
       initial={props.initial}
     />
   );
