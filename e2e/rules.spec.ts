@@ -40,6 +40,9 @@ test('the run report shows tiers, tier counts and rule names; the tier filter na
   await page.goto(`/bu/${bu.slug}/projects/${projectId}/runs/${runId}`, { waitUntil: 'networkidle' });
   await expect(page.getByRole('heading', { level: 1 })).toContainText(/extreme/i);
   await expect(page.getByText('transaction-rules').first()).toBeVisible();
+  // A manual-only project has no time window: the Window fact is hidden.
+  await expect(page.locator('dt').filter({ hasText: /^Trigger$/ })).toBeVisible();
+  await expect(page.locator('dt').filter({ hasText: /^Window$/ })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('report.png'), fullPage: true });
 
   const full = page.getByRole('link', { name: /customers_full_compare/ }).first();
