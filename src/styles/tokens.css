@@ -38,8 +38,12 @@
   --status-pass-bg: #eff6f3;
   --status-fail: #c62828;
   --status-fail-bg: #fbf0f0;
-  --status-error: #b45309;
-  --status-error-bg: #faf3ee;
+  /* Couldn't run: neutral dark slate, never amber, so it can't be confused with the Review tier (SPEC_MONITORS_AND_RULES §12.1). */
+  --status-error: #334155;
+  --status-error-bg: #edf0f4;
+  /* Warnings (capped results, high-frequency schedule, parse warnings): amber, as before. */
+  --status-warning: #b45309;
+  --status-warning-bg: #faf3ee;
   --status-running: var(--brand-primary);
   --status-running-bg: #edf3fa;
   --status-accepted: #6d28d9;
@@ -139,8 +143,10 @@
   --status-pass-bg: #1a353a;
   --status-fail: #f26b6b;
   --status-fail-bg: #352735;
-  --status-error: #f0a04b;
-  --status-error-bg: #352f30;
+  --status-error: #cbd5e1;
+  --status-error-bg: #2a3446;
+  --status-warning: #f0a04b;
+  --status-warning-bg: #352f30;
   --status-running-bg: #1a2f4b;
   --status-accepted: #a78bfa;
   --status-accepted-bg: #292c4c;

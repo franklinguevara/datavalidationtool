@@ -35,7 +35,7 @@ const PAIRS: [string, string, number, string][] = [
   ['--border-input', '--surface', UI, 'input boundary'],
   ['--border-input', '--bg', UI, 'input boundary on page'],
   // Status: label text on its tint, on surfaces, and as icons
-  ...['pass', 'fail', 'error', 'running', 'accepted', 'skipped'].flatMap((s): [string, string, number, string][] => [
+  ...['pass', 'fail', 'error', 'warning', 'running', 'accepted', 'skipped'].flatMap((s): [string, string, number, string][] => [
     [`--status-${s}`, `--status-${s}-bg`, TEXT, `${s} badge`],
     [`--status-${s}`, '--surface', TEXT, `${s} text on card`],
     [`--status-${s}`, '--bg', TEXT, `${s} text on page`],

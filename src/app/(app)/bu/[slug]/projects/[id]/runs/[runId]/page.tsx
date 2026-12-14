@@ -543,7 +543,7 @@ function CheckDetail({
         </p>
       ) : null}
       {result.defectsStored < result.defectCount ? (
-        <p role="status" className="rounded-md border border-status-error/40 bg-status-error-bg px-4 py-3 text-sm text-foreground">
+        <p role="status" className="rounded-md border border-status-warning/40 bg-status-warning-bg px-4 py-3 text-sm text-foreground">
           {t.defects.capped(result.defectsStored, result.defectCount)}
         </p>
       ) : null}

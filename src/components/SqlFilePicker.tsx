@@ -190,12 +190,12 @@ export function IssueList({ issues, kind }: { issues: Issue[]; kind: 'error' | '
   if (!issues.length) return null;
   const Icon = kind === 'error' ? XCircle : AlertTriangle;
   return (
-    <ul className={cn('space-y-1 rounded-md border border-l-4 bg-surface p-3 text-xs', kind === 'error' ? 'border-l-status-fail' : 'border-l-status-error')}>
+    <ul className={cn('space-y-1 rounded-md border border-l-4 bg-surface p-3 text-xs', kind === 'error' ? 'border-l-status-fail' : 'border-l-status-warning')}>
       {issues.map((i, n) => (
         <li key={n} className="flex items-start gap-2">
-          <Icon className={cn('mt-px size-3.5 shrink-0', kind === 'error' ? 'text-status-fail' : 'text-status-error')} aria-hidden />
+          <Icon className={cn('mt-px size-3.5 shrink-0', kind === 'error' ? 'text-status-fail' : 'text-status-warning')} aria-hidden />
           <span>
-            <span className={cn('font-semibold', kind === 'error' ? 'text-status-fail' : 'text-status-error')}>{kind === 'error' ? S.error : S.warning}</span>
+            <span className={cn('font-semibold', kind === 'error' ? 'text-status-fail' : 'text-status-warning')}>{kind === 'error' ? S.error : S.warning}</span>
             {i.side ? ` (${S.side[i.side]})` : ''}
             {i.line ? `, ${S.line(i.line)}` : ''}
             {i.check ? <span className="font-mono"> [{i.check}]</span> : ''}: {i.message}

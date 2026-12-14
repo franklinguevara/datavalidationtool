@@ -40,6 +40,8 @@
   --color-status-fail-bg: var(--status-fail-bg);
   --color-status-error: var(--status-error);
   --color-status-error-bg: var(--status-error-bg);
+  --color-status-warning: var(--status-warning);
+  --color-status-warning-bg: var(--status-warning-bg);
   --color-status-running: var(--status-running);
   --color-status-running-bg: var(--status-running-bg);
   --color-status-accepted: var(--status-accepted);

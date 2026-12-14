@@ -213,7 +213,7 @@ export function ScheduleForm({ value, onChange, timezone, onTimezoneChange, snow
           role="note"
           className={
             preview?.highFrequency
-              ? 'flex items-start gap-2 rounded-md border border-l-4 border-l-status-error bg-status-error-bg p-3 text-xs'
+              ? 'flex items-start gap-2 rounded-md border border-l-4 border-l-status-warning bg-status-warning-bg p-3 text-xs'
               : 'flex items-start gap-2 rounded-md border bg-surface-sunken p-3 text-xs text-muted-foreground'
           }
         >
