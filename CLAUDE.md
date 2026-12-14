@@ -9,6 +9,7 @@ You are building **DVT**, an internal tool that validates data after a database 
 - **Phase 2 (branch `phase-2`):** `SPEC_PHASE2.md` ("P2 §n") extends SPEC.md and **wins where they differ**. `BUILD_PLAN_PHASE2.md` gives the stages (P2.0–P2.9), `docs/phase2-gap-analysis.md` maps every Phase 1 route/page to its Phase 2 permission.
 
 - **Monitors & rules (branch `monitors-and-rules`):** `SPEC_MONITORS_AND_RULES.md` ("MR §n") extends SPEC.md and SPEC_PHASE2.md and **wins where they differ**. `BUILD_PLAN_MONITORS_AND_RULES.md` gives the stages (MR0–MR7); `docs/monitors-gap-analysis.md` is the change list from the current code.
+- **Flow health (branch `flow-health`):** `SPEC_FLOW_HEALTH.md` ("FH §n") extends all of the above and **wins where they differ**. `BUILD_PLAN_FLOW_HEALTH.md` gives the stages (FH0–FH6); `docs/flow-health-schema-notes.md` maps each flow stage to real tables in Ascend, the Vertrax parallel tenant and SmartDrops. Example flow: `examples/fuel-order-flow.yaml`.
 
 If SPEC and this file disagree, SPEC wins. If SPEC is ambiguous, pick the simplest option that satisfies the acceptance criteria (SPEC §16), note the decision in `docs/decisions.md`, and keep going — do not stop to ask unless the choice would be hard to undo.
 
@@ -46,6 +47,13 @@ If SPEC and this file disagree, SPEC wins. If SPEC is ambiguous, pick the simple
 - **Window values are always bind parameters** (`{{window_start}}`/`{{window_end}}` → the engine's bind syntax), never string substitution into SQL (MR A6).
 - **Rule suggestions never auto-apply**: a person accepts each one, and accepting writes a new rule set version (MR §9).
 - A project is a workspace: connections have no source/target role; schedules, overlap protection and windows belong to the **monitor**; checks belong to a **query set**.
+
+## Flow health hard rules
+- **The flow engine (`src/lib/flows/`) is pure and clock-injected**: no I/O, no framework or Prisma imports, and never `Date.now()` / `new Date()` without an argument inside it; the caller passes `now`. Same evaluation input → same statuses (FH §11).
+- **Every flow instance change writes a `FlowTransition`** with from/to status and tier and a reason, in the same transaction as the change.
+- **Flow instances never close or disappear without a recorded reason** (completed, cancelled, timed out, triage accepted…), not even on retention clean-up without an audit record.
+- **Never guess real-system column names** (Ascend, Vertrax, SmartDrops): use only what `docs/flow-health-schema-notes.md` marks as confirmed; anything else is an open question for the user.
+- Every FH §8 action is audited; every FH §9 route joins the route authorization test.
 
 ## Project layout (target)
 ```

@@ -1,0 +1,107 @@
+version: 1
+flow: fuel_order
+label: Fuel order
+entity: order
+track_for: 72h
+systems: { source: ascend, target: vertrax }     # monitor's source / target connections
+
+key_map:                       # resolves each system's IDs to one flow key
+  connection: bridge           # SmartDrops production (A1)
+  check: order_key_map         # query set check returning one row per order
+  key: smartdrops_order_id
+  source_id: ascend_order_no   # how Ascend rows refer to the order
+  target_id: ve_order_id       # how Vertrax rows refer to the order (null = not created in Vertrax yet)
+  started_at: created_at       # when the flow starts
+  attributes: [customer_number, region, worked_in_vertrax]   # carried onto the instance for filters / applies_to
+
+stages:
+  - id: order_created
+    label: Order created
+    check: orders              # check name in the monitor's query set; runs on source and target
+    time: created_at
+    compare: true              # compare values with the monitor's rule set
+  - id: created_in_vertrax
+    label: Created in Vertrax
+    side: target_only          # only Vertrax has this step (create-order API returned a VE ID)
+    from_key_map: target_id    # done when the key map has a VE order ID
+    after: order_created
+    within: 45m
+  - id: dispatch_assigned
+    label: Dispatch assigned
+    check: dispatch_assignments
+    time: assigned_at
+    after: order_created
+    within: 24h
+    repeatable: true           # re-dispatch: latest assignment counts, history kept
+  - id: delivered
+    label: Delivered
+    check: deliveries
+    time: delivered_at
+    after: dispatch_assigned
+    within: 48h
+    cardinality: many          # split / partial deliveries
+    line_key: delivery_ticket
+    totals: [gross_gallons, net_gallons]
+    compare: true
+  - id: completed
+    label: Completed
+    check: completions
+    time: completed_at
+    after: delivered
+    within: 2h
+  - id: invoiced
+    label: Invoiced
+    check: invoices
+    time: invoiced_at
+    after: completed
+    within: 24h
+    applies_to: { worked_in_vertrax: true }   # A3
+    compare: true
+  - id: inventory_moved
+    label: Inventory moved
+    check: inventory_movements
+    time: moved_at
+    after: delivered
+    within: 2h
+    enabled: false             # A2 — switch on when confirmed
+
+endings:
+  complete:
+    when_stage_done: completed               # or invoiced, for worked orders
+  cancelled:
+    check: cancellations
+    time: cancelled_at
+    from_any_stage: true
+
+corrections:                                 # returns and corrections after completion
+  check: corrections
+  time: corrected_at
+  reopens_for: 7d                            # instance reopens; net totals recompared
+
+health_rules:                                # first match wins; same style as rule sets (MR §6)
+  - name: Not created in Vertrax
+    when: { stage: created_in_vertrax, target: missing, overdue: true }
+    tier: extreme
+  - name: Stage missing in Vertrax
+    when: { source: done, target: missing, overdue: true }
+    tier: extreme
+  - name: Stage missing in Ascend
+    when: { source: missing, target: done, overdue: true }
+    tier: review
+  - name: Ended differently
+    when: { ending_differs: true }           # e.g., cancelled in Ascend, delivered in Vertrax
+    tier: extreme
+  - name: Stages out of order
+    when: { out_of_order: true }
+    tier: extreme
+  - name: Delivery count differs
+    when: { stage: delivered, count_differs: true }
+    tier: review
+  - name: Delivered totals differ
+    when: { stage: delivered, totals_differ: { within_abs: 0 } }
+    tier: extreme
+  - name: Vertrax slow
+    when: { target_lag_minutes_gte: 60 }
+    tier: review
+  - name: Stage values differ
+    use_rule_set: true                       # tiers from the monitor's rule set (MR §6)
