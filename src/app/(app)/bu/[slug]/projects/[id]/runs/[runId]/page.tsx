@@ -189,7 +189,7 @@ function runTierCounts(run: Run): TierCounts {
 
 function verdictText(run: Run): { heading: string; summary: string } {
   const shown = runDisplayStatus(run);
-  if (shown !== run.status) {
+  if (run.tierStatus && shown === run.tierStatus) {
     // Classified (A3): the heading follows the tier status; the summary gives the tier counts.
     const c = runTierCounts(run);
     const total = run.checksTotal ?? run.results.length;
