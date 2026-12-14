@@ -1,7 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { POST as createProjectRoute } from '@/app/api/projects/route';
-import { PUT as putRuleSetRoute } from '@/app/api/projects/[id]/rule-set/route';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { POST as acceptRoute } from '@/app/api/runs/[runId]/defects/accept/route';
 import { prisma } from '@/lib/db';
 import { stopBoss } from '@/lib/jobs/boss';
@@ -11,11 +9,9 @@ import { classifyDefect, parseRuleSet } from '@/lib/rules';
 import { createRun } from '@/lib/runs/create-run';
 import { executeRun } from '@/lib/runs/execute-run';
 import { FIXTURES, readFixture } from './helpers';
+import { seedLegacyProject } from './legacy-project';
 import { as, createUser } from './personas';
 
-// The project below is built as a Phase 2 project would be: since MR3 a project save migrates it at once
-// (syncProjectSchedules → migrateProject, D-119), so saving must not reach that path here.
-vi.mock('@/lib/jobs/schedules', () => ({ syncProjectSchedules: async () => undefined }));
 
 /** MR1 checkpoint (SPEC_MONITORS_AND_RULES §11.1): a Phase 2 project moves onto monitors with nothing lost. */
 const tag = randomUUID().slice(0, 8);
@@ -51,21 +47,16 @@ beforeAll(async () => {
   buId = (await prisma.businessUnit.create({ data: { name: `Migrate ${tag}`, slug: `migrate-${tag}` } })).id;
   maintainer = await createUser(`Migrate Maintainer ${tag}`);
   await prisma.buMembership.create({ data: { buId, userId: maintainer, role: 'MAINTAINER' } });
-  const res = await createProjectRoute(
-    call(maintainer, {
-      buId,
-      name: `migrate-${tag}`,
-      timezone: 'America/Chicago',
-      schedule: { type: 'MANUAL' },
-      source: { connection: { ...FIXTURES.sourcePg, label: 'Fixture source' }, sqlFile: { fileName: 'source.sql', content: SOURCE_SQL } },
-      target: { connection: { ...FIXTURES.targetPg, label: 'Fixture target' }, sqlFile: { fileName: 'target.sql', content: TARGET_SQL } },
-    }),
-  );
-  expect(res.status, await res.clone().text()).toBe(201);
-  projectId = (await res.json()).id;
-
-  // Demo rule set + one disabled check + a run with accepted defects and acceptance rules (one per key).
-  expect((await putRuleSetRoute(call(maintainer, { yaml: RULES_YAML }, 'PUT'), ctx({ id: projectId }))).status).toBe(200);
+  // A Phase 2 project (D-130) with the demo rule set + one disabled check + a run with accepted defects
+  // and acceptance rules (one per key).
+  projectId = await seedLegacyProject({
+    buId,
+    name: `migrate-${tag}`,
+    timezone: 'America/Chicago',
+    source: { connection: { ...FIXTURES.sourcePg, label: 'Fixture source' }, content: SOURCE_SQL },
+    target: { connection: { ...FIXTURES.targetPg, label: 'Fixture target' }, content: TARGET_SQL },
+    ruleSetYaml: RULES_YAML,
+  });
   const firstCheck = await prisma.check.findFirstOrThrow({ where: { projectId }, orderBy: { sortOrder: 'desc' } });
   await prisma.check.update({ where: { id: firstCheck.id }, data: { disabled: true } });
   runId = await freshRun();

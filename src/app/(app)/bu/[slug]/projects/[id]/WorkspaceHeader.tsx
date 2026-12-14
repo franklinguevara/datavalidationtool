@@ -2,12 +2,19 @@
 
 import { MoreHorizontal, Plus, Trash2 } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { toast } from 'sonner';
 import { StatusBadge } from '@/components/status';
 import { Button, buttonVariants } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { t } from '@/i18n/en';
-import { DeleteDialog } from './ProjectHeader';
+import { api } from '@/lib/client-api';
+
+const p = t.project;
 
 /**
  * Project workspace header (MR §12.2): name, description, the latest run's status, "New monitor" as the
@@ -60,5 +67,55 @@ export function WorkspaceHeader({
       </div>
       {canDelete ? <DeleteDialog project={project} runCount={runCount} open={deleteOpen} onOpenChange={setDeleteOpen} /> : null}
     </div>
+  );
+}
+
+/** Delete the project after typing its name (its runs go with it). */
+export function DeleteDialog({ project, runCount, open, onOpenChange }: { project: { id: string; name: string; bu: { slug: string } }; runCount: number; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const router = useRouter();
+  const [typed, setTyped] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        setTyped('');
+        onOpenChange(o);
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{p.deleteTitle(project.name)}</DialogTitle>
+          <DialogDescription>{p.deleteBody(runCount)}</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-1.5">
+          <Label htmlFor="confirm-name">{p.typeName(project.name)}</Label>
+          <Input id="confirm-name" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            {t.common.cancel}
+          </Button>
+          <Button
+            variant="destructive"
+            disabled={typed !== project.name || deleting}
+            onClick={async () => {
+              setDeleting(true);
+              try {
+                await api(`/api/projects/${project.id}`, { method: 'DELETE' });
+                toast.success(p.deleted(project.name));
+                router.push(`/bu/${project.bu.slug}/projects`);
+                router.refresh();
+              } catch (e) {
+                toast.error(e instanceof Error ? e.message : String(e));
+                setDeleting(false);
+              }
+            }}
+          >
+            {deleting ? p.deleting : p.deleteProject}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

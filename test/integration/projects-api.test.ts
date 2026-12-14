@@ -3,9 +3,7 @@ import { DEFAULT_BU_ID } from '@/lib/bu';
 import { as, systemAdminId } from './personas';
 import { POST as createProjectRoute, GET as listProjectsRoute } from '@/app/api/projects/route';
 import { DELETE as deleteProjectRoute, GET as getProjectRoute, PATCH as patchProjectRoute } from '@/app/api/projects/[id]/route';
-import { PUT as putConnectionRoute } from '@/app/api/projects/[id]/connections/[role]/route';
-import { POST as uploadSqlRoute } from '@/app/api/projects/[id]/connections/[role]/sql/route';
-import { PATCH as patchCheckRoute } from '@/app/api/projects/[id]/checks/[checkId]/route';
+import { PUT as putConnectionRoute } from '@/app/api/connections/[id]/route';
 import { GET as listRunsRoute, POST as runNowRoute } from '@/app/api/projects/[id]/runs/route';
 import { GET as getRunRoute } from '@/app/api/runs/[runId]/route';
 import { GET as defectsRoute } from '@/app/api/runs/[runId]/checks/[checkResultId]/defects/route';
@@ -19,6 +17,7 @@ import { getBoss, RUN_QUEUE, stopBoss } from '@/lib/jobs/boss';
 import { monitorScheduleKey, syncProjectSchedules } from '@/lib/jobs/schedules';
 import { executeRun } from '@/lib/runs/execute-run';
 import { FIXTURES, readFixture } from './helpers';
+import { addConnection, buildWorkspace } from './workspace-builder';
 
 /** Phase 4: the SPEC §12 API, called through the route handlers against the app DB and fixture databases. */
 const PREFIX = 'itest-api-';
@@ -35,18 +34,10 @@ const ctx = <T extends Record<string, string>>(params: T) => ({ params: Promise.
 
 const sourceConnection = { ...FIXTURES.sourcePg, label: 'Fixture source' };
 const targetConnection = { ...FIXTURES.targetPg, label: 'Fixture target' };
+const uniqueName = (name: string) => `${PREFIX}${name}-${Date.now()}`;
 
 function createBody(name: string, overrides: Record<string, unknown> = {}) {
-  return {
-    buId: DEFAULT_BU_ID,
-    name: `${PREFIX}${name}-${Date.now()}`,
-    description: 'created by projects-api.test.ts',
-    timezone: 'America/Guatemala',
-    schedule: { type: 'MANUAL' },
-    source: { connection: sourceConnection, sqlFile: { fileName: 'source_checks.sql', content: SOURCE_SQL }, lastTest: { ok: true, message: 'Connected' } },
-    target: { connection: targetConnection, sqlFile: { fileName: 'target_checks.sql', content: TARGET_SQL } },
-    ...overrides,
-  };
+  return { buId: DEFAULT_BU_ID, name: uniqueName(name), description: 'created by projects-api.test.ts', timezone: 'America/Guatemala', ...overrides };
 }
 
 async function create(name: string, overrides: Record<string, unknown> = {}): Promise<string> {
@@ -54,6 +45,19 @@ async function create(name: string, overrides: Record<string, unknown> = {}): Pr
   expect(res.status, await res.clone().text()).toBe(201);
   return ((await res.json()) as { id: string }).id;
 }
+
+/** A workspace with the fixture connections, both checks files and a Default monitor (MR §12.2). */
+const workspace = (name: string, monitor: Record<string, unknown> = {}) =>
+  buildWorkspace(adminId, {
+    buId: DEFAULT_BU_ID,
+    name: uniqueName(name),
+    timezone: 'America/Guatemala',
+    source: { connection: sourceConnection, label: 'Fixture source' },
+    target: { connection: targetConnection, label: 'Fixture target' },
+    sourceFile: { fileName: 'source_checks.sql', content: SOURCE_SQL },
+    targetFile: { fileName: 'target_checks.sql', content: TARGET_SQL },
+    monitor,
+  });
 
 beforeAll(async () => {
   adminId = await systemAdminId();
@@ -68,148 +72,106 @@ afterAll(async () => {
 });
 
 describe('projects API (SPEC §12)', () => {
-  it('creates a project with both connections and paired checks, and never returns secrets', async () => {
+  it('creates an empty workspace (name, description, time zone) and audits it', async () => {
     const id = await create('create');
-    const res = await getProjectRoute(get(), ctx({ id }));
-    expect(res.status).toBe(200);
-    const text = await res.text();
-    for (const secret of [FIXTURES.sourcePg.password, FIXTURES.targetPg.password]) expect(text).not.toContain(secret);
-    expect(text).not.toMatch(/Enc"|v1:/);
-    const detail = JSON.parse(text);
-    expect(detail.connections.SOURCE).toMatchObject({ label: 'Fixture source', hasPassword: true, lastTestOk: true });
-    expect(detail.connections.TARGET).toMatchObject({ hasPassword: true, lastTestOk: null, usesSourceFile: false });
-    expect(detail.checks.length).toBeGreaterThan(3);
-    expect(detail.parse.pairing.errors).toEqual([]);
-
-    const stored = await prisma.connection.findFirstOrThrow({ where: { projectId: id, role: 'SOURCE' } });
-    expect(stored.passwordEnc).not.toContain(FIXTURES.sourcePg.password);
-    expect(decrypt(stored.passwordEnc!)).toBe(FIXTURES.sourcePg.password);
+    const detail = await (await getProjectRoute(get(), ctx({ id }))).json();
+    expect(detail).toMatchObject({ id, description: 'created by projects-api.test.ts', timezone: 'America/Guatemala', monitors: 0, connections: 0, runningRunId: null });
+    expect(await prisma.connection.count({ where: { projectId: id } })).toBe(0);
+    expect(await prisma.monitor.count({ where: { projectId: id } })).toBe(0);
+    const audit = await prisma.auditEvent.findFirstOrThrow({ where: { action: 'project.created', targetId: id } });
+    expect(audit.details).toEqual({ timezone: 'America/Guatemala' });
 
     const list = await (await listProjectsRoute(get('http://dvt.test/api/projects?bu=default'))).json();
-    expect(list.projects.find((p: { id: string }) => p.id === id)).toMatchObject({ scheduleSummary: 'Manual only', lastRun: null });
+    expect(list.projects.find((p: { id: string }) => p.id === id)).toMatchObject({ monitors: 0, monitorsEnabled: 0, engines: [], nextRun: null, lastRun: null });
   });
 
-  it('rejects duplicates (409), invalid bodies (400 with paths) and unparseable files (400 with lines) without saving', async () => {
+  it('rejects duplicates (409) and invalid or pre-monitor bodies (400 with paths) without saving', async () => {
     const body = createBody('dup');
     expect((await createProjectRoute(json(body))).status).toBe(201);
     const dup = await createProjectRoute(json(body));
     expect(dup.status).toBe(409);
     expect((await dup.json()).error.code).toBe('NAME_TAKEN');
 
-    const invalid = await createProjectRoute(json({ ...createBody('invalid'), timezone: 'Mars/Base' }));
+    const invalid = await createProjectRoute(json(createBody('invalid', { timezone: 'Mars/Base' })));
     expect(invalid.status).toBe(400);
     const err = (await invalid.json()).error;
     expect(err.code).toBe('VALIDATION_ERROR');
     expect(err.details[0].path).toBe('timezone');
-    expect(JSON.stringify(err)).not.toContain(FIXTURES.sourcePg.password);
 
-    const name = `${PREFIX}bad-sql-${Date.now()}`;
-    const bad = await createProjectRoute(
-      json({ ...createBody('x'), name, source: { connection: sourceConnection, sqlFile: { fileName: 'bad.sql', content: '-- @check: a\nDELETE FROM t;' } } }),
-    );
-    expect(bad.status).toBe(400);
-    const badErr = (await bad.json()).error;
-    expect(badErr.code).toBe('SQL_PARSE_ERRORS');
-    expect(badErr.details[0]).toMatchObject({ side: 'SOURCE', line: expect.any(Number) });
+    // Connections, files and schedules belong to the workspace and its monitors now (MR §1).
+    const name = uniqueName('legacy');
+    const legacy = await createProjectRoute(json({ ...createBody('x'), name, schedule: { type: 'MANUAL' }, source: { connection: sourceConnection } }));
+    expect(legacy.status).toBe(400);
+    expect(JSON.stringify(await legacy.json())).not.toContain(FIXTURES.sourcePg.password);
     expect(await prisma.project.count({ where: { name } })).toBe(0);
   });
 
   it('PUT connection: blank secrets keep stored values; a new key never inherits the old passphrase', async () => {
+    const projectId = await create('secrets');
     const sshConn = {
       ...sourceConnection,
       connectionType: 'SSH_TUNNEL',
       ssh: { host: 'localhost', port: 2222, username: 'dvt', authMethod: 'PRIVATE_KEY', privateKey: SSH_KEY, passphrase: 'old-pass' },
     };
-    const id = await create('secrets', { source: { connection: sshConn, sqlFile: { fileName: 's.sql', content: SOURCE_SQL } } });
-    const before = await prisma.connection.findFirstOrThrow({ where: { projectId: id, role: 'SOURCE' } });
+    const id = await addConnection(adminId, projectId, 'Through the bastion', sshConn);
+    const before = await prisma.connection.findUniqueOrThrow({ where: { id } });
+    const put = (connection: unknown, lastTest: unknown = null) => putConnectionRoute(json({ name: 'Through the bastion', maxConcurrentQueries: 3, connection, lastTest }, 'PUT'), ctx({ id }));
 
     const keep = { ...sshConn, password: null, label: 'Renamed', ssh: { ...sshConn.ssh, privateKey: null, passphrase: null } };
-    const r1 = await putConnectionRoute(json({ connection: keep }, 'PUT'), ctx({ id, role: 'source' }));
-    expect(r1.status).toBe(200);
-    const kept = await prisma.connection.findFirstOrThrow({ where: { projectId: id, role: 'SOURCE' } });
+    const r1 = await put(keep);
+    expect(r1.status, await r1.clone().text()).toBe(200);
+    const kept = await prisma.connection.findUniqueOrThrow({ where: { id } });
     expect(kept).toMatchObject({ label: 'Renamed', passwordEnc: before.passwordEnc, sshPrivateKeyEnc: before.sshPrivateKeyEnc, sshPassphraseEnc: before.sshPassphraseEnc });
     expect(kept.lastTestOk).toBeNull(); // saved without a fresh test → the old result no longer applies
 
     const newKey = { ...keep, ssh: { ...keep.ssh, privateKey: SSH_KEY } };
-    await putConnectionRoute(json({ connection: newKey, lastTest: { ok: false, message: `boom ${FIXTURES.sourcePg.password}` } }, 'PUT'), ctx({ id, role: 'source' }));
-    const rekeyed = await prisma.connection.findFirstOrThrow({ where: { projectId: id, role: 'SOURCE' } });
+    await put(newKey, { ok: false, message: `boom ${FIXTURES.sourcePg.password}` });
+    const rekeyed = await prisma.connection.findUniqueOrThrow({ where: { id } });
     expect(rekeyed.sshPassphraseEnc).toBeNull();
     expect(rekeyed.sshPrivateKeyEnc).not.toBe(before.sshPrivateKeyEnc);
     expect(rekeyed.lastTestOk).toBe(false);
     expect(rekeyed.lastTestMessage).not.toContain(FIXTURES.sourcePg.password);
 
     const direct = { ...keep, connectionType: 'DIRECT', ssh: null };
-    await putConnectionRoute(json({ connection: direct }, 'PUT'), ctx({ id, role: 'source' }));
-    const plain = await prisma.connection.findFirstOrThrow({ where: { projectId: id, role: 'SOURCE' } });
+    await put(direct);
+    const plain = await prisma.connection.findUniqueOrThrow({ where: { id } });
     expect(plain).toMatchObject({ connectionType: 'DIRECT', sshHost: null, sshPrivateKeyEnc: null, sshPassphraseEnc: null, passwordEnc: before.passwordEnc });
+    expect(decrypt(plain.passwordEnc!)).toBe(FIXTURES.sourcePg.password);
 
-    expect((await putConnectionRoute(json({ connection: direct }, 'PUT'), ctx({ id, role: 'middle' }))).status).toBe(404);
+    expect((await putConnectionRoute(json({ name: 'x', connection: direct }, 'PUT'), ctx({ id: 'missing' }))).status).toBe(404);
   });
 
-  it('re-uploading .sql re-pairs checks, keeps disabled toggles, and pairing errors block runs (422)', async () => {
-    const id = await create('upload');
-    const checks = await prisma.check.findMany({ where: { projectId: id }, orderBy: { sortOrder: 'asc' } });
-    const toggled = checks[1];
-    const r = await patchCheckRoute(json({ disabled: true }, 'PATCH'), ctx({ id, checkId: toggled.id }));
-    expect(r.status).toBe(200);
-
-    // Source re-upload: the toggled check stays disabled.
-    const up = await uploadSqlRoute(json({ sqlFile: { fileName: 'source_v2.sql', content: SOURCE_SQL } }), ctx({ id, role: 'source' }));
-    expect(up.status).toBe(200);
-    const after = await prisma.check.findFirstOrThrow({ where: { projectId: id, name: toggled.name } });
-    expect(after.disabled).toBe(true);
-
-    // A file that does not parse is rejected and nothing changes.
-    const bad = await uploadSqlRoute(json({ sqlFile: { fileName: 't.sql', content: '-- @check: x\nUPDATE t SET a = 1;' } }), ctx({ id, role: 'target' }));
-    expect(bad.status).toBe(400);
-    expect((await prisma.connection.findFirstOrThrow({ where: { projectId: id, role: 'TARGET' } })).sqlFileName).toBe('target_checks.sql');
-
-    // A target file that parses but does not pair is saved, reported, and blocks runs.
-    const unpaired = await uploadSqlRoute(json({ sqlFile: { fileName: 't.sql', content: '-- @check: only_here\nSELECT 1 AS x;' } }), ctx({ id, role: 'target' }));
-    expect(unpaired.status).toBe(200);
-    const summary = await unpaired.json();
-    expect(summary.pairing.errors.length).toBeGreaterThan(0);
-    const blocked = await runNowRoute(get(), ctx({ id }));
-    expect(blocked.status).toBe(422);
-    expect((await blocked.json()).error.code).toBe('CHECKS_INVALID');
-
-    // Clearing the target file = reuse the source file → pairs again.
-    const cleared = await uploadSqlRoute(json({ sqlFile: null }), ctx({ id, role: 'target' }));
-    expect((await cleared.json()).pairing).toMatchObject({ errors: [], reusedSourceForTarget: true });
-    const detail = await (await getProjectRoute(get(), ctx({ id }))).json();
-    expect(detail.connections.TARGET.usesSourceFile).toBe(true);
-    expect(detail.checks.find((c: { name: string }) => c.name === toggled.name).disabled).toBe(true);
-
-    expect((await uploadSqlRoute(json({ sqlFile: null }), ctx({ id, role: 'source' }))).status).toBe(400);
-  });
-
-  it('PATCH schedule syncs pg-boss; DELETE removes the project and its schedules', async () => {
-    const id = await create('schedule');
-    const p = await patchProjectRoute(json({ schedule: { type: 'TWICE_DAILY', times: ['18:00', '06:30'] } }, 'PATCH'), ctx({ id }));
-    expect(p.status).toBe(200);
+  it('PATCH edits name, description and time zone only; DELETE removes the project and its monitors’ schedules', async () => {
+    const ws = await workspace('schedule', { schedule: { type: 'TWICE_DAILY', times: ['18:00', '06:30'] }, timezone: 'America/Guatemala' });
+    const id = ws.projectId;
     const boss = await getBoss();
-    // The project form edits the schedule of its Default monitor (D-119).
-    const monitor = await prisma.monitor.findFirstOrThrow({ where: { projectId: id }, select: { id: true } });
-    const mine = (await boss.getSchedules(RUN_QUEUE)).filter((s) => s.key.startsWith(`monitor/${monitor.id}/`));
+    const mine = (await boss.getSchedules(RUN_QUEUE)).filter((s) => s.key.startsWith(`monitor/${ws.monitorId}/`));
     expect(mine.map((s) => s.cron).sort()).toEqual(['0 18 * * *', '30 6 * * *']);
     expect(mine.every((s) => s.options?.tz === 'America/Guatemala')).toBe(true);
-    expect(mine.map((s) => s.key)).toContain(monitorScheduleKey(monitor.id, 0));
-    expect((await boss.getSchedules(RUN_QUEUE)).filter((s) => s.key.startsWith(`project/${id}/`))).toEqual([]);
+    expect(mine.map((s) => s.key)).toContain(monitorScheduleKey(ws.monitorId!, 0));
 
-    const detail = await (await getProjectRoute(get(), ctx({ id }))).json();
-    expect(detail.scheduleSummary).toBe('Twice daily 06:30, 18:00 America/Guatemala');
-    expect(detail.nextRuns).toHaveLength(5);
+    const list = await (await listProjectsRoute(get('http://dvt.test/api/projects?bu=default'))).json();
+    expect(list.projects.find((p: { id: string }) => p.id === id)).toMatchObject({ monitors: 1, monitorsEnabled: 1, engines: ['POSTGRES'], nextRun: expect.any(String) });
+
+    const p = await patchProjectRoute(json({ name: uniqueName('renamed'), timezone: 'UTC' }, 'PATCH'), ctx({ id }));
+    expect(p.status).toBe(200);
+    const audit = await prisma.auditEvent.findFirstOrThrow({ where: { action: 'project.updated', targetId: id } });
+    expect(Object.keys(audit.details as object).sort()).toEqual(['name', 'timezone']);
+    // The project's time zone is a display default: the monitor keeps its own schedule and zone.
+    expect((await boss.getSchedules(RUN_QUEUE)).filter((s) => s.key.startsWith(`monitor/${ws.monitorId}/`)).every((s) => s.options?.tz === 'America/Guatemala')).toBe(true);
 
     expect((await patchProjectRoute(json({}, 'PATCH'), ctx({ id }))).status).toBe(400);
+    expect((await patchProjectRoute(json({ schedule: { type: 'MANUAL' } }, 'PATCH'), ctx({ id }))).status).toBe(400);
+    expect((await patchProjectRoute(json({ enabled: false }, 'PATCH'), ctx({ id }))).status).toBe(400);
 
     expect((await deleteProjectRoute(get(), ctx({ id }))).status).toBe(204);
-    expect((await boss.getSchedules(RUN_QUEUE)).filter((s) => s.key.startsWith(`monitor/${monitor.id}/`))).toEqual([]);
+    expect((await boss.getSchedules(RUN_QUEUE)).filter((s) => s.key.startsWith(`monitor/${ws.monitorId}/`))).toEqual([]);
     expect((await getProjectRoute(get(), ctx({ id }))).status).toBe(404);
     expect((await deleteProjectRoute(get(), ctx({ id }))).status).toBe(404);
   });
 
   it('run now → 202, 409 while running; the report and paginated, filtered defects are served', async () => {
-    const id = await create('run');
+    const { projectId: id } = await workspace('run');
     const started = await runNowRoute(get(), ctx({ id }));
     expect(started.status).toBe(202);
     const { runId } = await started.json();

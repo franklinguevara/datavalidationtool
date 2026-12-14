@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { POST as createProjectRoute } from '@/app/api/projects/route';
 import { POST as projectRunNowRoute } from '@/app/api/projects/[id]/runs/route';
 import { GET as listMonitorsRoute, POST as createMonitorRoute } from '@/app/api/projects/[id]/monitors/route';
 import { DELETE as deleteMonitorRoute, GET as getMonitorRoute, PUT as putMonitorRoute } from '@/app/api/monitors/[id]/route';
@@ -18,6 +17,7 @@ import { seedMonitorsDemo } from '@/lib/demo/seed';
 import { executeRun } from '@/lib/runs/execute-run';
 import { FIXTURES, readFixture, reachable } from './helpers';
 import { as, createUser } from './personas';
+import { buildWorkspace } from './workspace-builder';
 
 /** MR3 checkpoint (SPEC_MONITORS_AND_RULES §2): monitors run on their own, with windows, chaining and freshness. */
 const tag = randomUUID().slice(0, 8);
@@ -97,27 +97,24 @@ beforeAll(async () => {
   maintainer = await createUser(`Monitors Maintainer ${tag}`);
   reader = await createUser(`Monitors Reader ${tag}`);
   await prisma.buMembership.create({ data: { buId, userId: maintainer, role: 'MAINTAINER' } });
-  const res = await createProjectRoute(
-    call(maintainer, {
-      buId,
-      name: `monitors-${tag}`,
-      timezone: 'America/Chicago',
-      schedule: { type: 'MANUAL' },
-      source: { connection: { ...FIXTURES.sourcePg, label: 'Fixture source' }, sqlFile: { fileName: 'source.sql', content: readFixture('fixtures/checks/source_checks.sql') } },
-      target: { connection: { ...FIXTURES.targetPg, label: 'Fixture target' }, sqlFile: { fileName: 'target.sql', content: readFixture('fixtures/checks/target_checks.sql') } },
-    }),
-  );
-  expect(res.status, await res.clone().text()).toBe(201);
-  projectId = (await res.json()).id;
+  const ws = await buildWorkspace(maintainer, {
+    buId,
+    name: `monitors-${tag}`,
+    timezone: 'America/Chicago',
+    source: { connection: FIXTURES.sourcePg, label: 'Fixture source' },
+    target: { connection: FIXTURES.targetPg, label: 'Fixture target' },
+    sourceFile: { fileName: 'source.sql', content: readFixture('fixtures/checks/source_checks.sql') },
+    targetFile: { fileName: 'target.sql', content: readFixture('fixtures/checks/target_checks.sql') },
+  });
+  projectId = ws.projectId;
   await prisma.buMembership.create({ data: { buId, userId: reader, role: 'READER' } });
   await prisma.projectAccess.create({ data: { projectId, userId: reader } });
 
-  // Saving the project migrated it (D-119): the Default monitor follows the project form.
-  const m = await prisma.monitor.findFirstOrThrow({ where: { projectId }, include: { sourceConnection: true, targetConnection: true } });
-  expect(m).toMatchObject({ name: 'Default', syncFromProject: true });
-  defaultMonitorId = m.id;
-  sourceConnId = m.sourceConnectionId;
-  targetConnId = m.targetConnectionId;
+  // The Default monitor stands in for one migrate-to-monitors made (D-119): it follows the old project.
+  defaultMonitorId = ws.monitorId!;
+  await prisma.monitor.update({ where: { id: defaultMonitorId }, data: { syncFromProject: true } });
+  sourceConnId = ws.sourceConnectionId;
+  targetConnId = ws.targetConnectionId;
 
   qs.ping = await addQuerySet('ping', '-- @check: ping\n-- @key: id\nSELECT 1 AS id, \'a\' AS v;\n');
   qs.windowed = await addQuerySet(
@@ -363,7 +360,7 @@ describe('freshness (MR §2.5)', () => {
 });
 
 describe('editing and deleting', () => {
-  it('editing the Default monitor detaches it from the project form', async () => {
+  it('editing a migrated Default monitor detaches it from the old project', async () => {
     const m = await prisma.monitor.findUniqueOrThrow({ where: { id: defaultMonitorId } });
     const res = await putMonitorRoute(
       call(maintainer, body({ name: 'Default', querySetId: m.querySetId, checkSelection: m.checkSelection, schedule: { type: 'DAILY', time: '06:00' } }), 'PUT'),

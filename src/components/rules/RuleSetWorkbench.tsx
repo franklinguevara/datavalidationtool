@@ -16,7 +16,7 @@ import { t } from '@/i18n/en';
 import { ApiError, api, detailLines } from '@/lib/client-api';
 import { formatDateTime } from '@/lib/format';
 import { parseRuleSet, type RuleIssue, type RuleTier } from '@/lib/rules';
-import { IssueBlock, RulePreview } from './RuleSetEditor';
+import { IssueBlock, RulePreview } from './RulePreview';
 import { YamlEditor, type YamlEditorHandle } from './YamlEditor';
 
 const W = t.workspace;

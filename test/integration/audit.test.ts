@@ -5,9 +5,11 @@ import { GET as auditRoute } from '@/app/api/audit/route';
 import { GET as auditCsvRoute } from '@/app/api/audit/export.csv/route';
 import { POST as createProjectRoute } from '@/app/api/projects/route';
 import { DELETE as deleteProjectRoute, PATCH as patchProjectRoute } from '@/app/api/projects/[id]/route';
-import { PATCH as patchCheckRoute } from '@/app/api/projects/[id]/checks/[checkId]/route';
-import { PUT as putConnectionRoute } from '@/app/api/projects/[id]/connections/[role]/route';
-import { POST as uploadSqlRoute } from '@/app/api/projects/[id]/connections/[role]/sql/route';
+import { POST as createConnectionRoute } from '@/app/api/projects/[id]/connections/route';
+import { PUT as putConnectionRoute } from '@/app/api/connections/[id]/route';
+import { POST as createQuerySetRoute } from '@/app/api/projects/[id]/query-sets/route';
+import { PUT as putQuerySetRoute } from '@/app/api/query-sets/[id]/route';
+import { POST as createMonitorRoute } from '@/app/api/projects/[id]/monitors/route';
 import { POST as runNowRoute } from '@/app/api/projects/[id]/runs/route';
 import { GET as csvRoute } from '@/app/api/runs/[runId]/defects.csv/route';
 import { GET as jsonRoute } from '@/app/api/runs/[runId]/report.json/route';
@@ -33,6 +35,9 @@ let buSlug = '';
 let maintainer = '';
 let owner = '';
 let projectId = '';
+let sourceId = '';
+let targetId = '';
+let querySetId = '';
 const requestIds: string[] = [];
 
 const ctx = <T extends Record<string, string>>(params: T) => ({ params: Promise.resolve(params) });
@@ -86,14 +91,7 @@ afterAll(async () => {
 
 describe('audit events (P2 §6)', () => {
   it('project.created', async () => {
-    const { request, requestId } = req(maintainer, {
-      buId,
-      name: `audit-project-${tag}`,
-      timezone: 'UTC',
-      schedule: { type: 'MANUAL' },
-      source: { connection: { ...FIXTURES.sourcePg, label: 'Src' }, sqlFile: { fileName: 'source.sql', content: SOURCE_SQL } },
-      target: { connection: { ...FIXTURES.targetPg, label: 'Tgt' }, sqlFile: { fileName: 'target.sql', content: TARGET_SQL } },
-    });
+    const { request, requestId } = req(maintainer, { buId, name: `audit-project-${tag}`, timezone: 'UTC' });
     const res = await createProjectRoute(request);
     expect(res.status, await res.clone().text()).toBe(201);
     projectId = (await res.json()).id;
@@ -101,52 +99,59 @@ describe('audit events (P2 §6)', () => {
     expect(e).toMatchObject({ targetType: 'project', targetId: projectId, targetLabel: `audit-project-${tag}` });
   });
 
-  it('project.updated and schedule.updated carry a field-level diff; a no-op writes nothing', async () => {
+  it('project.updated carries a field-level diff; a no-op writes nothing', async () => {
     const a = req(maintainer, { description: 'audited' }, 'PATCH');
     expect((await patchProjectRoute(a.request, ctx({ id: projectId }))).status).toBe(200);
     const e = await expectOne(a.requestId, 'project.updated');
     expect(e.details).toEqual({ description: { before: null, after: 'audited' } });
-
-    const b = req(maintainer, { schedule: { type: 'DAILY', time: '06:00' } }, 'PATCH');
-    expect((await patchProjectRoute(b.request, ctx({ id: projectId }))).status).toBe(200);
-    const s = await expectOne(b.requestId, 'schedule.updated');
-    expect(s.details).toMatchObject({ schedule: { before: 'Manual only' } });
 
     const c = req(maintainer, { description: 'audited' }, 'PATCH');
     expect((await patchProjectRoute(c.request, ctx({ id: projectId }))).status).toBe(200);
     expect(await eventsFor(c.requestId)).toEqual([]);
   });
 
-  it('connection.updated shows secrets only as "changed"', async () => {
-    const { request, requestId } = req(maintainer, { connection: { ...FIXTURES.targetPg, label: 'Tgt 2', password: TYPED_SECRET } }, 'PUT');
-    expect((await putConnectionRoute(request, ctx({ id: projectId, role: 'target' }))).status).toBe(200);
+  it('connection.created lists secrets by column only; connection.updated shows them only as "changed"', async () => {
+    for (const [name, conn] of [['Src', FIXTURES.sourcePg], ['Tgt', FIXTURES.targetPg]] as const) {
+      const { request, requestId } = req(maintainer, { name, connection: { ...conn, label: name } });
+      const res = await createConnectionRoute(request, ctx({ id: projectId }));
+      expect(res.status, await res.clone().text()).toBe(201);
+      const id = (await res.json()).id;
+      if (name === 'Src') sourceId = id;
+      else targetId = id;
+      expect((await expectOne(requestId, 'connection.created')).details).toMatchObject({ name, secrets: ['passwordEnc'] });
+    }
+
+    const { request, requestId } = req(maintainer, { name: 'Tgt', connection: { ...FIXTURES.targetPg, label: 'Tgt 2', password: TYPED_SECRET } }, 'PUT');
+    expect((await putConnectionRoute(request, ctx({ id: targetId }))).status).toBe(200);
     const e = await expectOne(requestId, 'connection.updated');
-    expect(e.details).toEqual({ role: 'target', changes: { label: { before: 'Tgt', after: 'Tgt 2' }, passwordEnc: 'changed' } });
+    expect(e.details).toMatchObject({ changes: { label: { before: 'Tgt', after: 'Tgt 2' }, passwordEnc: 'changed' } });
 
     // Put the real password back for the run below.
-    const back = req(maintainer, { connection: { ...FIXTURES.targetPg, label: 'Tgt 2' } }, 'PUT');
-    expect((await putConnectionRoute(back.request, ctx({ id: projectId, role: 'target' }))).status).toBe(200);
+    const back = req(maintainer, { name: 'Tgt', connection: { ...FIXTURES.targetPg, label: 'Tgt 2' } }, 'PUT');
+    expect((await putConnectionRoute(back.request, ctx({ id: targetId }))).status).toBe(200);
   });
 
-  it('checks.fileUploaded and check.toggled', async () => {
-    const up = req(maintainer, { sqlFile: { fileName: 'target-v2.sql', content: TARGET_SQL } });
-    expect((await uploadSqlRoute(up.request, ctx({ id: projectId, role: 'target' }))).status).toBe(200);
-    const e = await expectOne(up.requestId, 'checks.fileUploaded');
-    expect(e.details).toMatchObject({ role: 'target', fileName: 'target-v2.sql', previousFileName: 'target.sql', pairingErrors: 0 });
+  it('querySet.created and querySet.updated (a new version per file change), monitor.created', async () => {
+    const qs = req(maintainer, { name: 'Default', sourceFile: { fileName: 'source.sql', content: SOURCE_SQL }, targetFile: { fileName: 'target.sql', content: SOURCE_SQL } });
+    const res = await createQuerySetRoute(qs.request, ctx({ id: projectId }));
+    expect(res.status, await res.clone().text()).toBe(201);
+    querySetId = (await res.json()).id;
+    await expectOne(qs.requestId, 'querySet.created');
 
-    const check = await prisma.check.findFirstOrThrow({ where: { projectId }, orderBy: { sortOrder: 'asc' } });
-    const t = req(maintainer, { disabled: true }, 'PATCH');
-    expect((await patchCheckRoute(t.request, ctx({ id: projectId, checkId: check.id }))).status).toBe(200);
-    expect((await expectOne(t.requestId, 'check.toggled')).details).toEqual({ disabled: { before: false, after: true } });
-    const again = req(maintainer, { disabled: true }, 'PATCH');
-    await patchCheckRoute(again.request, ctx({ id: projectId, checkId: check.id }));
-    expect(await eventsFor(again.requestId)).toEqual([]);
-    const undo = req(maintainer, { disabled: false }, 'PATCH');
-    await patchCheckRoute(undo.request, ctx({ id: projectId, checkId: check.id }));
+    const up = req(maintainer, { targetFile: { fileName: 'target-v2.sql', content: TARGET_SQL } }, 'PUT');
+    expect((await putQuerySetRoute(up.request, ctx({ id: querySetId }))).status).toBe(200);
+    const e = await expectOne(up.requestId, 'querySet.updated');
+    expect(e.details).toMatchObject({ changed: ['targetFile'], version: 2 });
+    expect(JSON.stringify(e.details)).not.toContain('SELECT');
+
+    const m = req(maintainer, { name: 'Default', sourceConnectionId: sourceId, targetConnectionId: targetId, querySetId, timezone: 'UTC' });
+    const created = await createMonitorRoute(m.request, ctx({ id: projectId }));
+    expect(created.status, await created.clone().text()).toBe(201);
+    await expectOne(m.requestId, 'monitor.created');
   });
 
   it('connection.tested, for a saved and an unsaved connection', async () => {
-    const saved = req(maintainer, { projectId, role: 'SOURCE', connection: { ...FIXTURES.sourcePg, password: null } });
+    const saved = req(maintainer, { connectionId: sourceId, connection: { ...FIXTURES.sourcePg, password: null } });
     expect((await testConnectionRoute(saved.request)).status).toBe(200);
     expect((await expectOne(saved.requestId, 'connection.tested')).details).toMatchObject({ engine: 'POSTGRES', ok: true });
 

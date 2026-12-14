@@ -128,10 +128,9 @@ export const DEMO_PROJECTS: {
   },
 ];
 
-function connectionData(c: DemoConnection, role: 'SOURCE' | 'TARGET') {
+/** Connection columns of a demo database (no role or queries file: connections belong to the workspace, MR §1). */
+function connectionColumns(c: DemoConnection) {
   return {
-    role,
-    label: c.label,
     engine: c.engine,
     connectionType: c.ssh ? ('SSH_TUNNEL' as const) : ('DIRECT' as const),
     host: c.host,
@@ -146,66 +145,40 @@ function connectionData(c: DemoConnection, role: 'SOURCE' | 'TARGET') {
     sshUsername: c.ssh?.username ?? null,
     sshAuthMethod: c.ssh ? ('PRIVATE_KEY' as const) : null,
     sshPrivateKeyEnc: encryptOptional(c.ssh ? fixture(c.ssh.keyFile) : null),
-    sqlFileName: path.basename(c.checksFile),
-    sqlFileContent: fixture(c.checksFile),
-    sqlUploadedAt: new Date(),
   };
 }
 
-/** Creates or refreshes the demo projects. Returns their ids by name. */
+const MANUAL_MONITOR = {
+  enabled: true,
+  checkSelection: 'ALL',
+  syncFromProject: false,
+  scheduleType: 'MANUAL',
+  scheduleConfig: { type: 'MANUAL' },
+  cronExpressions: [],
+  windowMode: 'NONE',
+} satisfies Partial<Prisma.MonitorUncheckedCreateInput>;
+
+/**
+ * Creates or refreshes the demo projects as workspaces (MR §12.2): two connections, a "Default" query
+ * set from the checks files and a manual "Default" monitor. Returns the project ids by name.
+ */
 export async function seedDemoProjects(): Promise<Record<string, string>> {
   const ids: Record<string, string> = {};
   for (const demo of DEMO_PROJECTS) {
     const source = demo.source();
     const target = demo.target();
-    const pair = pairChecks(
-      parseChecksFile(fixture(source.checksFile)),
-      parseChecksFile(fixture(target.checksFile)),
-    );
-    if (pair.errors.length) throw new Error(`Demo checks do not pair: ${JSON.stringify(pair.errors)}`);
-
     const project = await prisma.project.upsert({
       where: { buId_name: { buId: DEFAULT_BU_ID, name: demo.name } },
-      create: {
-        buId: DEFAULT_BU_ID,
-        name: demo.name,
-        description: demo.description,
-        scheduleType: 'MANUAL',
-        cronExpressions: [],
-        timezone: 'UTC',
-      },
+      create: { buId: DEFAULT_BU_ID, name: demo.name, description: demo.description, scheduleType: 'MANUAL', cronExpressions: [], timezone: 'UTC' },
       update: { description: demo.description },
     });
-    for (const [role, c] of [
-      ['SOURCE', source],
-      ['TARGET', target],
-    ] as const) {
-      const data = connectionData(c, role);
-      await prisma.connection.upsert({
-        where: { projectId_role: { projectId: project.id, role } },
-        create: { ...data, projectId: project.id },
-        update: data,
-      });
-    }
-    await prisma.$transaction([
-      prisma.check.deleteMany({ where: { projectId: project.id } }),
-      prisma.check.createMany({
-        data: pair.checks.map((c) => ({
-          projectId: project.id,
-          name: c.name,
-          description: c.description,
-          sourceSql: c.sourceSql,
-          targetSql: c.targetSql,
-          keyColumns: c.keyColumns,
-          ignoreColumns: c.ignoreColumns,
-          tolerance: c.tolerance,
-          caseInsensitive: c.caseInsensitive,
-          trim: c.trim,
-          disabled: c.disabled,
-          sortOrder: c.sortOrder,
-        })),
-      }),
-    ]);
+    const sourceConnectionId = await upsertConnection(project.id, source.label, connectionColumns(source));
+    const targetConnectionId = await upsertConnection(project.id, target.label, connectionColumns(target));
+    const querySetId = await upsertQuerySet(project.id, 'Default', fixture(source.checksFile), fixture(target.checksFile), {
+      source: path.basename(source.checksFile),
+      target: path.basename(target.checksFile),
+    });
+    await upsertMonitor(project.id, 'Default', { ...MANUAL_MONITOR, timezone: 'UTC', sourceConnectionId, targetConnectionId, querySetId });
     ids[demo.name] = project.id;
   }
   return ids;
@@ -254,10 +227,10 @@ async function upsertMonitor(projectId: string, name: string, data: Omit<Prisma.
   return row.id;
 }
 
-async function upsertQuerySet(projectId: string, name: string, sourceFile: string, targetFile: string | null): Promise<string> {
+async function upsertQuerySet(projectId: string, name: string, sourceFile: string, targetFile: string | null, fileNames?: { source: string; target: string }): Promise<string> {
   const pair = pairChecks(parseChecksFile(sourceFile), targetFile ? parseChecksFile(targetFile) : null);
   if (pair.errors.length) throw new Error(`Demo query set ${name} does not pair: ${JSON.stringify(pair.errors)}`);
-  const files = { sourceFileName: `${name}.sql`, sourceFile, targetFileName: targetFile ? `${name}-target.sql` : null, targetFile };
+  const files = { sourceFileName: fileNames?.source ?? `${name}.sql`, sourceFile, targetFileName: targetFile ? (fileNames?.target ?? `${name}-target.sql`) : null, targetFile };
   const qs = await prisma.querySet.upsert({ where: { projectId_name: { projectId, name } }, create: { projectId, name, ...files }, update: files, select: { id: true } });
   await prisma.$transaction([
     prisma.check.deleteMany({ where: { querySetId: qs.id } }),
@@ -274,6 +247,7 @@ async function upsertQuerySet(projectId: string, name: string, sourceFile: strin
         tolerance: c.tolerance,
         caseInsensitive: c.caseInsensitive,
         trim: c.trim,
+        disabled: c.disabled,
         sortOrder: c.sortOrder,
       })),
     }),
@@ -306,14 +280,8 @@ export async function seedMonitorsDemo(): Promise<string> {
   const projectId = project.id;
   const src = sourcePg();
   const tgt = DEMO_PROJECTS[0]!.target();
-  // The two project-form connections keep their roles (D-121); the others have none.
-  for (const [role, c] of [['SOURCE', src], ['TARGET', tgt]] as const) {
-    const data = { ...connectionData(c, role), name: c.label };
-    await prisma.connection.upsert({ where: { projectId_role: { projectId, role } }, create: { ...data, projectId }, update: data });
-  }
-  const [source, target] = await Promise.all(
-    (['SOURCE', 'TARGET'] as const).map(async (role) => (await prisma.connection.findUniqueOrThrow({ where: { projectId_role: { projectId, role } }, select: { id: true } })).id),
-  );
+  const source = await upsertConnection(projectId, src.label, connectionColumns(src));
+  const target = await upsertConnection(projectId, tgt.label, connectionColumns(tgt));
   const xe = await upsertConnection(projectId, 'New Postgres, test report 1650 (fixture)', {
     engine: 'POSTGRES', connectionType: 'DIRECT', authMethod: 'PASSWORD', sslMode: 'DISABLE',
     host: inCompose() ? 'fixture-target-pg' : 'localhost', port: inCompose() ? 5432 : 5435, database: 'dvt_xe_defects', username: 'dvt_reader', passwordEnc: encrypt('tgt-Reader-pw-91c2'),

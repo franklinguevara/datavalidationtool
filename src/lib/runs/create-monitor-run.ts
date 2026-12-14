@@ -46,10 +46,11 @@ const monitorInclude = {
 
 type LoadedMonitor = Prisma.MonitorGetPayload<{ include: typeof monitorInclude }>;
 
-/** The checks a run of this monitor executes, in query-set order; a problem when there are none. */
+/** The checks a run of this monitor executes, in query-set order; a problem when there are none (D-131). */
 function selectChecks(m: LoadedMonitor, subset: string[] | undefined): { checks: LoadedMonitor['querySet']['checks']; problem: string | null } {
   const sel = m.checkSelection;
-  const selected = Array.isArray(sel) ? m.querySet.checks.filter((c) => (sel as unknown[]).includes(c.name)) : m.querySet.checks;
+  // ALL = every check of the set except those marked `-- @disabled` (SPEC §5.2); a named check runs even if marked.
+  const selected = Array.isArray(sel) ? m.querySet.checks.filter((c) => (sel as unknown[]).includes(c.name)) : m.querySet.checks.filter((c) => !c.disabled);
   if (!subset) return { checks: selected, problem: selected.length ? null : 'The monitor has no checks to run' };
   const names = new Set(selected.map((c) => c.name));
   const outside = subset.filter((n) => !names.has(n));

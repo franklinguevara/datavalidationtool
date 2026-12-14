@@ -3,7 +3,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { POST as restoreRoute } from '@/app/api/admin/runs/[runId]/restore/route';
 import { GET as listCommentsRoute, POST as commentRoute } from '@/app/api/check-results/[id]/comments/route';
 import { DELETE as deleteCommentRoute, PATCH as editCommentRoute } from '@/app/api/comments/[id]/route';
-import { POST as createProjectRoute } from '@/app/api/projects/route';
 import { GET as rulesRoute } from '@/app/api/projects/[id]/acceptance-rules/route';
 import { DELETE as deleteRuleRoute, PATCH as patchRuleRoute } from '@/app/api/projects/[id]/acceptance-rules/[ruleId]/route';
 import { POST as bulkDeleteRoute } from '@/app/api/runs/bulk-delete/route';
@@ -17,10 +16,11 @@ import { prisma } from '@/lib/db';
 import { stopBoss } from '@/lib/jobs/boss';
 import { purgeDeletedRuns } from '@/lib/jobs/maintenance';
 import { syncProjectSchedules } from '@/lib/jobs/schedules';
-import { createRun } from '@/lib/runs/create-run';
+import { createMonitorRun } from '@/lib/runs/create-monitor-run';
 import { executeRun } from '@/lib/runs/execute-run';
 import { FIXTURES, readFixture } from './helpers';
 import { as, createUser, systemAdminId } from './personas';
+import { buildWorkspace } from './workspace-builder';
 
 /** P2.7 checkpoint: accept/un-accept, rules on new runs, comments, sign-off, delete/restore/purge, exports v2. */
 const tag = randomUUID().slice(0, 8);
@@ -34,6 +34,7 @@ let maintainer = '';
 let reader = '';
 let sysadmin = '';
 let projectId = '';
+let monitorId = '';
 let runId = '';
 
 const ctx = <T extends Record<string, string>>(params: T) => ({ params: Promise.resolve(params) });
@@ -41,7 +42,7 @@ const call = (userId: string, body?: unknown, method = body === undefined ? 'GET
   new Request('http://dvt.test/api', { method, headers: as(userId, body !== undefined ? { 'Content-Type': 'application/json' } : {}), body: body === undefined ? undefined : JSON.stringify(body) });
 
 async function freshRun(): Promise<string> {
-  const created = await createRun(projectId, 'MANUAL', 'reject');
+  const created = await createMonitorRun(monitorId, { trigger: 'MANUAL', onBusy: 'reject' });
   if (created.status !== 'RUNNING') throw new Error(`run not started: ${created.status}`);
   await executeRun(created.runId);
   return created.runId;
@@ -64,18 +65,16 @@ beforeAll(async () => {
       { buId, userId: reader, role: 'READER' },
     ],
   });
-  const res = await createProjectRoute(
-    call(maintainer, {
-      buId,
-      name: `reports-${tag}`,
-      timezone: 'UTC',
-      schedule: { type: 'MANUAL' },
-      source: { connection: { ...FIXTURES.sourcePg, label: 'Src' }, sqlFile: { fileName: 'source.sql', content: SOURCE_SQL } },
-      target: { connection: { ...FIXTURES.targetPg, label: 'Tgt' }, sqlFile: { fileName: 'target.sql', content: TARGET_SQL } },
-    }),
-  );
-  expect(res.status, await res.clone().text()).toBe(201);
-  projectId = (await res.json()).id;
+  const ws = await buildWorkspace(maintainer, {
+    buId,
+    name: `reports-${tag}`,
+    source: { connection: FIXTURES.sourcePg, label: 'Src' },
+    target: { connection: FIXTURES.targetPg, label: 'Tgt' },
+    sourceFile: { fileName: 'source.sql', content: SOURCE_SQL },
+    targetFile: { fileName: 'target.sql', content: TARGET_SQL },
+  });
+  projectId = ws.projectId;
+  monitorId = ws.monitorId!;
   await prisma.projectAccess.create({ data: { projectId, userId: reader } });
   runId = await freshRun();
 }, 120_000);

@@ -16,7 +16,7 @@ export interface MonitorValidationContext {
   /** null for a new monitor. */
   monitorId: string | null;
   connections: { id: string; engine: string }[];
-  querySet: { id: string; checks: { name: string; sourceSql: string; targetSql: string }[]; firstUsedEngines: { source?: string; target?: string } | null } | null;
+  querySet: { id: string; checks: { name: string; sourceSql: string; targetSql: string; disabled?: boolean }[]; firstUsedEngines: { source?: string; target?: string } | null } | null;
   /** The rule set as loaded: null when none is selected, or its parse result. */
   ruleSet: { id: string; parses: boolean } | null;
   /** Other monitors of the project (upstream candidates) and the project's existing links. */
@@ -38,8 +38,8 @@ export function validateMonitor(m: MonitorInput, ctx: MonitorValidationContext):
   let selected: { name: string; sourceSql: string; targetSql: string }[] = [];
   if (!qs) errors.push({ path: 'querySetId', message: 'Choose a query set of this project' });
   else if (m.checkSelection === 'ALL') {
-    selected = qs.checks;
-    if (!selected.length) errors.push({ path: 'checkSelection', message: 'The query set has no checks' });
+    selected = qs.checks.filter((c) => !c.disabled); // `-- @disabled` checks are skipped (D-131)
+    if (!selected.length) errors.push({ path: 'checkSelection', message: 'The query set has no checks to run' });
   } else {
     const names = new Set(qs.checks.map((c) => c.name));
     const missing = m.checkSelection.filter((n) => !names.has(n));

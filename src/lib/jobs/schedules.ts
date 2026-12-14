@@ -2,7 +2,7 @@ import 'server-only';
 import type { PgBoss } from 'pg-boss';
 import { prisma } from '@/lib/db';
 import { logger } from '@/lib/logger';
-import { migrateProject } from '@/lib/repos/monitor-migration';
+import { LEGACY_PROJECT, migrateProject } from '@/lib/repos/monitor-migration';
 import { getBoss, RUN_QUEUE, type RunJobData } from './boss';
 
 /**
@@ -42,17 +42,12 @@ export async function syncMonitorSchedules(monitorId: string): Promise<void> {
 }
 
 /**
- * Call after a project is created, updated, enabled/disabled or deleted (SPEC §7.2). The project form
- * still edits the schedule, connections and checks of the migrated Default monitor (D-119): the project is
- * migrated or re-synced first, then its monitors' schedules follow. A deleted project's schedules go.
+ * Call after a project is deleted (SPEC §7.2): schedules from before monitors and those of monitors that
+ * no longer exist go; the project's remaining monitors keep theirs.
  */
 export async function syncProjectSchedules(projectId: string): Promise<void> {
   const boss = await getBoss();
-  const exists = await prisma.project.findUnique({ where: { id: projectId }, select: { id: true, monitors: { select: { syncFromProject: true } } } });
-  if (exists && (exists.monitors.length === 0 || exists.monitors.some((m) => m.syncFromProject))) {
-    const report = await migrateProject(projectId, { dryRun: false });
-    if (report.problems.length) logger.warn({ projectId, problems: report.problems }, 'project not migrated to monitors; it has no schedule until fixed');
-  }
+  const exists = await prisma.project.findUnique({ where: { id: projectId }, select: { id: true } });
   const keys = (await boss.getSchedules(RUN_QUEUE)).map((s) => s.key);
   for (const k of keys) if (legacyProjectIdOfKey(k) === projectId) await boss.unschedule(RUN_QUEUE, k);
   const monitors = await prisma.monitor.findMany({ where: { projectId }, select: { id: true, enabled: true, scheduleType: true, cronExpressions: true, timezone: true } });
@@ -75,13 +70,14 @@ async function removeOrphans(boss: PgBoss, keys: string[]): Promise<number> {
 }
 
 /**
- * Boot: projects without monitors are migrated first (MR §11.1, A7), every enabled monitor's schedules
+ * Boot: projects from before monitors (source/target connections, no monitors) are migrated first
+ * (MR §11.1, A7; D-130 — a new, empty workspace is not one of them), every enabled monitor's schedules
  * exist, and orphans (deleted monitors, pre-monitor project schedules) are removed.
  */
 export async function reconcileSchedules(): Promise<{ synced: number; removed: number; migrated: number }> {
   const boss = await getBoss();
   let migrated = 0;
-  for (const p of await prisma.project.findMany({ where: { monitors: { none: {} } }, select: { id: true, name: true } })) {
+  for (const p of await prisma.project.findMany({ where: LEGACY_PROJECT, select: { id: true, name: true } })) {
     try {
       const report = await migrateProject(p.id, { dryRun: false });
       if (report.problems.length) logger.warn({ projectId: p.id, problems: report.problems }, 'project could not be migrated to monitors');

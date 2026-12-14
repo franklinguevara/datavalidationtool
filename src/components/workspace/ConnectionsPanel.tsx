@@ -323,7 +323,6 @@ function ConnectionSheet({
           </Field>
         </div>
         <ConnectionForm
-          role={connection?.role ?? 'SOURCE'}
           value={form}
           onChange={setForm}
           errors={errors}

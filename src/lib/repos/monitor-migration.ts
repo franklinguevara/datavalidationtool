@@ -351,6 +351,12 @@ async function applyPlan(tx: Tx, p: LoadedProject, plan: MigrationPlan, write: b
 }
 
 /** Every project, oldest first (stable output). */
+/**
+ * A project from before monitors: it has source/target connections (the project form's shape) and no
+ * monitors yet. Workspaces created since MR5 have neither roles nor a legacy schedule (D-130).
+ */
+export const LEGACY_PROJECT = { monitors: { none: {} }, connections: { some: { role: { not: null } } } } satisfies Prisma.ProjectWhereInput;
+
 export async function projectIdsToMigrate(): Promise<{ id: string; name: string }[]> {
-  return prisma.project.findMany({ select: { id: true, name: true }, orderBy: { createdAt: 'asc' } });
+  return prisma.project.findMany({ where: { connections: { some: { role: { not: null } } } }, select: { id: true, name: true }, orderBy: { createdAt: 'asc' } });
 }

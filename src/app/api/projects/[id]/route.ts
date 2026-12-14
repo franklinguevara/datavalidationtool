@@ -2,9 +2,8 @@ import { NextResponse } from 'next/server';
 import { handle, readJson, validationError } from '@/lib/api';
 import { requireActor } from '@/lib/auth/actor';
 import { auditCtx } from '@/lib/repos/audit';
-import { can } from '@/lib/authz/can';
 import { NotFoundError } from '@/lib/authz/errors';
-import { deleteProject, getProjectDetail, readerProjectView, updateProject } from '@/lib/repos/projects';
+import { deleteProject, getProjectDetail, updateProject } from '@/lib/repos/projects';
 import { authorize, projectScope } from '@/lib/repos/scope';
 import { projectPatchSchema } from '@/lib/validation/project';
 
@@ -17,8 +16,8 @@ export async function GET(req: Request, ctx: RouteContext<'/api/projects/[id]'>)
     const scope = authorize(actor, 'project:read', await projectScope(id));
     const project = await getProjectDetail(scope.projectId);
     if (!project) throw new NotFoundError();
-    // Readers get the read-only overview: no check SQL, connection summary only (P2 §1.3, C8).
-    return NextResponse.json(can(actor, 'project:update', scope) ? project : readerProjectView(project));
+    // Workspace facts only (MR §12.2): no SQL or secrets, so Readers get the same answer.
+    return NextResponse.json(project);
   });
 }
 

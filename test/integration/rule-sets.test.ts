@@ -1,7 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { POST as createProjectRoute } from '@/app/api/projects/route';
-import { PUT as putProjectRuleSetRoute } from '@/app/api/projects/[id]/rule-set/route';
 import { POST as createMonitorRoute } from '@/app/api/projects/[id]/monitors/route';
 import { POST as monitorRunNowRoute } from '@/app/api/monitors/[id]/runs/route';
 import { GET as listRuleSetsRoute, POST as createRuleSetRoute } from '@/app/api/projects/[id]/rule-sets/route';
@@ -14,12 +12,12 @@ import { GET as matchReportRoute } from '@/app/api/runs/[runId]/match-report/rou
 import { GET as matchedKeysRoute } from '@/app/api/runs/[runId]/matched-keys.csv/route';
 import { prisma } from '@/lib/db';
 import { stopBoss } from '@/lib/jobs/boss';
-import { syncProjectSchedules } from '@/lib/jobs/schedules';
 import { executeRun } from '@/lib/runs/execute-run';
 import { readTierCounts } from '@/lib/runs/tier-counts';
 import type { StoredMatchStats } from '@/lib/rules';
 import { FIXTURES, readFixture } from './helpers';
 import { as, createUser } from './personas';
+import { addRuleSet, buildWorkspace } from './workspace-builder';
 
 /**
  * MR4 checkpoint (SPEC_MONITORS_AND_RULES §4.2, §5–7): rule sets with versions, statuses from tiers, match
@@ -55,20 +53,15 @@ beforeAll(async () => {
   maintainer = await createUser(`Rules Maintainer ${tag}`);
   reader = await createUser(`Rules Reader ${tag}`);
   await prisma.buMembership.create({ data: { buId, userId: maintainer, role: 'MAINTAINER' } });
-  const p = await json(
-    await createProjectRoute(
-      call(maintainer, {
-        buId,
-        name: `rule-sets-${tag}`,
-        timezone: 'UTC',
-        schedule: { type: 'MANUAL' },
-        source: { connection: { ...FIXTURES.sourcePg, label: 'Fixture source' }, sqlFile: { fileName: 'source.sql', content: readFixture('fixtures/checks/source_checks.sql') } },
-        target: { connection: { ...FIXTURES.targetPg, label: 'Fixture target' }, sqlFile: { fileName: 'target.sql', content: readFixture('fixtures/checks/target_checks.sql') } },
-      }),
-    ),
-    201,
-  );
-  projectId = p.id;
+  const ws = await buildWorkspace(maintainer, {
+    buId,
+    name: `rule-sets-${tag}`,
+    source: { connection: FIXTURES.sourcePg, label: 'Fixture source' },
+    target: { connection: FIXTURES.targetPg, label: 'Fixture target' },
+    sourceFile: { fileName: 'source.sql', content: readFixture('fixtures/checks/source_checks.sql') },
+    targetFile: { fileName: 'target.sql', content: readFixture('fixtures/checks/target_checks.sql') },
+  });
+  projectId = ws.projectId;
   await prisma.buMembership.create({ data: { buId, userId: reader, role: 'READER' } });
   await prisma.projectAccess.create({ data: { projectId, userId: reader } });
 }, 60_000);
@@ -230,9 +223,10 @@ describe('rule sets (MR §4.2, §6.6)', () => {
     expect(ev.details).toMatchObject({ ruleSetVersion: { before: 1, after: 3 }, classificationVersion: 2, status: { before: expected.runStatus, after: 'PASSED_WITH_EXCEPTIONS' } });
   }, 60_000);
 
-  it('editing the rule set of the project-synced Default monitor detaches it from the project form (D-119)', async () => {
-    await json(await putProjectRuleSetRoute(call(maintainer, { yaml: RULES }, 'PUT'), ctx({ id: projectId })), 200);
-    await syncProjectSchedules(projectId);
+  it('editing the rule set of a migrated, project-synced Default monitor detaches it (D-119)', async () => {
+    // As migrate-to-monitors leaves it: the Default monitor follows the old project and uses its rule set.
+    const migratedRules = await addRuleSet(maintainer, projectId, RULES);
+    await prisma.monitor.updateMany({ where: { projectId, name: 'Default' }, data: { syncFromProject: true, ruleSetId: migratedRules } });
     const def = await prisma.monitor.findFirstOrThrow({ where: { projectId, name: 'Default' }, include: { ruleSet: true } });
     expect(def).toMatchObject({ syncFromProject: true, ruleSet: { name: 'transaction-rules' } });
     const r = await json(await putRuleSetRoute(call(maintainer, { yaml: RULES.replace('demo rule set', 'edited') }, 'PUT'), ctx({ id: def.ruleSetId! })), 200);

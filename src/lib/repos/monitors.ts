@@ -139,7 +139,7 @@ async function validationContext(tx: Tx, projectId: string, m: MonitorInput, mon
     tx.connection.findMany({ where: { projectId }, select: { id: true, engine: true } }),
     tx.querySet.findFirst({
       where: { id: m.querySetId, projectId },
-      select: { id: true, firstUsedEngines: true, checks: { select: { name: true, sourceSql: true, targetSql: true } } },
+      select: { id: true, firstUsedEngines: true, checks: { select: { name: true, sourceSql: true, targetSql: true, disabled: true } } },
     }),
     m.ruleSetId ? tx.ruleSet.findFirst({ where: { id: m.ruleSetId, projectId }, select: { id: true, yaml: true } }) : null,
     tx.monitor.findMany({ where: { projectId, ...(monitorId ? { id: { not: monitorId } } : {}) }, select: { id: true, name: true } }),

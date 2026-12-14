@@ -20,6 +20,11 @@ export interface Demo {
   view: string;
 }
 
+const connectionId = async (request: APIRequestContext, userId: string, projectId: string, name: string) =>
+  (await call<{ connections: { id: string; name: string }[] }>(request, userId, 'GET', `/api/projects/${projectId}/connections`)).connections.find((c) => c.name === name)!.id;
+const querySetId = async (request: APIRequestContext, userId: string, projectId: string) =>
+  (await call<{ querySets: { id: string }[] }>(request, userId, 'GET', `/api/projects/${projectId}/query-sets`)).querySets[0].id;
+
 /** Demo data for screenshots: one BU with failing, passing, erroring and running projects; one empty BU. */
 export async function seedDemo(request: APIRequestContext): Promise<Demo> {
   const sys = await systemAdmin();
@@ -34,15 +39,17 @@ export async function seedDemo(request: APIRequestContext): Promise<Demo> {
   const failingRun = (await runAndWait(request, maintainer, failing)).id;
   const passing = await createProject(request, maintainer, bu.id, 'Customer master', ['customers_row_count']);
   // Same database on both sides: every check passes.
-  await call(request, maintainer, 'PUT', `/api/projects/${passing}/connections/target`, {
+  await call(request, maintainer, 'PUT', `/api/connections/${await connectionId(request, maintainer, passing, 'Target')}`, {
+    name: 'Target',
     connection: { label: 'Target', engine: 'POSTGRES', connectionType: 'DIRECT', authMethod: 'PASSWORD', sslMode: 'DISABLE', queryTimeoutSec: 60, host: 'localhost', port: 5434, database: 'dvt_source', username: 'dvt_reader', password: 'src-Reader-pw-7f3a' },
   });
-  await call(request, maintainer, 'POST', `/api/projects/${passing}/connections/target/sql`, {
-    sqlFile: { fileName: 'target.sql', content: checksFrom('fixtures/checks/source_checks.sql', ['customers_row_count']) },
+  await call(request, maintainer, 'PUT', `/api/query-sets/${await querySetId(request, maintainer, passing)}`, {
+    targetFile: { fileName: 'target.sql', content: checksFrom('fixtures/checks/source_checks.sql', ['customers_row_count']) },
   });
   const passingRun = (await runAndWait(request, maintainer, passing)).id;
   const broken = await createProject(request, maintainer, bu.id, 'Payroll archive', ['revenue_total']);
-  await call(request, maintainer, 'PUT', `/api/projects/${broken}/connections/target`, {
+  await call(request, maintainer, 'PUT', `/api/connections/${await connectionId(request, maintainer, broken, 'Target')}`, {
+    name: 'Target',
     connection: { label: 'Legacy payroll', engine: 'POSTGRES', connectionType: 'DIRECT', authMethod: 'PASSWORD', sslMode: 'DISABLE', queryTimeoutSec: 5, host: '127.0.0.1', port: 1, database: 'payroll', username: 'dvt_reader', password: 'not-used-here' },
   });
   const brokenRun = (await runAndWait(request, maintainer, broken)).id;

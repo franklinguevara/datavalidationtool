@@ -5,8 +5,8 @@ const mocks = vi.hoisted(() => ({
   findUnique: vi.fn(),
   testConnection: vi.fn(),
 }));
-vi.mock('@/lib/repos/projects', () => ({
-  storedConnection: (projectId: string, role: string) => mocks.findUnique({ where: { projectId_role: { projectId, role } } }),
+vi.mock('@/lib/repos/connections', () => ({
+  storedConnectionById: (id: string) => mocks.findUnique({ where: { id } }),
 }));
 // Authorization is covered by the integration matrix test; here the actor may test in BU "bu1".
 vi.mock('@/lib/auth/actor', () => ({
@@ -17,7 +17,7 @@ vi.mock('@/lib/auth/actor', () => ({
 vi.mock('@/lib/repos/scope', async () => {
   const { requirePermission, NotFoundError } = await import('@/lib/authz/errors');
   return {
-    projectScope: async (id: string) => ({ buId: 'bu1', buSlug: 'b', archived: false, projectId: id, projectName: 'P' }),
+    connectionScope: async (id: string) => (id === 'nope' ? null : { buId: 'bu1', buSlug: 'b', archived: false, projectId: 'p1', projectName: 'P', connectionId: id, connectionName: 'Warehouse' }),
     buScopeById: async (id: string) => (id === 'bu1' ? { buId: 'bu1', buSlug: 'b', archived: false } : null),
     authorize: (actor: never, perm: never, scope: { buId: string } | null) => {
       if (!scope) throw new NotFoundError();
@@ -77,19 +77,17 @@ describe('POST /api/connections/test', () => {
   it('uses the stored secret of a saved connection when the field is blank', async () => {
     mocks.findUnique.mockResolvedValue({ passwordEnc: encrypt('Stored-Secret-2') });
     const res = await POST(
-      req({ projectId: 'p1', role: 'SOURCE', connection: { ...connection, password: '' } }),
+      req({ connectionId: 'c1', connection: { ...connection, password: '' } }),
     );
     expect(res.status).toBe(200);
-    expect(mocks.findUnique).toHaveBeenCalledWith({
-      where: { projectId_role: { projectId: 'p1', role: 'SOURCE' } },
-    });
+    expect(mocks.findUnique).toHaveBeenCalledWith({ where: { id: 'c1' } });
     expect(mocks.testConnection.mock.calls[0][0].password).toBe('Stored-Secret-2');
     expect(JSON.stringify(await res.json())).not.toContain('Stored-Secret-2');
   });
 
   it('returns 404 for an unknown saved connection', async () => {
     mocks.findUnique.mockResolvedValue(null);
-    const res = await POST(req({ projectId: 'nope', role: 'TARGET', connection }));
+    const res = await POST(req({ connectionId: 'nope', connection }));
     expect(res.status).toBe(404);
     expect((await res.json()).error.code).toBe('NOT_FOUND');
   });
@@ -105,9 +103,8 @@ describe('POST /api/connections/test', () => {
     expect(JSON.stringify(body)).not.toContain('Leaky-Secret-3');
   });
 
-  it('returns 400 for invalid JSON and a half saved-connection reference', async () => {
+  it('returns 400 for invalid JSON', async () => {
     expect((await POST(req('{nope'))).status).toBe(400);
-    expect((await POST(req({ projectId: 'p1', connection }))).status).toBe(400);
   });
 
   it('requires a BU the actor can test in for an unsaved connection', async () => {

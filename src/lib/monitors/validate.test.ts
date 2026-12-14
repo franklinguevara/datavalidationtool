@@ -46,6 +46,11 @@ describe('validateMonitor (MR §2.6)', () => {
     expect(msgs(validateMonitor(input(), ctx({ querySet: { id: 'q1', checks: [], firstUsedEngines: null } })).errors)).toMatch(/no checks/);
     expect(msgs(validateMonitor(input(), ctx({ querySet: null })).errors)).toMatch(/query set of this project/);
   });
+  it('ALL skips checks marked @disabled; naming a disabled check selects it (D-131)', () => {
+    const onlyDisabled = { id: 'q1', checks: [{ name: 'old', sourceSql: 'SELECT 1', targetSql: 'SELECT 1', disabled: true }], firstUsedEngines: null };
+    expect(msgs(validateMonitor(input(), ctx({ querySet: onlyDisabled })).errors)).toMatch(/no checks to run/);
+    expect(validateMonitor(input({ checkSelection: ['old'] }), ctx({ querySet: onlyDisabled })).errors).toEqual([]);
+  });
   it('the rule set must parse', () => {
     expect(msgs(validateMonitor(input({ ruleSetId: 'r1' }), ctx({ ruleSet: { id: 'r1', parses: false } })).errors)).toMatch(/rule set has errors/);
     expect(msgs(validateMonitor(input({ ruleSetId: 'r1' }), ctx()).errors)).toMatch(/rule set of this project/);

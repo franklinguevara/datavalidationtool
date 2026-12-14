@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { actAs, call, PEOPLE, runAndWait, sql, systemAdmin, userIdByOid } from './support';
+import { actAs, buildWorkspace, call, PEOPLE, runAndWait, sql, systemAdmin, userIdByOid } from './support';
 
 /**
  * The run report for the cross-engine test in docs/Test_reports/DVT-test-feedback_1650.md:
@@ -33,20 +33,17 @@ test.beforeAll(async ({ request }) => {
   const sys = await systemAdmin();
   const bu = await call<{ id: string; slug: string }>(request, sys, 'POST', '/api/bus', { name: `Report 1650 ${Date.now()}`, owner: { entraOid: PEOPLE.owner.oid } });
   owner = await userIdByOid(PEOPLE.owner.oid);
-  const project = await call<{ id: string }>(request, owner, 'POST', '/api/projects', {
+  projectId = await buildWorkspace(request, owner, {
     buId: bu.id,
     name: 'clients-test',
-    timezone: 'UTC',
-    schedule: { type: 'MANUAL' },
     source: { connection: conn('MYSQL', 'Legacy Mysql', 3307, 'dvt_xe_source', 'tgt-Mysql-pw-4b8e', 'REQUIRE'), sqlFile: checks('legacy_mysql_checks.sql') },
     target: { connection: conn('POSTGRES', 'target postgresql', 5435, 'dvt_xe_defects', 'tgt-Reader-pw-91c2', 'DISABLE'), sqlFile: checks('target_postgres_checks.sql') },
   });
-  projectId = project.id;
-  projectUrl = `/bu/${bu.slug}/projects/${project.id}`;
-  const run = await runAndWait(request, owner, project.id);
+  projectUrl = `/bu/${bu.slug}/projects/${projectId}`;
+  const run = await runAndWait(request, owner, projectId);
   expect(run.status).toBe('NEEDS_REVIEW'); // no rule set: every difference is Review (D-122)
   const [full] = await sql<{ id: string }>(`SELECT id FROM "CheckResult" WHERE "runId" = $1 AND "checkName" = 'customers_full_compare'`, [run.id]);
-  report = `/bu/${bu.slug}/projects/${project.id}/runs/${run.id}?check=${full.id}`;
+  report = `/bu/${bu.slug}/projects/${projectId}/runs/${run.id}?check=${full.id}`;
 });
 
 async function open(browser: import('@playwright/test').Browser, url: string): Promise<Page> {

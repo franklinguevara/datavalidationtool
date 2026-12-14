@@ -153,9 +153,6 @@ const CASES: Case[] = [
         buId: fx.bu[t].id,
         name: `authz-create-${randomUUID()}`,
         timezone: 'UTC',
-        schedule: { type: 'MANUAL' },
-        source: { connection: unreachable, sqlFile: { fileName: 's.sql', content: SOURCE_SQL } },
-        target: { connection: unreachable, sqlFile: null },
       },
     }),
   },
@@ -168,9 +165,6 @@ const CASES: Case[] = [
   { method: 'GET', route: 'projects/[id]', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
   { method: 'PATCH', route: 'projects/[id]', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: {} }) },
   { method: 'DELETE', route: 'projects/[id]', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { id: await h.project() } }) },
-  { method: 'PUT', route: 'projects/[id]/connections/[role]', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t], role: 'source' }, body: {} }) },
-  { method: 'POST', route: 'projects/[id]/connections/[role]/sql', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t], role: 'target' }, body: {} }) },
-  { method: 'PATCH', route: 'projects/[id]/checks/[checkId]', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t], checkId: fx.check[t] }, body: {} }) },
   { method: 'POST', route: 'projects/[id]/runs', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { id: await h.project() } }) },
   { method: 'GET', route: 'projects/[id]/runs', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
   { method: 'GET', route: 'runs/[runId]', kind: 'projectRead', build: async (fx, t) => ({ params: { runId: fx.run[t] } }) },
@@ -205,8 +199,6 @@ const CASES: Case[] = [
   { method: 'PATCH', route: 'projects/[id]/acceptance-rules/[ruleId]', kind: 'projectWrite', build: async (fx, t, h) => ({ params: { id: fx.project[t], ruleId: await h.rule() }, body: { enabled: false } }) },
   { method: 'DELETE', route: 'projects/[id]/acceptance-rules/[ruleId]', kind: 'projectWrite', build: async (fx, t, h) => ({ params: { id: fx.project[t], ruleId: await h.rule() } }) },
   // Rules demo: the YAML is Maintainer and above (ruleSet:read) — same grants as projectWrite.
-  { method: 'GET', route: 'projects/[id]/rule-set', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
-  { method: 'PUT', route: 'projects/[id]/rule-set', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: { yaml: '' } }) },
   // MR3: monitors (monitor:read like project:read; create/update/delete/run without Readers).
   { method: 'GET', route: 'projects/[id]/monitors', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
   { method: 'POST', route: 'projects/[id]/monitors', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: await MONITOR_BODY(fx.monitor[t]) }) },
@@ -508,19 +500,24 @@ describe('authorization matrix (P2 §4, §10)', () => {
     const owner = fx.users.OWNER;
     const { PATCH } = await import('@/app/api/projects/[id]/route');
     const res = await PATCH(
-      new Request('http://dvt.test/api', { method: 'PATCH', headers: as(owner, { 'Content-Type': 'application/json' }), body: JSON.stringify({ buId: fx.bu.A.id, enabled: false }) }),
+      new Request('http://dvt.test/api', { method: 'PATCH', headers: as(owner, { 'Content-Type': 'application/json' }), body: JSON.stringify({ buId: fx.bu.A.id, description: 'hijacked' }) }),
       { params: Promise.resolve({ id: fx.project.B }) },
     );
     expect(res.status).toBe(404);
-    // A check of project B addressed through project A: no write to B's check.
-    const { PATCH: patchCheck } = await import('@/app/api/projects/[id]/checks/[checkId]/route');
-    const before = await prisma.check.findUniqueOrThrow({ where: { id: fx.check.B } });
-    const r2 = await patchCheck(
-      new Request('http://dvt.test/api', { method: 'PATCH', headers: as(owner, { 'Content-Type': 'application/json' }), body: JSON.stringify({ disabled: !before.disabled }) }),
-      { params: Promise.resolve({ id: fx.project.A, checkId: fx.check.B }) },
+    expect((await prisma.project.findUniqueOrThrow({ where: { id: fx.project.B } })).description).not.toBe('hijacked');
+    // A monitor in project A that names project B's connections and query set: rejected, nothing created.
+    const foreign = await prisma.monitor.findUniqueOrThrow({ where: { id: fx.monitor.B } });
+    const { POST: createMonitor } = await import('@/app/api/projects/[id]/monitors/route');
+    const r2 = await createMonitor(
+      new Request('http://dvt.test/api', {
+        method: 'POST',
+        headers: as(owner, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ name: `IDOR ${tag}`, sourceConnectionId: foreign.sourceConnectionId, targetConnectionId: foreign.targetConnectionId, querySetId: foreign.querySetId, timezone: 'UTC' }),
+      }),
+      { params: Promise.resolve({ id: fx.project.A }) },
     );
-    expect(r2.status).toBe(404);
-    expect((await prisma.check.findUniqueOrThrow({ where: { id: fx.check.B } })).disabled).toBe(before.disabled);
+    expect(r2.status).toBe(400);
+    expect(await prisma.monitor.count({ where: { name: `IDOR ${tag}` } })).toBe(0);
     // A check result of run B addressed through run A.
     const { GET: defects } = await import('@/app/api/runs/[runId]/checks/[checkResultId]/defects/route');
     const r3 = await defects(new Request('http://dvt.test/api', { headers: as(owner) }), { params: Promise.resolve({ runId: fx.run.A, checkResultId: fx.checkResult.B }) });
@@ -528,7 +525,7 @@ describe('authorization matrix (P2 §4, §10)', () => {
     // Testing a saved connection of project B.
     const { POST: test } = await import('@/app/api/connections/test/route');
     const r4 = await test(
-      new Request('http://dvt.test/api', { method: 'POST', headers: as(owner, { 'Content-Type': 'application/json' }), body: JSON.stringify({ projectId: fx.project.B, role: 'SOURCE', buId: fx.bu.A.id, connection: unreachable }) }),
+      new Request('http://dvt.test/api', { method: 'POST', headers: as(owner, { 'Content-Type': 'application/json' }), body: JSON.stringify({ connectionId: foreign.sourceConnectionId, buId: fx.bu.A.id, connection: unreachable }) }),
     );
     expect(r4.status).toBe(404);
   });

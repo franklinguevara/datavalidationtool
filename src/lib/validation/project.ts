@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { DEFECT_TYPES } from '@/lib/compare/types';
-import { byteLength, connectionInputSchema, DB_ROLES } from './connection';
+import { byteLength } from './connection';
 import { scheduleConfigSchema } from './schedule';
 
 /** SPEC §9.3: `.sql` files only, max 2 MB. */
@@ -28,70 +28,40 @@ export const sqlFileSchema = z.object({
 });
 export type SqlFileInput = z.infer<typeof sqlFileSchema>;
 
-/** Result of the "Test connection" button, saved with the connection (D-023). */
-export const lastTestSchema = z.object({
-  ok: z.boolean(),
-  message: z.string().max(500),
-});
-
-export const connectionWithFileSchema = z.object({
-  connection: connectionInputSchema,
-  /** null on the target = "Use the same queries file as source". */
-  sqlFile: sqlFileSchema.nullable(),
-  lastTest: lastTestSchema.nullish(),
-});
-
 export const projectNameSchema = z.string().trim().min(1, 'Project name is required').max(120);
 
+/**
+ * `POST /api/projects` (MR §1, §12.2): a project is a workspace — name, description, display time zone, BU.
+ * Connections, query sets, rule sets and monitors are added in the workspace afterwards.
+ */
 export const projectCreateSchema = z
   .object({
     /** Target BU; verified against the actor's memberships (P2 §9). */
     buId: z.string().min(1).max(64),
     name: projectNameSchema,
     description: z.string().trim().max(2000).nullish(),
+    /** Default time zone for new monitors and for dates shown in the project. */
     timezone: timezoneSchema,
-    schedule: scheduleConfigSchema,
-    source: connectionWithFileSchema,
-    target: connectionWithFileSchema,
   })
-  .superRefine((p, ctx) => {
-    if (!p.source.sqlFile) {
-      ctx.addIssue({ code: 'custom', path: ['source', 'sqlFile'], message: 'Upload the source queries file' });
-    }
-  });
+  .strict();
 export type ProjectCreateInput = z.infer<typeof projectCreateSchema>;
 
 export const projectPatchSchema = z
   .object({
     name: projectNameSchema.optional(),
     description: z.string().trim().max(2000).nullish(),
-    enabled: z.boolean().optional(),
     timezone: timezoneSchema.optional(),
-    schedule: scheduleConfigSchema.optional(),
   })
+  .strict()
   .refine((p) => Object.keys(p).length > 0, 'Nothing to update');
 export type ProjectPatchInput = z.infer<typeof projectPatchSchema>;
-
-export const connectionUpdateSchema = z.object({
-  connection: connectionInputSchema,
-  lastTest: lastTestSchema.nullish(),
-});
-
-export const sqlUploadSchema = z.object({
-  /** null clears the target file (= reuse the source file). */
-  sqlFile: sqlFileSchema.nullable(),
-});
 
 export const sqlParseRequestSchema = z.union([
   z.object({ content: z.string().max(MAX_SQL_FILE_BYTES) }),
   z.object({ source: z.string().max(MAX_SQL_FILE_BYTES), target: z.string().max(MAX_SQL_FILE_BYTES).nullable() }),
 ]);
 
-export const checkPatchSchema = z.object({ disabled: z.boolean() });
-
 export const schedulePreviewSchema = z.object({ schedule: scheduleConfigSchema, timezone: timezoneSchema });
-
-export const roleParamSchema = z.enum(DB_ROLES);
 
 /** `?page=` → a positive integer (bad values fall back to page 1). */
 export function pageParam(raw: string | null | undefined): number {

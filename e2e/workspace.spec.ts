@@ -40,6 +40,25 @@ test.beforeAll(async ({ request }) => {
   base = `/bu/${bu.slug}/projects/${projectId}`;
 });
 
+test('a new project asks only for name, description and time zone, then lands on its empty workspace', async ({ browser }, info) => {
+  const page = await (await actAs(browser, owner)).newPage();
+  await page.goto(`/bu/${bu.slug}/projects/new`, { waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: 'Create project' }).click();
+  await expect(page.getByText('Enter a project name.')).toBeVisible();
+  await axe(page, 'new project form');
+  await page.getByRole('textbox', { name: /^Project name/ }).fill('Fleet maintenance');
+  await page.getByRole('textbox', { name: /^Description/ }).fill('Fleet systems move to the new warehouse');
+  await page.getByRole('combobox', { name: /^Time zone/ }).fill('America/Chicago');
+  await page.getByRole('button', { name: 'Create project' }).click();
+  await expect(page).toHaveURL(/\/projects\/[^/]+\?tab=connections$/);
+  await expect(page.getByRole('heading', { name: 'Fleet maintenance' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add connection' }).first()).toBeVisible();
+  await page.screenshot({ path: info.outputPath('workspace-new-project.png'), fullPage: true });
+  await axe(page, 'empty workspace');
+  await page.goto(`/bu/${bu.slug}/projects`, { waitUntil: 'networkidle' });
+  await expect(page.getByRole('row', { name: /Fleet maintenance/ })).toContainText('No monitors yet');
+});
+
 test('the workspace opens on the monitors board, with every tab for an Owner', async ({ browser }, info) => {
   const page = await (await actAs(browser, owner)).newPage();
   await page.goto(base, { waitUntil: 'networkidle' });

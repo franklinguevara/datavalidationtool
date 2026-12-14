@@ -68,6 +68,7 @@ Rough total: 9–10 working days for one developer with a single Claude Code ses
 - [x] Project workspace tabs: Monitors board, Connections (used-by, live slots, concurrency), Query sets (versions, diff), Rule sets (CodeMirror YAML editor with live validation, rule preview, dry run, versions), Rule suggestions (placeholder until MR6), Runs.
 - [x] Monitor create/edit wizard (5 steps + review) and monitor detail page (Runs, Checks, Settings, Lineage).
 - [x] Run report: verdict from tiers, tier filters, rule names, pattern chips, Set tier (single/bulk/same pattern) UI, Match report tab, window/freshness header.
+- [x] Contract: new project form (name, description, time zone → empty workspace); project-form routes, repo functions and UI removed; tests build workspaces through the connections → query sets → monitors APIs (D-130). Dropping the old columns waits for MR7.
 
 **Checkpoint:** manual walkthrough of the E2E scenario in the browser; axe checks clean on new pages.
 
@@ -83,6 +84,7 @@ Rough total: 9–10 working days for one developer with a single Claude Code ses
 - [ ] Full E2E (spec §15).
 - [ ] Update `docs/roles-and-permissions.md` with the new permissions; record in `docs/decisions.md` that acceptance rules were replaced by rule-set rules.
 - [ ] Docs: `docs/monitors.md` (how to design monitors, windows, freshness), `docs/rules.md` (YAML reference with examples, transform list, ordering tips), update README.
+- [ ] Contract migration: drop `Connection.role`/queries-file columns, `Project` schedule/enabled/`ruleSetYaml`, `Check.disabled` reads in the legacy run path, `syncFromProject`, the legacy `createRun` and `project/*` job handling (D-130), once deployments have run `dvt:migrate-monitors`.
 - [ ] `npm test && npm run test:integration && npm run lint && npm run build`; Docker build.
 
 **Checkpoint:** all SPEC_MONITORS_AND_RULES §16 acceptance criteria demonstrated.

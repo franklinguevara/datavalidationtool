@@ -80,9 +80,6 @@ export type ConnectionInput = z.infer<typeof connectionInputSchema>;
 export const testConnectionRequestSchema = z.object({
   /** A saved workspace connection (MR §12.2): blank secrets are taken from it. */
   connectionId: z.string().min(1).max(64).optional(),
-  /** When testing a saved connection, blank secrets are taken from it. */
-  projectId: z.string().min(1).max(64).optional(),
-  role: z.enum(DB_ROLES).optional(),
   /** Unsaved connection (new project form): the BU it is tested for; checked against the actor. */
   buId: z.string().min(1).max(64).optional(),
   connection: connectionInputSchema,

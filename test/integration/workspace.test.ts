@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { POST as createProjectRoute } from '@/app/api/projects/route';
 import { POST as createMonitorRoute } from '@/app/api/projects/[id]/monitors/route';
 import { GET as listConnectionsRoute, POST as createConnectionRoute } from '@/app/api/projects/[id]/connections/route';
 import { DELETE as deleteConnectionRoute, GET as getConnectionRoute, PUT as putConnectionRoute } from '@/app/api/connections/[id]/route';
@@ -13,6 +12,7 @@ import { prisma } from '@/lib/db';
 import { stopBoss } from '@/lib/jobs/boss';
 import { FIXTURES, readFixture } from './helpers';
 import { as, createUser } from './personas';
+import { buildWorkspace } from './workspace-builder';
 
 /**
  * MR5 (SPEC_MONITORS_AND_RULES §1, §3, §4.1, §13): a project is a workspace — connections entered once
@@ -27,6 +27,7 @@ let buId = '';
 let maintainer = '';
 let reader = '';
 let projectId = '';
+let sourceConnectionId = '';
 
 const ctx = <T extends Record<string, string>>(params: T) => ({ params: Promise.resolve(params) });
 const call = (userId: string, body?: unknown, method = body === undefined ? 'GET' : 'POST', url = 'http://dvt.test/api') =>
@@ -42,20 +43,18 @@ beforeAll(async () => {
   reader = await createUser(`WS Reader ${tag}`);
   await prisma.buMembership.create({ data: { buId, userId: maintainer, role: 'MAINTAINER' } });
   await prisma.buMembership.create({ data: { buId, userId: reader, role: 'READER' } });
-  const p = await json(
-    await createProjectRoute(
-      call(maintainer, {
-        buId,
-        name: `workspace-${tag}`,
-        timezone: 'UTC',
-        schedule: { type: 'MANUAL' },
-        source: { connection: { ...FIXTURES.sourcePg, label: 'Fixture source' }, sqlFile: { fileName: 'source.sql', content: SOURCE_SQL } },
-        target: { connection: { ...FIXTURES.targetPg, label: 'Fixture target' }, sqlFile: { fileName: 'target.sql', content: TARGET_SQL } },
-      }),
-    ),
-    201,
-  );
-  projectId = p.id;
+  const ws = await buildWorkspace(maintainer, {
+    buId,
+    name: `workspace-${tag}`,
+    source: { connection: FIXTURES.sourcePg, label: 'Fixture source' },
+    target: { connection: FIXTURES.targetPg, label: 'Fixture target' },
+    sourceFile: { fileName: 'source.sql', content: SOURCE_SQL },
+    targetFile: { fileName: 'target.sql', content: TARGET_SQL },
+  });
+  projectId = ws.projectId;
+  sourceConnectionId = ws.sourceConnectionId;
+  // As if migrate-to-monitors made it (D-119): query set edits detach it.
+  await prisma.monitor.update({ where: { id: ws.monitorId! }, data: { syncFromProject: true } });
   await prisma.projectAccess.create({ data: { projectId, userId: reader } });
 }, 60_000);
 
@@ -114,10 +113,9 @@ describe('workspace connections', () => {
 
   it('blocks deleting a connection a monitor uses, then deletes it once free', async () => {
     const qs = await prisma.querySet.findFirstOrThrow({ where: { projectId } });
-    const form = await prisma.connection.findFirstOrThrow({ where: { projectId, role: 'SOURCE' } });
     const m = await json(
       await createMonitorRoute(
-        call(maintainer, { name: `Uses warehouse ${tag}`, sourceConnectionId: form.id, targetConnectionId: connectionId, querySetId: qs.id, timezone: 'UTC' }),
+        call(maintainer, { name: `Uses warehouse ${tag}`, sourceConnectionId, targetConnectionId: connectionId, querySetId: qs.id, timezone: 'UTC' }),
         ctx({ id: projectId }),
       ),
       201,
