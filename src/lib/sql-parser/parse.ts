@@ -22,6 +22,9 @@ export const BLOCKED_KEYWORDS = [
 ] as const;
 const BLOCKED = new Set<string>(BLOCKED_KEYWORDS);
 
+/** The only `{{…}}` placeholders a check may use (SPEC_MONITORS_AND_RULES §2.4, A6). */
+export const WINDOW_PLACEHOLDERS = ['window_start', 'window_end'] as const;
+
 const CHECK_NAME = /^[a-z0-9_]+$/;
 const HEADER = /^\s*--\s*@check\b\s*:?\s*(.*?)\s*$/;
 const DIRECTIVE = /^\s*--\s*@([A-Za-z_]+)\b\s*(?::\s*(.*?))?\s*$/;
@@ -83,6 +86,15 @@ function analyzeStatement(body: string): StatementAnalysis[] {
             message: 'More than one statement in a check (only one SELECT/WITH is allowed)',
           });
         }
+      }
+    }
+
+    for (const t of code) {
+      if (t.kind === 'placeholder' && !(WINDOW_PLACEHOLDERS as readonly string[]).includes(t.value)) {
+        errors.push({
+          offset: t.start,
+          message: `Unknown placeholder ${body.slice(t.start, t.end)}: only {{window_start}} and {{window_end}} are supported`,
+        });
       }
     }
 

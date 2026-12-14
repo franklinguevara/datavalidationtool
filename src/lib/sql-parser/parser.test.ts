@@ -248,3 +248,39 @@ WHERE note <> 'it''s an INSERT'`);
     expect(r.errors.filter((e) => e.message.includes('DELETE'))).toHaveLength(1);
   });
 });
+
+describe('parseChecksFile — window placeholders (SPEC_MONITORS_AND_RULES §2.4)', () => {
+  it('accepts {{window_start}} / {{window_end}}, with spaces and any case', () => {
+    const r = one('SELECT * FROM t\nWHERE ts >= {{window_start}} AND ts < {{ Window_End }};');
+    expect(r.errors).toEqual([]);
+    expect(r.checks[0]!.sql).toBe('SELECT * FROM t\nWHERE ts >= {{window_start}} AND ts < {{ Window_End }}');
+  });
+
+  it('rejects any other placeholder, with its line', () => {
+    const r = one('SELECT *\nFROM t\nWHERE ts >= {{ window_begin }};');
+    expect(r.errors).toEqual([
+      { line: 4, check: 'c', message: 'Unknown placeholder {{ window_begin }}: only {{window_start}} and {{window_end}} are supported' },
+    ]);
+    expect(one('SELECT {{}} FROM t').errors[0]!.message).toMatch(/Unknown placeholder \{\{\}\}/);
+    expect(one('SELECT {{x}}, {{y}} FROM t').errors).toHaveLength(2);
+  });
+
+  it('leaves placeholders inside string literals and comments alone', () => {
+    const r = one("SELECT '{{nope}}' AS a, \"{{x}}\" AS b -- {{also_nope}}\n/* {{z}} */ FROM t WHERE ts >= {{window_start}}");
+    expect(r.errors).toEqual([]);
+  });
+
+  it('still applies the read-only guard around placeholders', () => {
+    expect(one('DELETE FROM t WHERE ts < {{window_end}}').errors.map((e) => e.message)).toContain(
+      'Statement must start with SELECT or WITH',
+    );
+    expect(one('SELECT {{window_start}}; DROP TABLE t').errors.map((e) => e.message)).toContain(
+      'Blocked keyword DROP; only read-only SELECT/WITH queries are allowed',
+    );
+  });
+
+  it('a single brace or an unclosed {{ is ordinary SQL text (no placeholder)', () => {
+    expect(one("SELECT {fn NOW()} FROM t").errors).toEqual([]);
+    expect(one('SELECT a FROM t WHERE x = {{window_start}\n').errors).toEqual([]);
+  });
+});

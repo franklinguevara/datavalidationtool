@@ -53,3 +53,12 @@ describe('tokenize', () => {
     ]);
   });
 });
+
+describe('tokenize — placeholders', () => {
+  it('emits one placeholder token with the lower-cased trimmed name', () => {
+    for (const d of DIALECTS) {
+      const t = tokenize("SELECT {{ Window_Start }}, '{{x}}'", d);
+      expect(t.filter((x) => x.kind === 'placeholder')).toEqual([{ kind: 'placeholder', value: 'window_start', start: 7, end: 25 }]);
+    }
+  });
+});

@@ -7,11 +7,11 @@
  * hidden from one dialect but visible to another is still checked (SPEC §5.3, defense in depth).
  */
 
-export type TokenKind = 'word' | 'semicolon' | 'other';
+export type TokenKind = 'word' | 'semicolon' | 'placeholder' | 'other';
 
 export interface Token {
   kind: TokenKind;
-  /** Upper-cased for words, raw text otherwise. */
+  /** Upper-cased for words; for placeholders the lower-cased name inside the braces; raw text otherwise. */
   value: string;
   start: number;
   end: number;
@@ -85,6 +85,22 @@ export const DIALECTS: readonly Dialect[] = [
     bracketIdentifiers: false,
   },
 ];
+
+const PLACEHOLDER = /^\{\{([^{}\n]*)\}\}/;
+
+/** Oracle: plain quoting, `--` and non-nested block comments. Not in DIALECTS: its rules are a subset. */
+export const ORACLE_DIALECT: Dialect = {
+  name: 'oracle',
+  nestedBlockComments: false,
+  dollarQuotes: 'none',
+  backslashEscapes: false,
+  eStrings: false,
+  hashComments: false,
+  slashSlashComments: false,
+  dashDashNeedsSpace: false,
+  executableComments: false,
+  bracketIdentifiers: false,
+};
 
 const isWordStart = (c: string) => /[A-Za-z_]/.test(c);
 const isWordChar = (c: string) => /[A-Za-z0-9_$]/.test(c);
@@ -217,6 +233,16 @@ export function tokenize(src: string, d: Dialect): Token[] {
         const tag = m[0];
         const close = src.indexOf(tag, i + tag.length);
         i = close === -1 ? n : close + tag.length;
+        continue;
+      }
+    }
+
+    // `{{ name }}` placeholders (SPEC_MONITORS_AND_RULES §2.4); one line, no braces inside.
+    if (c === '{' && next === '{') {
+      const m = PLACEHOLDER.exec(src.slice(i, i + 256));
+      if (m) {
+        tokens.push({ kind: 'placeholder', value: m[1]!.trim().toLowerCase(), start: i, end: i + m[0].length });
+        i += m[0].length;
         continue;
       }
     }
