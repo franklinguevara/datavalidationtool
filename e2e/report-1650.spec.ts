@@ -207,7 +207,8 @@ test('a run recorded before the evidence trail and column order still opens (D-0
   const errors: string[] = [];
   const page = await open(browser, `${projectUrl}/runs/${run.id}?check=${full.id}`);
   page.on('pageerror', (e) => errors.push(e.message));
-  await expect(page.getByRole('heading', { name: '2 of 2 checks found differences' })).toBeVisible();
+  // Classified (no rule set): all 14 differences are Review.
+  await expect(page.getByRole('heading', { level: 1, name: '14 differences need review' })).toBeVisible();
   await expect(page.getByText(/something went wrong/i)).toHaveCount(0);
   // Old runs: SQL fingerprints computed from the stored SQL; no user or checks file to show.
   await expect(page.getByText('dvt_reader@')).toHaveCount(0);
@@ -220,6 +221,14 @@ test('a run recorded before the evidence trail and column order still opens (D-0
   await page.goto(`${projectUrl}/runs/${run.id}?print=1`, { waitUntil: 'networkidle' });
   await expect(page.getByRole('region', { name: 'Appendix: checks as run' })).toBeVisible();
   await expect(page.getByText(/something went wrong/i)).toHaveCount(0);
+
+  // A run recorded before deviation rules (no tier status) keeps the Phase 1 verdict and counts.
+  await sql(`UPDATE "Run" SET "tierStatus" = NULL WHERE id = $1`, [run.id]);
+  await page.goto(`${projectUrl}/runs/${run.id}?check=${full.id}`, { waitUntil: 'networkidle' });
+  await expect(page.getByRole('heading', { level: 1, name: '2 of 2 checks found differences' })).toBeVisible();
+  await expect(page.getByText('14 defects, 0 accepted')).toBeVisible();
+  await expect(page.getByText('Not classified').first()).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Tier' })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -236,5 +245,5 @@ test('a connection is renamed without re-entering its password (test report 1650
   expect(run.status).toBe('FAILED');
   await page.goto(`${projectUrl}/runs/${run.id}`, { waitUntil: 'networkidle' });
   await expect(page.getByText('Target PostgreSQL', { exact: true })).toBeVisible();
-  await expect(page.getByText('14 defects, 0 accepted')).toBeVisible();
+  await expect(page.getByText('14 to review across 2 checks.')).toBeVisible();
 });

@@ -237,7 +237,7 @@ test('keyboard-only walkthrough of the main flow', async ({ browser }) => {
   await view.focus();
   expect(await focusVisible(p)).toBe(true);
   await p.keyboard.press('Enter');
-  await expect(p.getByRole('heading', { level: 1, name: /found differences/ })).toBeVisible();
+  await expect(p.getByRole('heading', { level: 1, name: /differences? needs? review/ })).toBeVisible();
 
   // Select a defect with Space, then reach the bulk action with Tab.
   const first = p.getByRole('checkbox', { name: /^Select defect/ }).first();

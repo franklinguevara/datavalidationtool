@@ -17,7 +17,7 @@ import { RunActions } from '@/components/RunActions';
 import { Breadcrumbs } from '@/components/shell/Breadcrumbs';
 import { ErrorState } from '@/components/states/ErrorState';
 import { TableSkeleton } from '@/components/states/Skeletons';
-import { byAttention, byTier, readTierCounts, runDisplayStatus, StatusBadge, StatusIcon, statusMeta, TierBadge, tierCountList } from '@/components/status';
+import { byAttention, byTier, readTierCounts, runDisplayStatus, StatusBadge, StatusIcon, statusMeta, TierBadge, tierCountList, tierMeta } from '@/components/status';
 import { buttonVariants } from '@/components/ui/button';
 import { t } from '@/i18n/en';
 import { DEFECT_TYPES } from '@/lib/compare/types';
@@ -29,7 +29,7 @@ import { can } from '@/lib/authz/can';
 import { getRun, listDefects, type RunDetail } from '@/lib/repos/projects';
 import { authorize, runScope } from '@/lib/repos/scope';
 import type { SnapshotConnection } from '@/lib/runs/snapshot';
-import { addCounts, worstTier, zeroCounts, type StoredTierCounts, type TierCounts } from '@/lib/rules/tiers';
+import { addCounts, runTierStatus, worstTier, zeroCounts, type StoredTierCounts, type TierCounts } from '@/lib/rules/tiers';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: t.report.eyebrow };
@@ -51,6 +51,10 @@ type Initial = { type?: string; column?: string; q?: string; status?: string; ti
 const countsOf = (r: Result): StoredTierCounts | null => readTierCounts(r.tierCounts);
 /** A check's worst tier; couldn't-run checks have none. */
 const checkTier = (r: Result) => (r.rawStatus === 'ERROR' ? null : worstTier(countsOf(r) ?? zeroCounts()));
+/** A check's worst tier as the rules classified it, before analyst acceptances (`tierCounts.raw`). */
+const rawCheckTier = (r: Result) => (r.rawStatus === 'ERROR' ? null : worstTier(countsOf(r)?.raw ?? zeroCounts()));
+/** The run's tier status from the rules alone (A3 over the raw counts). */
+const rawTierStatus = (run: Run) => runTierStatus((run.results as Result[]).map((r) => countsOf(r)?.raw ?? zeroCounts()));
 /** §12.5 failing order: Extreme → couldn't run → Review → Expected → Match. */
 const tierRank = (r: Result) => (r.rawStatus === 'ERROR' ? 0.5 : byTier(checkTier(r), 'EXTREME'));
 
@@ -158,6 +162,9 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
             </h2>
             {classified && checkTier(selected) ? <TierBadge tier={checkTier(selected)} /> : <StatusBadge status={selected.status} />}
             {classified && countsOf(selected) ? <TierCountChips counts={countsOf(selected)!} /> : null}
+            {classified && rawCheckTier(selected) && rawCheckTier(selected) !== checkTier(selected) ? (
+              <span className="text-sm text-muted-foreground">{t.report.originally(tierMeta(rawCheckTier(selected)).label)}</span>
+            ) : null}
             {!classified && selected.rawStatus !== selected.status ? <span className="text-sm text-muted-foreground">{t.report.originally(statusMeta(selected.rawStatus).label)}</span> : null}
           </div>
           {evidenceOf.get(selected.checkName) ? <CheckEvidencePanel ev={evidenceOf.get(selected.checkName)!} /> : null}
@@ -248,6 +255,8 @@ function VerdictBanner({ run, started, children }: { run: Run; started: string; 
           <div className="min-w-0 space-y-1">
             <p className="text-sm font-medium text-muted-foreground">
               {t.report.title(run.project.name)} · <span className={m.text}>{m.label}</span>
+              {/* Analyst acceptances move differences to Expected: say what the rules alone decided. */}
+              {classified && shown === run.tierStatus && rawTierStatus(run) !== shown ? <span> · {t.report.originally(statusMeta(rawTierStatus(run)).label)}</span> : null}
               {!classified && run.rawStatus !== run.status ? <span> · {t.report.originally(statusMeta(run.rawStatus).label)}</span> : null}
             </p>
             <h1 id="verdict" className="text-2xl font-semibold text-balance">
@@ -389,6 +398,8 @@ function Connections({ source, target, tz }: { source: SnapshotConnection | null
 }
 
 /** §6.4 check summary: failing first; each row links to its detail on the same page. */
+const tierCountsText = (c: TierCounts) => t.tiers.summary(c.extreme, c.review, c.expected);
+
 /** Per-check tier counts as small badges, worst first; nothing when every value matched. */
 function TierCountChips({ counts }: { counts: TierCounts }) {
   const list = tierCountList(counts);
@@ -426,8 +437,7 @@ function CheckSummary({
         <thead className="bg-surface-sunken text-left text-xs text-muted-foreground">
           <tr>
             <th scope="col" className="px-4 py-2.5 font-semibold">{c.check}</th>
-            <th scope="col" className="px-4 py-2.5 font-semibold">{classified ? t.tiers.worst : c.status}</th>
-            {classified ? <th scope="col" className="px-4 py-2.5 font-semibold">{t.tiers.countsFact}</th> : null}
+            <th scope="col" className="px-4 py-2.5 font-semibold">{classified ? t.tiers.col : c.status}</th>
             <th scope="col" className="px-4 py-2.5 text-right font-semibold">{c.sourceRows}</th>
             <th scope="col" className="px-4 py-2.5 text-right font-semibold">{c.targetRows}</th>
             <th scope="col" className="px-4 py-2.5 font-semibold">{c.defects}</th>
@@ -460,13 +470,18 @@ function CheckSummary({
                   {evidenceOf.get(r.checkName)?.description ? <span className="block text-xs text-muted-foreground">{evidenceOf.get(r.checkName)!.description}</span> : null}
                 </th>
                 <td className="px-4 py-2.5">
-                  {classified && checkTier(r) ? <TierBadge tier={checkTier(r)} /> : <StatusBadge status={r.status} />}
+                  {classified && checkTier(r) ? (
+                    // Worst tier, then the per-tier counts as one short line (one column keeps the table on A4: F7).
+                    <>
+                      <TierBadge tier={checkTier(r)} />
+                      {countsOf(r) && tierCountList(countsOf(r)!).length ? (
+                        <span className="mt-1 block text-xs text-muted-foreground tabular-nums">{tierCountsText(countsOf(r)!)}</span>
+                      ) : null}
+                    </>
+                  ) : (
+                    <StatusBadge status={r.status} />
+                  )}
                 </td>
-                {classified ? (
-                  <td className="px-4 py-2.5">
-                    {countsOf(r) && tierCountList(countsOf(r)!).length ? <TierCountChips counts={countsOf(r)!} /> : <span className="text-muted-foreground">{t.common.none}</span>}
-                  </td>
-                ) : null}
                 <td className="px-4 py-2.5 text-right tabular-nums">{rows(r.sourceRowCount)}</td>
                 <td className={cn('px-4 py-2.5 text-right tabular-nums', rowMismatch && 'font-semibold text-status-fail')}>{rows(r.targetRowCount)}</td>
                 <td className="px-4 py-2.5">

@@ -54,7 +54,8 @@ test('Owner adds a Maintainer and a Reader; the Reader sees only their project, 
   await rp.goto(`/bu/${bu.slug}/projects/${ledger}`);
   await expect(rp.getByRole('button', { name: 'Run now' })).toHaveCount(0);
   await rp.getByRole('link', { name: /^View report from/ }).first().click();
-  await expect(rp.getByRole('heading', { level: 1, name: /found differences/ })).toBeVisible();
+  // No rule set: every difference is Review, so the classified verdict asks for review.
+  await expect(rp.getByRole('heading', { level: 1, name: /differences? needs? review/ })).toBeVisible();
   await expect(rp.getByRole('checkbox', { name: 'Select all shown defects' })).toHaveCount(0);
   await expect(rp.getByRole('button', { name: /Sign off/ })).toHaveCount(0);
 
@@ -94,7 +95,8 @@ test('Maintainer accepts all defects with a rule: the run passes with exceptions
   await page.getByRole('checkbox', { name: 'Also accept in future runs' }).check();
   await page.getByRole('button', { name: 'Accept', exact: true }).click();
   await expect(page.getByText('Passed with exceptions').first()).toBeVisible();
-  await expect(page.getByText('Originally: failed').first()).toBeVisible();
+  // The rules alone (no rule set) made every difference Review; the acceptance made them Expected.
+  await expect(page.getByText('Originally: needs review').first()).toBeVisible();
 
   await page.goto(`/bu/${bu.slug}/projects/${revenue}`);
   await expect(page.getByRole('tab', { name: /Accepted differences\s*1/ })).toBeVisible();

@@ -725,7 +725,6 @@ export const en = {
     rule: 'Rule',
     noRule: 'No rule — default Review',
     accepted: (by: string) => `Accepted by ${by}`,
-    worst: 'Worst tier',
     rules: (name: string) => `Rules: ${name}`,
     noRuleSet: 'No rule set — every difference is Review',
     rulesFact: 'Rules',
