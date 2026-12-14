@@ -2,13 +2,10 @@
  * Starter rule set for "Start from example" (SPEC_MONITORS_AND_RULES §6.1). A copy of the canonical
  * examples/transaction-rules.yaml, embedded so the editor needs no extra request.
  */
-export const EXAMPLE_RULE_SET = `# Deviation rules for the fixture checks (fixtures/checks/source_checks.sql), in the style of
-# SPEC_MONITORS_AND_RULES §6.1. A run against any fixture target gives the tiers in
-# fixtures/expected-tiers.json: 5 Expected, 9 Review, 5 Extreme → run status "Failed".
-#
-# Rules are first-match, top to bottom. An Expected rule for a column must come BEFORE a broader
-# Extreme rule on the same column ("Empty description equals NULL" before "Product fields must match"),
-# and a "large gap" Extreme rule before the matching tolerance rule.
+export const EXAMPLE_RULE_SET = `# Deviation rules: every difference gets a tier — Expected, Review or Extreme.
+# Rules run top to bottom; the first rule that matches a difference decides its tier.
+# Put an Expected rule BEFORE a broader Extreme rule on the same column, and a "large gap"
+# Extreme rule before the matching tolerance rule. Differences no rule explains are Review.
 version: 1
 name: transaction-rules
 description: Fixture source (PostgreSQL) vs migrated target — demo rule set

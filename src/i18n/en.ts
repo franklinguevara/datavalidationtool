@@ -725,7 +725,6 @@ export const en = {
     rule: 'Rule',
     noRule: 'No rule — default Review',
     accepted: (by: string) => `Accepted by ${by}`,
-    rules: (name: string) => `Rules: ${name}`,
     noRuleSet: 'No rule set — every difference is Review',
     rulesFact: 'Rules',
     countsFact: 'Differences by tier',

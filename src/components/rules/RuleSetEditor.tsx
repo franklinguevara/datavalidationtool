@@ -24,6 +24,17 @@ interface Saved {
 
 const R = t.ruleSet;
 
+/** Line-break opportunities after underscores, wildcards and dots only, so names never split mid-word. */
+function softBreaks(text: string): React.ReactNode {
+  const parts = text.split(/(?<=[_*.])/);
+  return parts.map((x, i) => (
+    <span key={i}>
+      {x}
+      {i < parts.length - 1 ? <wbr /> : null}
+    </span>
+  ));
+}
+
 /**
  * Project rule set editor (SPEC_MONITORS_AND_RULES §6, §12.2). Loads through
  * GET /api/projects/:id/rule-set (ruleSet:read), saves with PUT (project:update). Validation runs in
@@ -145,7 +156,8 @@ export function RuleSetEditor({ projectId, canEdit, timezone }: { projectId: str
         <p className="text-sm text-muted-foreground">{lastSaved}</p>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      {/* Stacked: the rule list gets the full width so scopes read whole at 1280 px. */}
+      <div className="space-y-6">
         <div className="min-w-0 space-y-3">
           <label htmlFor="rule-set-yaml" className="block text-sm font-medium">
             {R.editorLabel}
@@ -325,7 +337,7 @@ function RulePreview({ ruleSet }: { ruleSet: RuleSet | null }) {
                         <ul className="space-y-0.5">
                           {parts.map((p) => (
                             <li key={p.label}>
-                              <span className="text-muted-foreground">{p.label}:</span> <span className="font-mono break-all">{p.value}</span>
+                              <span className="text-muted-foreground">{p.label}:</span> <span className="font-mono break-words">{softBreaks(p.value)}</span>
                             </li>
                           ))}
                         </ul>

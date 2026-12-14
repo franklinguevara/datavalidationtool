@@ -304,7 +304,7 @@ function VerdictBanner({ run, started, children }: { run: Run; started: string; 
         <Fact label={t.tiers.rulesFact}>
           {classified ? (
             run.ruleSetName ? (
-              <span className="font-medium">{t.tiers.rules(run.ruleSetName)}</span>
+              <span className="font-mono font-medium break-words">{run.ruleSetName}</span>
             ) : (
               t.tiers.noRuleSet
             )
