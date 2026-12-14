@@ -743,6 +743,11 @@ export const en = {
     },
   },
 
+  /** Monitor time window on the run report (SPEC_MONITORS_AND_RULES §2.4, §12.5). */
+  runWindow: {
+    fact: 'Window',
+  },
+
   /** Deviation rule set editor on the project page (SPEC_MONITORS_AND_RULES §6, §12.2). */
   ruleSet: {
     tab: 'Rules',

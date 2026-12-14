@@ -21,6 +21,7 @@ import { byAttention, byTier, readTierCounts, runDisplayStatus, StatusBadge, Sta
 import { buttonVariants } from '@/components/ui/button';
 import { t } from '@/i18n/en';
 import { DEFECT_TYPES } from '@/lib/compare/types';
+import { formatWindow, readWindow } from '@/components/report/windowText';
 import { CheckEvidencePanel, CheckSettings, EvidenceAppendix, Fingerprint } from '@/components/report/CheckEvidence';
 import { connectionTarget, ENGINE_LABELS, formatCount, formatDateTime, formatDuration } from '@/lib/format';
 import { checkEvidence, type CheckEvidence } from '@/lib/runs/evidence';
@@ -160,8 +161,16 @@ export default async function RunReportPage({ params, searchParams }: PageProps<
             <h2 id="check-detail-heading" className="font-mono text-lg font-semibold">
               {selected.checkName}
             </h2>
-            {classified && checkTier(selected) ? <TierBadge tier={checkTier(selected)} /> : <StatusBadge status={selected.status} />}
-            {classified && countsOf(selected) ? <TierCountChips counts={countsOf(selected)!} /> : null}
+            {/* Classified: the count chips (worst first) carry the worst tier; the plain badge only when there are none (Match). */}
+            {classified && checkTier(selected) ? (
+              countsOf(selected) && tierCountList(countsOf(selected)!).length ? (
+                <TierCountChips counts={countsOf(selected)!} />
+              ) : (
+                <TierBadge tier={checkTier(selected)} />
+              )
+            ) : (
+              <StatusBadge status={selected.status} />
+            )}
             {classified && rawCheckTier(selected) && rawCheckTier(selected) !== checkTier(selected) ? (
               <span className="text-sm text-muted-foreground">{t.report.originally(tierMeta(rawCheckTier(selected)).label)}</span>
             ) : null}
@@ -242,6 +251,8 @@ function VerdictBanner({ run, started, children }: { run: Run; started: string; 
   const classified = Boolean(run.tierStatus);
   const m = statusMeta(shown);
   const tiers = classified ? runTierCounts(run) : null;
+  /** Monitor time window (§2.4, §12.5); hidden for runs without one. */
+  const runWindow = readWindow(run);
   const { heading, summary } = verdictText(run);
   const total = run.checksTotal ?? run.results.length;
   const pct = total ? Math.round((run.results.length / total) * 100) : 0;
@@ -290,10 +301,11 @@ function VerdictBanner({ run, started, children }: { run: Run; started: string; 
           <ErrorState title={run.statusReason} />
         </div>
       ) : null}
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-3 border-t bg-surface-sunken/60 px-6 py-4 text-sm sm:grid-cols-3 lg:grid-cols-5">
+      <dl className={cn('grid grid-cols-2 gap-x-6 gap-y-3 border-t bg-surface-sunken/60 px-6 py-4 text-sm sm:grid-cols-3', runWindow ? 'lg:grid-cols-6' : 'lg:grid-cols-5')}>
         <Fact label={t.report.started}>{started}</Fact>
         <Fact label={t.report.duration}>{run.status === 'RUNNING' ? statusMeta('RUNNING').label : formatDuration(run.durationMs)}</Fact>
         <Fact label={t.report.trigger}>{run.trigger === 'MANUAL' ? t.report.manual : t.report.scheduled}</Fact>
+        {runWindow ? <Fact label={t.runWindow.fact}>{formatWindow(runWindow, run.project.timezone)}</Fact> : null}
         <Fact label={t.report.signOff}>
           {run.signOff ? (
             <span className="text-status-pass">{t.report.signedOff(run.signOff.signedBy.replace(/\s*<.*>$/, ''), formatDateTime(run.signOff.signedAt, run.project.timezone))}</span>
