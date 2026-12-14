@@ -44,6 +44,8 @@ export interface RuleSet {
   description?: string;
   unmatchedTier: 'REVIEW' | 'EXTREME';
   rules: Rule[];
+  /** Named transform chains from `normalizers:` (already resolved into each rule's `equalAfter`). */
+  normalizers?: Record<string, Transform[]>;
 }
 
 export interface RuleIssue {
