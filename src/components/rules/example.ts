@@ -16,7 +16,6 @@ unmatched_tier: review            # A2: a difference no rule explains is Review
 
 normalizers:                      # reusable transform chains
   blank_is_null: [trim, null_equals_empty]
-  code: [trim, upper]
 
 rules:
   - name: Row counts must match
@@ -75,11 +74,6 @@ rules:
   - name: Empty description equals NULL       # must come before the Extreme rule below
     when: { columns: [description] }
     equal_after: blank_is_null
-    tier: expected
-
-  - name: Product code spacing and case
-    when: { columns: [sku] }
-    equal_after: code
     tier: expected
 
   - name: Product fields must match

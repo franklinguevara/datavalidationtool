@@ -1,0 +1,51 @@
+{
+  "$comment": "Tiers of a run of fixtures/checks/source_checks.sql against the fixture target with examples/transaction-rules.yaml as the project's rule set (SPEC_MONITORS_AND_RULES §5, §6.3). Defects as in fixtures/expected.json; ruleName null = no rule applied (unmatched_tier: review).",
+  "ruleSetName": "transaction-rules",
+  "tierStatus": "FAILED",
+  "totals": { "expected": 5, "review": 9, "extreme": 5 },
+  "checks": {
+    "customers_row_count": {
+      "tierCounts": { "expected": 0, "review": 0, "extreme": 1 },
+      "defects": [{ "type": "VALUE_MISMATCH", "column": "total", "tier": "EXTREME", "ruleName": "Row counts must match" }]
+    },
+    "customers_full_compare": {
+      "tierCounts": { "expected": 1, "review": 2, "extreme": 2 },
+      "defects": [
+        { "type": "MISSING_IN_TARGET", "column": null, "tier": "EXTREME", "ruleName": "Missing customer" },
+        { "type": "MISSING_IN_TARGET", "column": null, "tier": "EXTREME", "ruleName": "Missing customer" },
+        { "type": "MISSING_IN_SOURCE", "column": null, "tier": "REVIEW", "ruleName": null },
+        { "type": "VALUE_MISMATCH", "column": "email", "tier": "REVIEW", "ruleName": "Contact details may change" },
+        { "type": "VALUE_MISMATCH", "column": "balance", "tier": "EXPECTED", "ruleName": "Balance within tolerance" }
+      ]
+    },
+    "customer_contacts": {
+      "tierCounts": { "expected": 2, "review": 0, "extreme": 0 },
+      "defects": [
+        { "type": "SCHEMA_MISMATCH", "column": "phone", "tier": "EXPECTED", "ruleName": "Renamed phone column" },
+        { "type": "SCHEMA_MISMATCH", "column": "phone_number", "tier": "EXPECTED", "ruleName": "Renamed phone column" }
+      ]
+    },
+    "orders_by_month": {
+      "tierCounts": { "expected": 0, "review": 1, "extreme": 1 },
+      "defects": [
+        { "type": "VALUE_MISMATCH", "column": "orders", "tier": "EXTREME", "ruleName": "Order counts must match" },
+        { "type": "VALUE_MISMATCH", "column": "revenue", "tier": "REVIEW", "ruleName": null }
+      ]
+    },
+    "order_status_distribution": {
+      "tierCounts": { "expected": 0, "review": 6, "extreme": 0 },
+      "ruleName": "Status distribution shift"
+    },
+    "revenue_total": {
+      "tierCounts": { "expected": 1, "review": 0, "extreme": 0 },
+      "defects": [{ "type": "VALUE_MISMATCH", "column": "revenue", "tier": "EXPECTED", "ruleName": "Revenue within 2 percent" }]
+    },
+    "products_by_sku": {
+      "tierCounts": { "expected": 1, "review": 0, "extreme": 1 },
+      "defects": [
+        { "type": "DUPLICATE_KEY", "column": null, "tier": "EXTREME", "ruleName": "Duplicate product" },
+        { "type": "VALUE_MISMATCH", "column": "description", "tier": "EXPECTED", "ruleName": "Empty description equals NULL" }
+      ]
+    }
+  }
+}

@@ -241,9 +241,9 @@ describe('projects API (SPEC §12)', () => {
 
     // NULL vs empty string stays a visible defect in both exports (D-035): empty cell vs "" in CSV, null vs "" in JSON.
     const csv = await (await csvRoute(get(), ctx({ runId }))).text();
-    expect(csv).toContain('products_by_sku,VALUE_MISMATCH,"{""sku"":""P-005""}",description,,"",1,,OPEN,,,,value,value,NULL vs value\r\n');
+    expect(csv).toContain('products_by_sku,VALUE_MISMATCH,"{""sku"":""P-005""}",description,,"",1,,OPEN,,,,value,value,NULL vs value,REVIEW,\r\n');
     // Numeric differences export as plain signed numbers, which the formula guard leaves alone.
-    expect(csv).toContain(',balance,250,255,1,,OPEN,,,,value,value,+5\r\n');
+    expect(csv).toContain(',balance,250,255,1,,OPEN,,,,value,value,+5,REVIEW,\r\n');
     expect(csv.trim().split('\r\n')).toHaveLength(1 + report.defectsTotal);
     const exported = await (await jsonRoute(get(), ctx({ runId }))).json();
     const p005 = exported.checks

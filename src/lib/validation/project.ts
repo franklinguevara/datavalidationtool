@@ -99,9 +99,26 @@ export function pageParam(raw: string | null | undefined): number {
   return Number.isInteger(n) && n >= 1 ? n : 1;
 }
 
+export const DEFECT_TIER_FILTERS = ['EXPECTED', 'REVIEW', 'EXTREME'] as const;
+export type DefectTierFilter = (typeof DEFECT_TIER_FILTERS)[number];
+
 export const defectQuerySchema = z.object({
   type: z.enum(DEFECT_TYPES).optional(),
   column: z.string().trim().max(200).optional(),
   status: z.enum(['OPEN', 'ACCEPTED']).optional(),
+  /** Effective tier(s), comma-separated (`EXPECTED,REVIEW`); ACCEPTED defects count as EXPECTED. */
+  tier: z
+    .string()
+    .optional()
+    .transform((v) => (v ? [...new Set(v.split(',').map((x) => x.trim().toUpperCase()).filter(Boolean))] : undefined))
+    .pipe(z.array(z.enum(DEFECT_TIER_FILTERS)).optional()),
   page: z.string().optional().transform(pageParam),
 });
+
+/** Query string → defectQuerySchema input; a repeated `tier` joins into one comma list. */
+export function defectQueryInput(sp: URLSearchParams): Record<string, string> {
+  const o = Object.fromEntries(sp);
+  const tiers = sp.getAll('tier');
+  if (tiers.length) o.tier = tiers.join(',');
+  return o;
+}

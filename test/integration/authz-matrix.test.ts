@@ -192,6 +192,9 @@ const CASES: Case[] = [
   },
   { method: 'PATCH', route: 'projects/[id]/acceptance-rules/[ruleId]', kind: 'projectWrite', build: async (fx, t, h) => ({ params: { id: fx.project[t], ruleId: await h.rule() }, body: { enabled: false } }) },
   { method: 'DELETE', route: 'projects/[id]/acceptance-rules/[ruleId]', kind: 'projectWrite', build: async (fx, t, h) => ({ params: { id: fx.project[t], ruleId: await h.rule() } }) },
+  // Rules demo: the YAML is Maintainer and above (ruleSet:read) — same grants as projectWrite.
+  { method: 'GET', route: 'projects/[id]/rule-set', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
+  { method: 'PUT', route: 'projects/[id]/rule-set', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: { yaml: '' } }) },
   { method: 'GET', route: 'check-results/[id]/comments', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.checkResult[t] } }) },
   { method: 'POST', route: 'check-results/[id]/comments', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.checkResult[t] }, body: { body: 'matrix comment' } }) },
   { method: 'PATCH', route: 'comments/[id]', kind: 'projectRead', build: async (_fx, _t, h) => ({ params: { id: await h.comment() }, body: { body: 'edited' } }) },

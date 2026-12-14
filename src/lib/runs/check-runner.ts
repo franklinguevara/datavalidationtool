@@ -1,5 +1,6 @@
 import { compareResults, type Defect, type DefectSummary } from '@/lib/compare';
 import type { DbConnector, QueryResult } from '@/lib/connectors/types';
+import { capPerTier, classify, countTiers, type Classification, type RuleSet, type TierCounts } from '@/lib/rules';
 import { parseChecksFile } from '@/lib/sql-parser';
 import type { SnapshotCheck } from './snapshot';
 
@@ -15,8 +16,11 @@ export interface CheckOutcome {
   sourceDurationMs: number | null;
   targetDurationMs: number | null;
   defectCount: number;
-  defects: Defect[];
+  /** Stored defects (capped). With classification, each carries its tier and rule name. */
+  defects: (Defect & Partial<Classification>)[];
   defectSummary: DefectSummary | null;
+  /** Exact raw tier counts over ALL differences of the check; undefined when not classified or ERROR. */
+  tierCounts?: TierCounts;
   /** Result column names in query order, when the query ran (D-098). */
   sourceColumns?: string[];
   targetColumns?: string[];
@@ -27,6 +31,30 @@ export interface CheckRunOptions {
   targetTimeoutMs: number;
   maxRows: number;
   maxDefects: number;
+  /**
+   * Classification (SPEC_MONITORS_AND_RULES §7.1): a rule set, or null for "no rule set" (every
+   * difference REVIEW, A2). Undefined = do not classify.
+   */
+  ruleSet?: RuleSet | null;
+}
+
+/**
+ * Classifies a comparison's differences and caps them per tier (§7.1): Extreme, then Review, then
+ * Expected are kept, so the cap never drops an important difference. Counts are exact.
+ */
+function classifyAndCap(
+  checkName: string,
+  all: Defect[],
+  defectCount: number,
+  ruleSet: RuleSet | null,
+  maxDefects: number,
+): { defects: (Defect & Classification)[]; tierCounts: TierCounts } {
+  if (!ruleSet) {
+    // A2: every difference is REVIEW; the comparison already capped and counted them.
+    return { defects: all.map((d) => ({ ...d, tier: 'REVIEW', ruleName: null })), tierCounts: { expected: 0, review: defectCount, extreme: 0 } };
+  }
+  const classified = classify(ruleSet, checkName, all);
+  return { defects: capPerTier(classified, maxDefects), tierCounts: countTiers(classified.map((d) => d.tier)) };
 }
 
 const errorOutcome = (
@@ -121,8 +149,30 @@ export async function runCheck(
   if (truncated) return truncated;
 
   try {
-    const r = compareResults(s.result, t.result, { ...check, maxDefects: o.maxDefects });
+    // With a rule set every difference is needed to classify and count exactly; rows are already
+    // bounded by DVT_MAX_ROWS_PER_CHECK, and the per-tier cap applies after classification.
+    const all = Boolean(o.ruleSet);
+    const r = compareResults(s.result, t.result, { ...check, maxDefects: all ? Number.MAX_SAFE_INTEGER : o.maxDefects });
     if (r.status === 'ERROR') return errorOutcome(check, null, r.errorMessage, durations);
+    if (o.ruleSet !== undefined) {
+      let c: ReturnType<typeof classifyAndCap>;
+      try {
+        c = classifyAndCap(check.name, r.defects, r.defectCount, o.ruleSet, o.maxDefects);
+      } catch (e) {
+        return errorOutcome(check, null, `Classification failed: ${message(e)}`, durations);
+      }
+      return {
+        checkName: check.name,
+        status: r.status,
+        errorSide: null,
+        errorMessage: null,
+        ...durations,
+        defectCount: r.defectCount,
+        defects: c.defects,
+        defectSummary: r.defectSummary,
+        tierCounts: c.tierCounts,
+      };
+    }
     return {
       checkName: check.name,
       status: r.status,

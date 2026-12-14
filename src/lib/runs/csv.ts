@@ -5,6 +5,8 @@
  * `source_side`/`target_side` say what an empty value means (test report 1650, F3): `value` (an empty
  * field is SQL NULL), `count`, `column`, `row`, `noRow`, `noColumn` or `unknown`. `difference` is the
  * report's Difference column (F4): a signed number for numeric mismatches, a label for text.
+ * `tier` is the effective tier (ACCEPTED counts as EXPECTED; blank = not classified) and `rule` the
+ * deviation rule that classified the defect (SPEC_MONITORS_AND_RULES §7.2).
  */
 export const CSV_COLUMNS = [
   'check_name',
@@ -22,6 +24,8 @@ export const CSV_COLUMNS = [
   'source_side',
   'target_side',
   'difference',
+  'tier',
+  'rule',
 ] as const;
 
 const PLAIN_NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;

@@ -10,6 +10,8 @@ import { logger } from '@/lib/logger';
 import { runCheck, type CheckOutcome, type Side } from './check-runner';
 import type { RunSnapshot, SnapshotCheck } from './snapshot';
 import { runStatusFrom } from './status';
+import { currentTierCounts, readTierCounts } from './tier-counts';
+import { parseRuleSet, runTierStatus, type RuleSet } from '@/lib/rules';
 
 const DEFECT_BATCH = 1000;
 
@@ -54,6 +56,11 @@ async function persistOutcome(runId: string, o: CheckOutcome, rules: readonly Ru
   const now = new Date();
   const ruleFor = o.defects.map((d) => (rules.length ? matchingRule(rules, o.checkName, d, now) : null));
   const defectsAccepted = ruleFor.filter(Boolean).length;
+  // Current tier counts: raw counts with the defects accepted by acceptance rules counted as Expected.
+  const tierCounts =
+    o.status !== 'ERROR' && o.tierCounts
+      ? currentTierCounts(o.tierCounts, o.defects.map((d, i) => ({ tier: d.tier ?? null, status: ruleFor[i] ? 'ACCEPTED' : 'OPEN' })))
+      : null;
   const status = effectiveCheckStatus({ rawStatus: o.status, defectCount: o.defectCount, defectsStored: o.defects.length, defectsAccepted });
   const cr = await prisma.checkResult.create({
     data: {
@@ -73,6 +80,7 @@ async function persistOutcome(runId: string, o: CheckOutcome, rules: readonly Ru
       defectSummary: (o.defectSummary ?? undefined) as Prisma.InputJsonValue | undefined,
       sourceColumns: o.sourceColumns ?? [],
       targetColumns: o.targetColumns ?? [],
+      tierCounts: (tierCounts ?? undefined) as Prisma.InputJsonValue | undefined,
     },
     select: { id: true },
   });
@@ -90,6 +98,8 @@ async function persistOutcome(runId: string, o: CheckOutcome, rules: readonly Ru
         targetValue: d.targetValue,
         count: d.count,
         row: (d.row ?? undefined) as Prisma.InputJsonValue | undefined,
+        tier: d.tier ?? null,
+        ruleName: d.ruleName ?? null,
       })),
     });
   }
@@ -110,10 +120,11 @@ async function finalize(
   statusReason: string | null,
   project: { buId: string; name: string },
   trigger: string,
+  ruleSetName: string | null,
 ): Promise<void> {
   const results = await prisma.checkResult.findMany({
     where: { runId },
-    select: { status: true, rawStatus: true, defectCount: true },
+    select: { status: true, rawStatus: true, defectCount: true, tierCounts: true },
   });
   // Counters and the raw status come from what the checks found; the effective status applies acceptance rules.
   const counts = {
@@ -125,6 +136,10 @@ async function finalize(
   const rawStatus = statusReason ? 'ERROR' : runStatusFrom(counts);
   const status = effectiveRunStatus(rawStatus, results.map((r) => r.status));
   const defectsTotal = results.reduce((n, r) => n + r.defectCount, 0);
+  // A3 over the classified checks that ran (ERROR checks have no tiers). A run that failed as a whole,
+  // or where no check could be classified, stays "Not classified" (null) rather than a false PASSED.
+  const classified = results.filter((r) => r.rawStatus !== 'ERROR').map((r) => readTierCounts(r.tierCounts)).filter((c) => c !== null);
+  const tierStatus = statusReason || classified.length === 0 ? null : runTierStatus(classified);
   await prisma.$transaction(async (tx) => {
     await tx.run.update({
       where: { id: runId },
@@ -138,6 +153,8 @@ async function finalize(
         checksFailed: counts.failed,
         checksErrored: counts.errored,
         defectsTotal,
+        tierStatus,
+        ruleSetName,
       },
     });
     // P2 §6 run.completed (system actor). No status reason: it can carry driver error text.
@@ -154,9 +171,26 @@ async function finalize(
         checksFailed: counts.failed,
         checksErrored: counts.errored,
         defectsTotal,
+        tierStatus,
       },
     });
   });
+}
+
+/**
+ * The project's rule set for this run (SPEC_MONITORS_AND_RULES §7.1). It is validated on save, so a
+ * parse failure here is unexpected: log it and classify as if there were no rule set (A2: all REVIEW).
+ */
+function loadRuleSet(yaml: string | null, log: { warn: (o: object, m: string) => void }): RuleSet | null {
+  if (!yaml?.trim()) return null;
+  try {
+    const r = parseRuleSet(yaml);
+    if (r.ok) return r.ruleSet;
+    log.warn({ errors: r.errors.length }, 'stored rule set does not parse; classifying without it');
+  } catch (err) {
+    log.warn({ err: msg(err) }, 'stored rule set could not be parsed; classifying without it');
+  }
+  return null;
 }
 
 /**
@@ -180,6 +214,7 @@ export async function executeRun(runId: string): Promise<void> {
     log.error({ err: msg(err) }, 'could not load acceptance rules; defects stay open');
     return [];
   });
+  const ruleSet = loadRuleSet(run.project.ruleSetYaml, projectLog);
   const e = env();
   let lane: Lane | null = null;
   let statusReason: string | null = null;
@@ -233,6 +268,7 @@ export async function executeRun(runId: string): Promise<void> {
       targetTimeoutMs: tgtRec.queryTimeoutSec * 1000,
       maxRows: e.DVT_MAX_ROWS_PER_CHECK,
       maxDefects: e.DVT_MAX_DEFECTS_STORED_PER_CHECK,
+      ruleSet,
     };
     // Checks run one after another; within a check, the source and target queries run in parallel.
     for (const check of checks) {
@@ -259,7 +295,7 @@ export async function executeRun(runId: string): Promise<void> {
   } finally {
     if (lane) await Promise.all([lane.source.release(), lane.target.release()]);
     try {
-      await finalize(run.id, run.startedAt, statusReason, run.project, run.trigger);
+      await finalize(run.id, run.startedAt, statusReason, run.project, run.trigger, ruleSet ? ruleSet.name || null : null); // name defaults to "" in the engine
     } catch (err) {
       projectLog.error({ err: msg(err) }, 'could not finalize run');
     }

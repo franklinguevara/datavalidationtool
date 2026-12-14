@@ -5,6 +5,8 @@ import { prisma } from '@/lib/db';
 import { env } from '@/lib/env';
 import { ServiceError } from '@/lib/projects/errors';
 import { canonicalJson, effectiveCheckStatus, effectiveRunStatus } from '@/lib/runs/effective-status';
+import { currentTierCounts, readTierCounts } from '@/lib/runs/tier-counts';
+import { runTierStatus } from '@/lib/rules/tiers';
 import { COMMENT_EDIT_MINUTES } from '@/lib/validation/reports';
 import { audit, type AuditCtx } from './audit';
 import type { CheckResultScope, CommentScope, RunScope } from './scope';
@@ -22,15 +24,35 @@ async function assertFinished(tx: Tx, runId: string) {
   if (run.status === 'RUNNING') throw new ServiceError(409, 'RUN_IN_PROGRESS', 'Wait for the run to finish');
 }
 
-/** Effective statuses after acceptance changed (P2 §5.2): each touched check, then the run. */
+/**
+ * Effective statuses after acceptance changed (P2 §5.2): each touched check, then the run. For a
+ * classified run (SPEC_MONITORS_AND_RULES §5) the check's current tier counts and the run's tier
+ * status follow too: an accepted defect counts as Expected.
+ */
 export async function recomputeEffective(tx: Tx, runId: string, checkResultIds: readonly string[]): Promise<void> {
   for (const id of new Set(checkResultIds)) {
-    const cr = await tx.checkResult.findUniqueOrThrow({ where: { id }, select: { rawStatus: true, defectCount: true, defectsStored: true } });
+    const cr = await tx.checkResult.findUniqueOrThrow({ where: { id }, select: { rawStatus: true, defectCount: true, defectsStored: true, tierCounts: true } });
     const defectsAccepted = await tx.defect.count({ where: { checkResultId: id, status: 'ACCEPTED' } });
-    await tx.checkResult.update({ where: { id }, data: { defectsAccepted, status: effectiveCheckStatus({ ...cr, defectsAccepted }) } });
+    const stored = readTierCounts(cr.tierCounts);
+    let tierCounts: Prisma.InputJsonValue | undefined;
+    if (stored) {
+      const groups = await tx.defect.groupBy({ by: ['tier', 'status'], where: { checkResultId: id }, _count: { _all: true } });
+      tierCounts = currentTierCounts(stored.raw, groups.map((g) => ({ tier: g.tier, status: g.status, n: g._count._all }))) as unknown as Prisma.InputJsonValue;
+    }
+    await tx.checkResult.update({ where: { id }, data: { defectsAccepted, status: effectiveCheckStatus({ ...cr, defectsAccepted }), ...(tierCounts ? { tierCounts } : {}) } });
   }
-  const run = await tx.run.findUniqueOrThrow({ where: { id: runId }, select: { rawStatus: true, results: { select: { status: true } } } });
-  await tx.run.update({ where: { id: runId }, data: { status: effectiveRunStatus(run.rawStatus, run.results.map((r) => r.status)) } });
+  const run = await tx.run.findUniqueOrThrow({
+    where: { id: runId },
+    select: { rawStatus: true, tierStatus: true, results: { select: { status: true, rawStatus: true, tierCounts: true } } },
+  });
+  const classified = run.results.filter((r) => r.rawStatus !== 'ERROR').map((r) => readTierCounts(r.tierCounts)).filter((c) => c !== null);
+  await tx.run.update({
+    where: { id: runId },
+    data: {
+      status: effectiveRunStatus(run.rawStatus, run.results.map((r) => r.status)),
+      ...(run.tierStatus !== null && classified.length ? { tierStatus: runTierStatus(classified) } : {}),
+    },
+  });
 }
 
 /** The selected defects, all within this run (never trust IDs from the client to belong to it). */

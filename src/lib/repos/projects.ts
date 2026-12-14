@@ -11,7 +11,9 @@ import { audit, diff, type AuditCtx } from './audit';
 import { describeSchedule, nextRunTimes, toCronExpressions, type ScheduleConfig } from '@/lib/schedule';
 import type { PairedCheck } from '@/lib/sql-parser';
 import type { ConnectionInput } from '@/lib/validation/connection';
-import type { ProjectCreateInput, ProjectPatchInput, SqlFileInput } from '@/lib/validation/project';
+import type { DefectTierFilter, ProjectCreateInput, ProjectPatchInput, SqlFileInput } from '@/lib/validation/project';
+import { effectiveTier, type RuleTier } from '@/lib/rules/tiers';
+import { readTierCounts } from '@/lib/runs/tier-counts';
 import type { ParseSummary } from '@/lib/api-types';
 import { toConnectionDto } from '@/lib/projects/dto';
 import { notFound, ServiceError } from '@/lib/projects/errors';
@@ -574,6 +576,8 @@ export async function listRuns(projectId: string, page = 1) {
         checksErrored: true,
         defectsTotal: true,
         rawStatus: true,
+        tierStatus: true,
+        ruleSetName: true,
         signOff: { select: { revokedAt: true } },
       },
     }),
@@ -625,6 +629,10 @@ export async function getRun(runId: string) {
     checksFailed: run.checksFailed,
     checksErrored: run.checksErrored,
     defectsTotal: run.defectsTotal,
+    /** SPEC_MONITORS_AND_RULES A3; null = not classified (runs before the rules demo, or a failed run). */
+    tierStatus: run.tierStatus,
+    /** The rule set's `name` when the run used one. */
+    ruleSetName: run.ruleSetName,
     snapshot: run.snapshot as unknown as import('@/lib/runs/snapshot').RunSnapshot,
     results: results.map((r) => ({
       id: r.id,
@@ -643,6 +651,8 @@ export async function getRun(runId: string) {
       defectSummary: (r.defectSummary ?? {}) as Record<string, number>,
       sourceColumns: r.sourceColumns,
       targetColumns: r.targetColumns,
+      /** Exact tier counts (current, with `raw`); null = not classified or ERROR. */
+      tierCounts: readTierCounts(r.tierCounts),
     })),
   };
 }
@@ -650,10 +660,18 @@ export type RunDetail = NonNullable<Awaited<ReturnType<typeof getRun>>>;
 
 export const DEFECTS_PAGE_SIZE = 50;
 
+/** Stored defect tier as a rule tier (MATCH is never stored on a defect). */
+const storedTier = (t: string | null): RuleTier | null => (t === 'EXPECTED' || t === 'REVIEW' || t === 'EXTREME' ? t : null);
+
+/** Defects whose effective tier is `t` (ACCEPTED counts as EXPECTED). */
+function effectiveTierWhere(t: DefectTierFilter): Prisma.DefectWhereInput {
+  return t === 'EXPECTED' ? { OR: [{ status: 'ACCEPTED' }, { tier: 'EXPECTED' }] } : { status: 'OPEN', tier: t };
+}
+
 export async function listDefects(
   runId: string,
   checkResultId: string,
-  filter: { type?: string; column?: string; status?: 'OPEN' | 'ACCEPTED'; page?: number; pageSize?: number },
+  filter: { type?: string; column?: string; status?: 'OPEN' | 'ACCEPTED'; tier?: readonly DefectTierFilter[]; page?: number; pageSize?: number },
 ) {
   const cr = await prisma.checkResult.findFirst({ where: { id: checkResultId, runId }, select: { id: true } });
   if (!cr) throw notFound('Check result');
@@ -662,6 +680,7 @@ export async function listDefects(
     ...(filter.type ? { type: filter.type } : {}),
     ...(filter.column ? { column: { contains: filter.column, mode: 'insensitive' } } : {}),
     ...(filter.status ? { status: filter.status } : {}),
+    ...(filter.tier?.length ? { OR: filter.tier.map(effectiveTierWhere) } : {}),
   };
   const page = Math.max(1, filter.page ?? 1);
   const pageSize = Math.min(500, Math.max(1, filter.pageSize ?? DEFECTS_PAGE_SIZE));
@@ -686,6 +705,8 @@ export async function listDefects(
         acceptedAt: true,
         acceptanceReason: true,
         acceptedByRuleId: true,
+        tier: true,
+        ruleName: true,
         _count: { select: { comments: { where: { deletedAt: null } } } },
       },
     }),
@@ -697,8 +718,11 @@ export async function listDefects(
     page,
     pageSize,
     total,
-    defects: defects.map(({ _count, acceptedById, acceptedAt, ...d }) => ({
+    defects: defects.map(({ _count, acceptedById, acceptedAt, tier, ...d }) => ({
       ...d,
+      tier: storedTier(tier),
+      /** ACCEPTED counts as EXPECTED; null = not classified. */
+      effectiveTier: effectiveTier({ tier: storedTier(tier), status: d.status }),
       acceptedBy: d.acceptedByRuleId ? 'Acceptance rule' : acceptedById ? (acceptors.get(acceptedById) ?? 'Deleted user') : null,
       acceptedAt: acceptedAt?.toISOString() ?? null,
       comments: _count.comments,
@@ -720,13 +744,13 @@ export async function projectOverviewFacts(projectId: string) {
     prisma.run.findFirst({
       where: { projectId, deletedAt: null },
       orderBy: { startedAt: 'desc' },
-      select: { id: true, status: true, checksTotal: true, checksPassed: true, checksFailed: true, checksErrored: true },
+      select: { id: true, status: true, tierStatus: true, checksTotal: true, checksPassed: true, checksFailed: true, checksErrored: true },
     }),
     prisma.run.count({ where: { projectId, deletedAt: null } }),
   ]);
   return {
     latest: latest
-      ? { id: latest.id, status: latest.status as string, total: latest.checksTotal ?? 0, done: (latest.checksPassed ?? 0) + (latest.checksFailed ?? 0) + (latest.checksErrored ?? 0) }
+      ? { id: latest.id, status: latest.status as string, tierStatus: latest.tierStatus, total: latest.checksTotal ?? 0, done: (latest.checksPassed ?? 0) + (latest.checksFailed ?? 0) + (latest.checksErrored ?? 0) }
       : null,
     runCount,
   };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { csvField, exportFileName } from './csv';
+import { CSV_COLUMNS, csvField, exportFileName } from './csv';
 
 describe('csvField', () => {
   it('distinguishes SQL NULL (empty) from an empty string ("")', () => {
@@ -31,6 +31,14 @@ describe('exportFileName', () => {
   it('is ASCII and filesystem-safe', () => {
     expect(exportFileName({ project: { name: 'Demo: Postgres → MySQL "ñ"' }, startedAt: '2026-12-07T21:31:47.563Z' }, 'defects.csv')).toBe(
       'dvt-demo-postgres-mysql-n-2026-12-07_2131-defects.csv',
+    );
+  });
+});
+
+describe('CSV_COLUMNS', () => {
+  it('keeps the earlier columns first and appends tier and rule (gap analysis C-8)', () => {
+    expect(CSV_COLUMNS.join(',')).toBe(
+      'check_name,type,key,column,source_value,target_value,count,row,status,accepted_by,accepted_at,acceptance_reason,source_side,target_side,difference,tier,rule',
     );
   });
 });

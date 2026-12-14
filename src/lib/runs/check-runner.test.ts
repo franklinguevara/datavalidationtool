@@ -213,3 +213,39 @@ describe('checkEvidence', () => {
     expect(sha256('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
   });
 });
+
+describe('runCheck classification (SPEC_MONITORS_AND_RULES §7.1)', () => {
+  const src = fake(async () =>
+    result([
+      [1, 'a'],
+      [2, 'b'],
+      [3, 'c'],
+    ]),
+  );
+  const tgt = fake(async () => result([[3, 'x']]));
+  const ruleSet = {
+    version: 1 as const,
+    name: 'demo',
+    unmatchedTier: 'REVIEW' as const,
+    rules: [{ name: 'Values must match', when: { columns: ['v'] }, tier: 'EXTREME' as const, enabled: true }],
+  };
+
+  it('without a rule set every difference is REVIEW with exact counts (A2)', async () => {
+    const o = await runCheck(check, src, tgt, { ...opts, ruleSet: null });
+    expect(o.tierCounts).toEqual({ expected: 0, review: 3, extreme: 0 });
+    expect(o.defects).toHaveLength(2);
+    expect(o.defects.every((d) => d.tier === 'REVIEW' && d.ruleName === null)).toBe(true);
+  });
+
+  it('classifies every difference, counts exactly and caps Extreme first', async () => {
+    const o = await runCheck(check, src, tgt, { ...opts, maxDefects: 1, ruleSet });
+    expect(o.defectCount).toBe(3);
+    expect(o.tierCounts).toEqual({ expected: 0, review: 2, extreme: 1 });
+    expect(o.defects).toEqual([expect.objectContaining({ type: 'VALUE_MISMATCH', tier: 'EXTREME', ruleName: 'Values must match' })]);
+  });
+
+  it('does not classify when no rule set option is given', async () => {
+    const o = await runCheck(check, src, tgt, opts);
+    expect(o.tierCounts).toBeUndefined();
+  });
+});

@@ -2,6 +2,7 @@ import 'server-only';
 import { prisma } from '@/lib/db';
 import type { RunDetail } from '@/lib/repos/projects';
 import { differenceExport, differenceOf, sideCell } from '@/lib/defect-display';
+import { effectiveTier, type RuleTier } from '@/lib/rules/tiers';
 import { CSV_COLUMNS, csvField } from './csv';
 
 export { exportFileName } from './csv';
@@ -25,7 +26,12 @@ interface DefectOut {
   acceptedBy: string | null;
   acceptedAt: string | null;
   acceptanceReason: string | null;
+  tier: RuleTier | null;
+  ruleName: string | null;
+  effectiveTier: RuleTier | null;
 }
+
+const ruleTier = (t: string | null): RuleTier | null => (t === 'EXPECTED' || t === 'REVIEW' || t === 'EXTREME' ? t : null);
 
 /** Defects of one check result in stored order (cuid ids are generated in insertion order by the worker). */
 async function* defectBatches(checkResultId: string): AsyncGenerator<DefectOut[]> {
@@ -50,13 +56,17 @@ async function* defectBatches(checkResultId: string): AsyncGenerator<DefectOut[]
         acceptedByRuleId: true,
         acceptedAt: true,
         acceptanceReason: true,
+        tier: true,
+        ruleName: true,
       },
     });
     const ids = [...new Set(batch.map((d) => d.acceptedById).filter((x): x is string => Boolean(x)))];
     const names = new Map(ids.length ? (await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]) : []);
     if (batch.length) {
-      yield batch.map(({ acceptedById, acceptedByRuleId, acceptedAt, ...d }) => ({
+      yield batch.map(({ acceptedById, acceptedByRuleId, acceptedAt, tier, ...d }) => ({
         ...d,
+        tier: ruleTier(tier),
+        effectiveTier: effectiveTier({ tier: ruleTier(tier), status: d.status }),
         acceptedBy: acceptedByRuleId ? 'Acceptance rule' : acceptedById ? (names.get(acceptedById) ?? 'Deleted user') : null,
         acceptedAt: acceptedAt?.toISOString() ?? null,
       }));
@@ -99,7 +109,7 @@ export function defectsCsv(run: RunDetail): ReadableStream<Uint8Array> {
         yield batch
           .map((d) => {
             const p = presentation(d);
-            return [r.checkName, d.type, jsonOrNull(d.key), d.column, d.sourceValue, d.targetValue, d.count, jsonOrNull(d.row), d.status, d.acceptedBy, d.acceptedAt, d.acceptanceReason, p.sourceSide, p.targetSide, p.difference]
+            return [r.checkName, d.type, jsonOrNull(d.key), d.column, d.sourceValue, d.targetValue, d.count, jsonOrNull(d.row), d.status, d.acceptedBy, d.acceptedAt, d.acceptanceReason, p.sourceSide, p.targetSide, p.difference, d.effectiveTier, d.ruleName]
               .map(csvField)
               .join(',') + '\r\n';
           })
@@ -123,8 +133,8 @@ export function reportJson(run: RunDetail): ReadableStream<Uint8Array> {
       for await (const batch of defectBatches(r.id)) {
         const body = batch
           .map((d) => {
-            const { type, key, column, sourceValue, targetValue, count, row, status, acceptedBy, acceptedAt, acceptanceReason } = d;
-            return JSON.stringify({ type, key, column, sourceValue, targetValue, count, row, status, acceptedBy, acceptedAt, acceptanceReason, ...presentation(d) });
+            const { type, key, column, sourceValue, targetValue, count, row, status, acceptedBy, acceptedAt, acceptanceReason, tier, ruleName, effectiveTier } = d;
+            return JSON.stringify({ type, key, column, sourceValue, targetValue, count, row, status, acceptedBy, acceptedAt, acceptanceReason, ...presentation(d), tier, ruleName, effectiveTier });
           })
           .join(',');
         yield (first ? '' : ',') + body;
