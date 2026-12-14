@@ -42,7 +42,16 @@ export interface ConnectionConfig {
 export interface QueryOptions {
   timeoutMs: number;
   maxRows: number;
+  /**
+   * Bind parameters for placeholders already in the SQL (`$1` PG, `?` MySQL/Snowflake, `@p1` MSSQL,
+   * `:p1` Oracle), e.g. the run window (SPEC_MONITORS_AND_RULES §2.4). Always sent as real binds,
+   * never substituted into the text. Strings shaped `YYYY-MM-DD HH:mm:ss` are wall-clock timestamps.
+   */
+  params?: unknown[];
 }
+
+/** `YYYY-MM-DD HH:mm:ss`: a wall-clock timestamp parameter (no zone). */
+export const WALL_CLOCK = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/;
 
 export interface QueryColumn {
   /** As returned by the database (display); the comparator lower-cases for matching. */

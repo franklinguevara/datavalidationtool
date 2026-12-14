@@ -11,6 +11,7 @@ import { runCheck, type CheckOutcome, type Side } from './check-runner';
 import type { RunSnapshot, SnapshotCheck } from './snapshot';
 import { runStatusFrom } from './status';
 import { currentTierCounts, readTierCounts } from './tier-counts';
+import { snapshotWindow } from './window';
 import { parseRuleSet, runTierStatus, type RuleSet } from '@/lib/rules';
 
 const DEFECT_BATCH = 1000;
@@ -269,6 +270,11 @@ export async function executeRun(runId: string): Promise<void> {
       maxRows: e.DVT_MAX_ROWS_PER_CHECK,
       maxDefects: e.DVT_MAX_DEFECTS_STORED_PER_CHECK,
       ruleSet,
+      // {{window_start}}/{{window_end}} bind per side's engine (SPEC_MONITORS_AND_RULES §2.4).
+      window: snapshotWindow(snapshot, run.project, run.startedAt),
+      timezone: run.project.timezone,
+      sourceEngine: srcRec.engine,
+      targetEngine: tgtRec.engine,
     };
     // Checks run one after another; within a check, the source and target queries run in parallel.
     for (const check of checks) {

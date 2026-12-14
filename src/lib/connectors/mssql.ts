@@ -2,7 +2,22 @@ import 'server-only';
 import sql from 'mssql';
 import { toDbError } from './errors';
 import { bytesToHex, dateToIsoDate, numberToString, toPlain } from './values';
-import type { ConnectionConfig, DbConnector, QueryOptions, QueryResult, TestConnectionResult } from './types';
+import { WALL_CLOCK, type ConnectionConfig, type DbConnector, type QueryOptions, type QueryResult, type TestConnectionResult } from './types';
+
+/**
+ * `@p1`, `@p2`… inputs. A wall-clock string binds as DATETIME2 built from UTC fields (the pool runs with
+ * `useUTC`, so the server receives exactly that wall clock, independent of DATEFORMAT and the Node time
+ * zone); anything else lets the driver infer the type.
+ */
+function addInputs(req: sql.Request, params: readonly unknown[] | undefined): void {
+  (params ?? []).forEach((v, i) => {
+    const m = typeof v === 'string' ? WALL_CLOCK.exec(v) : null;
+    if (m) {
+      const [y, mo, d, h, mi, s] = m.slice(1).map(Number);
+      req.input(`p${i + 1}`, sql.DateTime2(0), new Date(Date.UTC(y, mo - 1, d, h, mi, s)));
+    } else req.input(`p${i + 1}`, v);
+  });
+}
 
 interface ColumnMeta {
   index: number;
@@ -105,6 +120,7 @@ export class MssqlConnector implements DbConnector {
         const req = new sql.Request(tx);
         req.stream = true;
         req.arrayRowMode = true;
+        addInputs(req, opts.params);
         const timer = setTimeout(
           () => {
             timedOut = true;

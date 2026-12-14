@@ -39,6 +39,12 @@ export interface RunSnapshot {
   target: SnapshotConnection | null;
   checks: SnapshotCheck[];
   limits: { maxRowsPerCheck: number; maxDefectsStoredPerCheck: number };
+  /**
+   * The run window for `{{window_start}}`/`{{window_end}}` (SPEC_MONITORS_AND_RULES §2.4, A6): the
+   * previous interval of the project's schedule at run start, ISO instants. null = no schedule;
+   * absent in runs from before windows.
+   */
+  window?: { start: string; end: string } | null;
 }
 
 interface ProjectForSnapshot {

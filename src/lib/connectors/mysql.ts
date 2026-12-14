@@ -102,7 +102,10 @@ export class MysqlConnector implements DbConnector {
       await run(conn, `SET SESSION max_execution_time = ${timeoutMs + 1000}`);
       await run(conn, 'START TRANSACTION READ ONLY');
       await new Promise<void>((resolve, reject) => {
-        const q = conn.query({ sql, rowsAsArray: true, timeout: timeoutMs });
+        // With binds, a server-side prepared statement (real parameters, never client-side escaping).
+        const q = opts.params?.length
+          ? (conn.execute({ sql, values: opts.params, rowsAsArray: true, timeout: timeoutMs }) as unknown as ReturnType<Conn['query']>)
+          : conn.query({ sql, rowsAsArray: true, timeout: timeoutMs });
         q.on('fields', (fields: mysql.FieldPacket[]) => {
           columns = fields.map((f) => ({
             name: f.name,

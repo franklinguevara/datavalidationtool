@@ -2,6 +2,7 @@ import { compareResults, type Defect, type DefectSummary } from '@/lib/compare';
 import type { DbConnector, QueryResult } from '@/lib/connectors/types';
 import { capPerTier, classify, countTiers, type Classification, type RuleSet, type TierCounts } from '@/lib/rules';
 import { parseChecksFile } from '@/lib/sql-parser';
+import { bindWindow, usesWindow, type Engine, type TimeWindow } from '@/lib/windows';
 import type { SnapshotCheck } from './snapshot';
 
 export type Side = 'SOURCE' | 'TARGET';
@@ -36,6 +37,31 @@ export interface CheckRunOptions {
    * difference REVIEW, A2). Undefined = do not classify.
    */
   ruleSet?: RuleSet | null;
+  /**
+   * The run window for `{{window_start}}`/`{{window_end}}` (SPEC_MONITORS_AND_RULES §2.4): null when the
+   * project has no schedule. Checks without placeholders ignore it.
+   */
+  window?: TimeWindow | null;
+  /** The project timezone (wall-clock values for engines without a time zone type). */
+  timezone?: string;
+  /** Each side's engine, for the bind syntax. Required when a check uses the window. */
+  sourceEngine?: Engine;
+  targetEngine?: Engine;
+}
+
+export const NO_WINDOW_MESSAGE =
+  'This check uses {{window_start}}/{{window_end}}, but the project has no schedule to take a window from';
+
+/** One side's SQL ready to run: placeholders become the engine's bind markers (never substituted text). */
+function prepareSide(sql: string, engine: Engine | undefined, o: CheckRunOptions): { sql: string; params?: unknown[] } | { error: string } {
+  if (!usesWindow(sql)) return { sql };
+  if (!o.window) return { error: NO_WINDOW_MESSAGE };
+  if (!engine) return { error: 'This check uses a time window, but the connection engine is unknown' };
+  try {
+    return bindWindow(sql, engine, o.window, o.timezone ?? 'UTC');
+  } catch (e) {
+    return { error: message(e) };
+  }
 }
 
 /**
@@ -103,17 +129,22 @@ export async function runCheck(
     if (violation) return errorOutcome(check, side, `Blocked by the read-only guard: ${violation}`);
   }
 
-  const timed = async (c: DbConnector, sql: string, timeoutMs: number) => {
+  const src = prepareSide(check.sourceSql, o.sourceEngine, o);
+  if ('error' in src) return errorOutcome(check, 'SOURCE', src.error);
+  const tgt = prepareSide(check.targetSql, o.targetEngine, o);
+  if ('error' in tgt) return errorOutcome(check, 'TARGET', tgt.error);
+
+  const timed = async (c: DbConnector, q: { sql: string; params?: unknown[] }, timeoutMs: number) => {
     const start = Date.now();
     try {
-      return { ok: true as const, result: await c.query(sql, { timeoutMs, maxRows: o.maxRows }) };
+      return { ok: true as const, result: await c.query(q.sql, { timeoutMs, maxRows: o.maxRows, ...(q.params ? { params: q.params } : {}) }) };
     } catch (e) {
       return { ok: false as const, error: message(e), durationMs: Date.now() - start };
     }
   };
   const [s, t] = await Promise.all([
-    timed(source, check.sourceSql, o.sourceTimeoutMs),
-    timed(target, check.targetSql, o.targetTimeoutMs),
+    timed(source, src, o.sourceTimeoutMs),
+    timed(target, tgt, o.targetTimeoutMs),
   ]);
 
   const durations = {

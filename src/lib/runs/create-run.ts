@@ -5,6 +5,7 @@ import { env } from '@/lib/env';
 import type { Prisma } from '@/generated/prisma/client';
 import { blockingPairingProblem, pairStoredFiles } from '@/lib/projects/pairing';
 import { buildSnapshot } from './snapshot';
+import { runWindow } from './window';
 
 export const OVERLAP_REASON = 'previous run still in progress';
 
@@ -28,6 +29,8 @@ export async function createRun(
   onBusy: 'skip' | 'reject',
   /** Who started it (P2 §5.1, §6 run.started): the user who pressed "Run now", or the system actor. */
   by: AuditCtx = SYSTEM_AUDIT,
+  /** Injectable clock for the window only (tests): the instant the previous interval is taken at. */
+  opts: { windowAt?: Date } = {},
 ): Promise<CreateRunResult> {
   const e = env();
   const triggeredByUserId = actorFields(by.actor).actorUserId;
@@ -53,6 +56,8 @@ export async function createRun(
       maxDefectsStoredPerCheck: e.DVT_MAX_DEFECTS_STORED_PER_CHECK,
     });
     const now = new Date();
+    // The window the checks' {{window_start}}/{{window_end}} bind to, fixed at run start (§2.4).
+    snapshot.window = runWindow(project, opts.windowAt ?? now);
     if (problem && !running) {
       const message = `Checks cannot run until the queries files are fixed: ${problem}`;
       if (onBusy === 'reject') return { status: 'INVALID', message } as const;

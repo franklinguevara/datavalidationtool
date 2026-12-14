@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DbConnector, QueryResult } from '@/lib/connectors/types';
-import { readOnlyViolation, runCheck } from './check-runner';
+import { NO_WINDOW_MESSAGE, readOnlyViolation, runCheck } from './check-runner';
 import { runStatusFrom } from './status';
 import { checkEvidence, sha256 } from './evidence';
 import { buildSnapshot, type SnapshotCheck } from './snapshot';
@@ -247,5 +247,27 @@ describe('runCheck classification (SPEC_MONITORS_AND_RULES §7.1)', () => {
   it('does not classify when no rule set option is given', async () => {
     const o = await runCheck(check, src, tgt, opts);
     expect(o.tierCounts).toBeUndefined();
+  });
+});
+
+describe('runCheck time window (SPEC_MONITORS_AND_RULES §2.4)', () => {
+  const windowed: SnapshotCheck = { ...check, sourceSql: 'SELECT id, v FROM s WHERE at >= {{window_start}} AND at < {{window_end}}' };
+  const w = { start: new Date('2026-03-28T00:00:00Z'), end: new Date('2026-03-29T00:00:00Z') };
+
+  it('binds the window per engine and never puts values in the SQL text', async () => {
+    const seen: { sql: string; params?: unknown[] }[] = [];
+    const src: DbConnector = { ...fake(async () => result([[1, 'a']])), query: async (sql, q) => (seen.push({ sql, params: q.params }), result([[1, 'a']])) };
+    const tgt = fake(async () => result([[1, 'a']]));
+    const o = await runCheck(windowed, src, tgt, { ...opts, window: w, timezone: 'UTC', sourceEngine: 'MYSQL', targetEngine: 'POSTGRES' });
+    expect(o.status).toBe('PASS');
+    expect(seen[0]).toEqual({ sql: 'SELECT id, v FROM s WHERE at >= ? AND at < ?', params: ['2026-03-28 00:00:00', '2026-03-29 00:00:00'] });
+    expect(tgt.calls).toEqual(['SELECT id, v FROM t']); // no placeholders: unchanged
+  });
+
+  it('is ERROR with a clear message when the project has no schedule', async () => {
+    const src = fake(async () => result([]));
+    const o = await runCheck(windowed, src, src, { ...opts, window: null, sourceEngine: 'POSTGRES', targetEngine: 'POSTGRES' });
+    expect(o).toMatchObject({ status: 'ERROR', errorSide: 'SOURCE', errorMessage: NO_WINDOW_MESSAGE });
+    expect(src.calls).toEqual([]);
   });
 });

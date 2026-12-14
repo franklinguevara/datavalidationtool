@@ -129,7 +129,10 @@ export class PostgresConnector implements DbConnector {
       // Read-only transaction + server-side cursor: stop at maxRows + 1 without fetching everything.
       await client.query('BEGIN READ ONLY');
       await client.query(`SET LOCAL statement_timeout = ${Math.max(1, Math.floor(opts.timeoutMs))}`);
-      await client.query(`DECLARE dvt_cursor NO SCROLL CURSOR FOR ${sql}`);
+      // Binds go with the DECLARE (extended protocol); PG infers each parameter's type from its use.
+      // A Date goes as an explicit UTC instant: node-pg would send the Node process's local offset.
+      const values = opts.params?.length ? opts.params.map((v) => (v instanceof Date ? v.toISOString() : v)) : undefined;
+      await client.query({ text: `DECLARE dvt_cursor NO SCROLL CURSOR FOR ${sql}`, values });
       const limit = opts.maxRows + 1;
       for (;;) {
         const want = Math.min(FETCH_BATCH, limit - rows.length);

@@ -634,6 +634,8 @@ export async function getRun(runId: string) {
     /** The rule set's `name` when the run used one. */
     ruleSetName: run.ruleSetName,
     snapshot: run.snapshot as unknown as import('@/lib/runs/snapshot').RunSnapshot,
+    /** The window `{{window_start}}`/`{{window_end}}` bound to (ISO instants); null = none or before windows. */
+    window: ((run.snapshot as { window?: { start: string; end: string } | null } | null)?.window ?? null) as { start: string; end: string } | null,
     results: results.map((r) => ({
       id: r.id,
       checkName: r.checkName,

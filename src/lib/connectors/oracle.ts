@@ -3,7 +3,25 @@ import oracledb from 'oracledb';
 import { DbError, toDbError } from './errors';
 import { Decimal } from '@/lib/compare/normalize';
 import { bytesToHex, jsonToCanonical, toPlain } from './values';
-import type { ConnectionConfig, DbConnector, QueryOptions, QueryResult, TestConnectionResult } from './types';
+import { WALL_CLOCK, type ConnectionConfig, type DbConnector, type QueryOptions, type QueryResult, type TestConnectionResult } from './types';
+
+/**
+ * Named binds `:p1`, `:p2`… A wall-clock string binds as TIMESTAMP from a Date whose LOCAL fields are
+ * that wall clock (thin mode encodes DB_TYPE_TIMESTAMP from local fields), so it compares exactly with
+ * DATE and TIMESTAMP columns whatever the Node and session time zones; a plain string would go through
+ * NLS_DATE_FORMAT and fail (ORA-01843). See docs/decisions.md.
+ */
+function oracleBinds(params: readonly unknown[] | undefined): oracledb.BindParameters {
+  const out: Record<string, oracledb.BindParameter | unknown> = {};
+  (params ?? []).forEach((v, i) => {
+    const m = typeof v === 'string' ? WALL_CLOCK.exec(v) : null;
+    if (m) {
+      const [y, mo, d, h, mi, s] = m.slice(1).map(Number);
+      out[`p${i + 1}`] = { val: new Date(y, mo - 1, d, h, mi, s), type: oracledb.DB_TYPE_TIMESTAMP };
+    } else out[`p${i + 1}`] = v;
+  });
+  return out as oracledb.BindParameters;
+}
 
 export { oracleEnabled } from './oracle-flag';
 
@@ -134,7 +152,7 @@ export class OracleConnector implements DbConnector {
       conn.callTimeout = Math.max(1, Math.floor(opts.timeoutMs));
       // SPEC §6.2: a read-only transaction, always rolled back.
       await conn.execute('SET TRANSACTION READ ONLY');
-      const r = await conn.execute<unknown[]>(sql, [], {
+      const r = await conn.execute<unknown[]>(sql, opts.params?.length ? oracleBinds(opts.params) : [], {
         outFormat: oracledb.OUT_FORMAT_ARRAY,
         maxRows: limit,
         fetchTypeHandler,

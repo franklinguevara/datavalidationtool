@@ -164,6 +164,7 @@ export class SnowflakeConnector implements DbConnector {
         };
         const stmt = this.c.execute({
           sqlText,
+          ...(opts.params?.length ? { binds: opts.params as snowflake.Binds } : {}),
           streamResult: true,
           fetchAsString: FETCH_AS_STRING,
           rowMode: 'array',
