@@ -485,21 +485,38 @@ export async function listDefects(
         acceptanceReason: true,
         acceptedByRuleId: true,
         tier: true,
+        rawTier: true,
         ruleName: true,
+        patterns: true,
         _count: { select: { comments: { where: { deletedAt: null } } } },
       },
     }),
   ]);
+  // MR §8: who set the tier of the differences an analyst decided (their latest decision).
+  const decidedIds = defects.filter((d) => d.rawTier !== null).map((d) => d.id);
+  const decisions = decidedIds.length
+    ? await prisma.analystDecision.findMany({ where: { defectId: { in: decidedIds } }, orderBy: { createdAt: 'desc' }, select: { defectId: true, authorUserId: true } })
+    : [];
+  const decider = new Map<string, string>();
+  for (const x of decisions) if (!decider.has(x.defectId)) decider.set(x.defectId, x.authorUserId);
   const acceptors = new Map(
-    (await prisma.user.findMany({ where: { id: { in: [...new Set(defects.map((d) => d.acceptedById).filter((x): x is string => Boolean(x)))] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]),
+    (
+      await prisma.user.findMany({
+        where: { id: { in: [...new Set([...defects.map((d) => d.acceptedById), ...decider.values()].filter((x): x is string => Boolean(x)))] } },
+        select: { id: true, name: true },
+      })
+    ).map((u) => [u.id, u.name]),
   );
   return {
     page,
     pageSize,
     total,
-    defects: defects.map(({ _count, acceptedById, acceptedAt, tier, ...d }) => ({
+    defects: defects.map(({ _count, acceptedById, acceptedAt, tier, rawTier, ...d }) => ({
       ...d,
       tier: storedTier(tier),
+      /** The rules' tier when an analyst decision changed `tier` (D-132); null otherwise. */
+      rawTier: storedTier(rawTier),
+      decidedBy: rawTier !== null ? (acceptors.get(decider.get(d.id) ?? '') ?? 'Deleted user') : null,
       /** ACCEPTED counts as EXPECTED; null = not classified. */
       effectiveTier: effectiveTier({ tier: storedTier(tier), status: d.status }),
       acceptedBy: d.acceptedByRuleId ? 'Acceptance rule' : acceptedById ? (acceptors.get(acceptedById) ?? 'Deleted user') : null,

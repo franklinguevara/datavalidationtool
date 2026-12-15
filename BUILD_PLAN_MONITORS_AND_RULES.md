@@ -73,12 +73,12 @@ Rough total: 9–10 working days for one developer with a single Claude Code ses
 **Checkpoint:** manual walkthrough of the E2E scenario in the browser; axe checks clean on new pages.
 
 ## MR6 — Analyst decisions and suggestions (spec §8–9)
-- [ ] Decisions API (signed-in user, `defect:setTier` permission, audit events) + recomputation of statuses; Phase 2 "Accept" action calls it.
-- [ ] Pattern detector (`src/lib/rules/patterns.ts`), stored on Review defects and decisions.
-- [ ] Suggestion engine job (after runs and decisions): grouping, thresholds, conflicts, bulk-once rule, tolerance proposal, impact preview, target rule sets and position.
-- [ ] Suggestions tab: accept (edit YAML, choose rule set/position, validation, new version), dismiss (mute until evidence doubles), snooze; optional re-classification with dry-run.
+- [x] Decisions API (signed-in user, `defect:setTier` permission, audit events) + recomputation of statuses; Phase 2 "Accept" action calls it.
+- [x] Pattern detector (`src/lib/rules/patterns.ts`), stored on Review defects and decisions.
+- [x] Suggestion engine job (after runs and decisions): grouping, thresholds, conflicts, bulk-once rule, tolerance proposal, impact preview, target rule sets and position.
+- [x] Suggestions tab: accept (edit YAML, choose rule set/position, validation, new version), dismiss (mute until evidence doubles), snooze; optional re-classification with dry-run.
 
-**Checkpoint:** integration test: 5 decisions over 2 runs → suggestion → accept → next run classifies as Expected.
+**Checkpoint:** integration test: 5 decisions over 2 runs → suggestion → accept → next run classifies as Expected. ✅ `test/integration/decisions.test.ts`, `e2e/suggestions.spec.ts` (D-132, D-133).
 
 ## MR7 — Hardening and docs
 - [ ] Full E2E (spec §15).

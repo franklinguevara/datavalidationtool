@@ -67,6 +67,12 @@ beforeAll(async () => {
   acceptedIds = toAccept.map((d) => d.id);
   const acc = await acceptRoute(call(maintainer, { defectIds: acceptedIds, reason: 'Agreed with Finance on 12 Dec', createRule: true }), ctx({ runId }));
   expect(acc.status, await acc.clone().text()).toBe(200);
+  // Phase 2 acceptances predate analyst decisions (MR6 records one on accept): as stored before MR6, the
+  // defect keeps the rules' tier with status ACCEPTED and there is no decision yet.
+  await prisma.analystDecision.deleteMany({ where: { projectId } });
+  for (const d of await prisma.defect.findMany({ where: { id: { in: acceptedIds }, rawTier: { not: null } } })) {
+    await prisma.defect.update({ where: { id: d.id }, data: { tier: d.rawTier, rawTier: null } });
+  }
   await prisma.acceptanceRule.create({
     data: { projectId, checkName: 'orders_by_month', defectType: 'VALUE_MISMATCH', reason: 'expired long ago', expiresAt: new Date('2026-01-01T00:00:00Z'), createdById: maintainer },
   });

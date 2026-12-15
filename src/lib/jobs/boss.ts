@@ -6,6 +6,8 @@ import { logger } from '@/lib/logger';
 export const RUN_QUEUE = 'run-project';
 export const MAINTENANCE_QUEUE = 'dvt-maintenance';
 export const ENTRA_SYNC_QUEUE = 'dvt-entra-sync';
+/** MR §9.3: rebuild a project's rule suggestions (after runs and decisions); `{ projectId }`, one queued per project. */
+export const SUGGESTION_QUEUE = 'dvt-suggestions';
 export const PGBOSS_SCHEMA = 'pgboss';
 
 /**
@@ -47,6 +49,7 @@ export function getBoss(): Promise<PgBoss> {
     });
     await ensureQueue(boss, MAINTENANCE_QUEUE, { retryLimit: 0, expireInSeconds: 3600 });
     await ensureQueue(boss, ENTRA_SYNC_QUEUE, { retryLimit: 0, expireInSeconds: 3600 });
+    await ensureQueue(boss, SUGGESTION_QUEUE, { policy: 'stately', retryLimit: 1, expireInSeconds: 900, retentionSeconds: 86400 });
     return boss;
   })().catch((err) => {
     g.__dvtBoss = undefined;
@@ -60,8 +63,12 @@ async function ensureQueue(
   name: string,
   options: Parameters<PgBoss['createQueue']>[1],
 ): Promise<void> {
-  if (await boss.getQueue(name)) await boss.updateQueue(name, options);
-  else await boss.createQueue(name, options);
+  if (await boss.getQueue(name)) {
+    // A queue's policy is fixed at creation; pg-boss refuses an update that names one, even unchanged.
+    const rest = { ...options };
+    delete rest.policy;
+    await boss.updateQueue(name, rest);
+  } else await boss.createQueue(name, options);
 }
 
 export async function stopBoss(): Promise<void> {

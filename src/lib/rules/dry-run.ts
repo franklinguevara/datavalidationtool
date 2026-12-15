@@ -21,6 +21,8 @@ export interface StoredDifference {
   /** The tier as classified at run time (analyst acceptances are not part of it). */
   tier: RuleTier;
   ruleName: string | null;
+  /** An analyst decided its tier (MR §8): re-classification moves only the rules' tier underneath. */
+  decided?: boolean;
 }
 
 export interface TierChange {

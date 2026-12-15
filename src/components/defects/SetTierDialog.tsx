@@ -28,28 +28,35 @@ const SETTABLE: readonly RuleTier[] = ['EXTREME', 'REVIEW', 'EXPECTED'];
 export function SetTierDialog({
   runId,
   defectIds,
+  samePattern = null,
   onClose,
   onDone,
 }: {
   runId: string;
   /** The differences to set; null = closed. */
   defectIds: string[] | null;
+  /** One difference with a pattern: offer "every difference in this check and column with the same pattern". */
+  samePattern?: { defectId: string; label: string } | null;
   onClose: () => void;
   onDone: () => void;
 }) {
   const [tier, setTier] = useState<RuleTier>('EXPECTED');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
+  const [scope, setScope] = useState<'only' | 'pattern'>('only');
   const D = t.defects;
   const n = defectIds?.length ?? 0;
+  const bulk = scope === 'pattern' && samePattern !== null;
 
   async function save() {
     if (!defectIds) return;
     setBusy(true);
     try {
-      await api(`/api/runs/${runId}/decisions`, { body: { defectIds, toTier: tier, reason: reason.trim() } });
-      toast.success(D.setTierDone(n));
+      const body = bulk ? { samePatternOf: samePattern.defectId } : { defectIds };
+      const r = await api<{ changed: number; unchanged: number }>(`/api/runs/${runId}/decisions`, { body: { ...body, toTier: tier, reason: reason.trim() } });
+      toast.success(D.setTierDone(r.changed), r.unchanged ? { description: D.setTierUnchanged(r.unchanged) } : undefined);
       setReason('');
+      setScope('only');
       onDone();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
@@ -62,7 +69,7 @@ export function SetTierDialog({
     <Dialog open={defectIds !== null} onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{D.setTierTitle(n)}</DialogTitle>
+          <DialogTitle>{bulk ? D.setTierTitlePattern : D.setTierTitle(n)}</DialogTitle>
           <DialogDescription>{D.setTierBody}</DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
@@ -83,6 +90,17 @@ export function SetTierDialog({
               ))}
             </NativeSelect>
           </div>
+          {samePattern ? (
+            <fieldset className="space-y-1.5">
+              <legend className="text-sm font-medium">{D.setTierScope}</legend>
+              {(['only', 'pattern'] as const).map((v) => (
+                <label key={v} className="flex items-start gap-2 text-sm">
+                  <input type="radio" name="set-tier-scope" className="mt-1" checked={scope === v} onChange={() => setScope(v)} />
+                  {v === 'only' ? D.setTierOnlyThis : D.setTierSamePattern(samePattern.label)}
+                </label>
+              ))}
+            </fieldset>
+          ) : null}
           <div className="space-y-1.5">
             <label htmlFor="set-tier-reason" className="text-sm font-medium">
               {D.setTierReason}

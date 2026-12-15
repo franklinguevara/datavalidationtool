@@ -24,6 +24,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { t } from '@/i18n/en';
 import { api } from '@/lib/client-api';
 import { formatCount } from '@/lib/format';
+import { describePattern, primaryPattern } from '@/lib/rules/patterns';
 import { effectiveTier, TIER_DISPLAY_ORDER, type RuleTier } from '@/lib/rules/tiers';
 import {
   keyColumnsOf,
@@ -53,8 +54,11 @@ export interface ExplorerDefect {
   /** Tier as classified by the rules (SPEC_MONITORS_AND_RULES §7.2); null/absent before classification. */
   tier?: RuleTier | null;
   ruleName?: string | null;
-  /** Detected patterns, most specific first (§9.1); absent until the pattern detector stores them (MR6). */
+  /** Detected patterns, most specific first (§9.2): stored for Review differences and analyst decisions. */
   patterns?: string[] | null;
+  /** The rules' tier when an analyst decision changed it (D-132), and who decided. */
+  rawTier?: RuleTier | null;
+  decidedBy?: string | null;
 }
 
 /** Effective tier (§8): a defect accepted through Phase 2 counts as Expected. */
@@ -637,6 +641,7 @@ export function DefectExplorer({
       <SetTierDialog
         runId={runId}
         defectIds={settingTier}
+        samePattern={samePatternFor(settingTier, defects)}
         onClose={() => setSettingTier(null)}
         onDone={() => {
           setSettingTier(null);
@@ -703,6 +708,15 @@ export function DefectExplorer({
   );
 }
 
+/** "Same pattern" is offered when one difference with a detected pattern is being set (§8 bulk). */
+function samePatternFor(ids: string[] | null, defects: readonly ExplorerDefect[]): { defectId: string; label: string } | null {
+  if (ids?.length !== 1) return null;
+  const d = defects.find((x) => x.id === ids[0]);
+  if (!d?.patterns?.length) return null;
+  const p = primaryPattern(d.patterns);
+  return p === 'unexplained' ? null : { defectId: d.id, label: describePattern(p) };
+}
+
 function TierChipLabel({ tier }: { tier: RuleTier }) {
   return <TierBadge tier={tier} size="sm" className="-mx-1.5 bg-transparent" />;
 }
@@ -712,7 +726,9 @@ function TierCell({ d }: { d: ExplorerDefect }) {
   const rule =
     d.status === 'ACCEPTED'
       ? t.tiers.accepted(d.acceptedBy ?? t.common.none)
-      : (d.ruleName ?? (d.tier ? t.tiers.noRule : null));
+      : d.rawTier && d.decidedBy
+        ? t.tiers.setBy(d.decidedBy)
+        : (d.ruleName ?? (d.tier ? t.tiers.noRule : null));
   return (
     <span className="flex min-w-0 flex-col items-start gap-1">
       <TierBadge tier={tierOf(d)} size="sm" />
@@ -720,7 +736,7 @@ function TierCell({ d }: { d: ExplorerDefect }) {
         <span
           className={cn(
             'max-w-full truncate text-xs',
-            d.ruleName && d.status !== 'ACCEPTED' ? 'text-foreground' : 'text-muted-foreground',
+            d.ruleName && d.status !== 'ACCEPTED' && !d.rawTier ? 'text-foreground' : 'text-muted-foreground',
           )}
           title={rule}
         >
@@ -732,18 +748,20 @@ function TierCell({ d }: { d: ExplorerDefect }) {
   );
 }
 
-/** Detected patterns as small chips ("digits only + strip 1", §12.5); nothing when none were stored. */
+/** Detected patterns as small chips (§12.5): the two most specific value patterns, in words, the id on hover. */
 export function PatternChips({ patterns }: { patterns?: string[] | null }) {
-  if (!patterns?.length) return null;
+  // A structural pattern only repeats the defect type, which the row already shows.
+  const shown = (patterns ?? []).filter((p) => !p.startsWith('struct:')).slice(0, 2);
+  if (!shown.length) return null;
   return (
     <ul aria-label={t.defects.patterns} className="flex max-w-full flex-wrap gap-1">
-      {patterns.map((p) => (
+      {shown.map((p) => (
         <li
           key={p}
-          className="truncate rounded-sm border bg-surface-sunken px-1.5 py-0.5 font-mono text-[11px] leading-tight text-muted-foreground"
+          className="truncate rounded-sm border bg-surface-sunken px-1.5 py-0.5 text-[11px] leading-tight text-muted-foreground"
           title={p}
         >
-          {p}
+          {describePattern(p)}
         </li>
       ))}
     </ul>

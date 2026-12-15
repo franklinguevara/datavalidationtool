@@ -32,7 +32,7 @@ import type { ProjectScope, RuleSetScope, RunScope } from './scope';
 type Tx = Prisma.TransactionClient;
 const actorId = (by: AuditCtx) => ('label' in by.actor ? (by.actor.userId ?? null) : (by.actor.user?.id ?? null));
 
-function parseOrThrow(yaml: string): { ruleSet: RuleSet; warnings: RuleIssue[] } {
+export function parseOrThrow(yaml: string): { ruleSet: RuleSet; warnings: RuleIssue[] } {
   const parsed = parseRuleSet(yaml);
   if (!parsed.ok) {
     throw new ServiceError(422, 'VALIDATION', `The rule set has ${parsed.errors.length} error${parsed.errors.length === 1 ? '' : 's'}`, {
@@ -168,54 +168,66 @@ export async function createRuleSet(scope: ProjectScope, input: RuleSetCreateInp
 export async function updateRuleSet(scope: RuleSetScope, input: RuleSetUpdateInput, by: AuditCtx) {
   const parsed = input.yaml !== undefined ? parseOrThrow(input.yaml) : null;
   try {
-    return await prisma.$transaction(async (tx) => {
-      const before = await tx.ruleSet.findUniqueOrThrow({ where: { id: scope.ruleSetId }, select: { name: true, description: true, yaml: true, version: true } });
-      const yamlChanged = parsed !== null && input.yaml !== before.yaml;
-      const changed = [
-        ...(input.name !== undefined && input.name !== before.name ? ['name'] : []),
-        ...(input.description !== undefined && (input.description ?? null) !== before.description ? ['description'] : []),
-        ...(yamlChanged ? ['yaml'] : []),
-      ];
-      if (changed.length === 0) return { id: scope.ruleSetId, version: before.version, warnings: parsed ? await warningsFor(parsed.ruleSet, parsed.warnings, scope.ruleSetId) : [], changed };
-      const version = yamlChanged ? before.version + 1 : before.version;
-      await tx.ruleSet.update({
-        where: { id: scope.ruleSetId },
-        data: {
-          ...(input.name !== undefined ? { name: input.name } : {}),
-          ...(input.description !== undefined ? { description: input.description ?? null } : {}),
-          ...(yamlChanged ? { yaml: input.yaml!, parsed: parsed!.ruleSet as unknown as Prisma.InputJsonValue, version } : {}),
-        },
-      });
-      let detached: string[] = [];
-      if (yamlChanged) {
-        await tx.ruleSetVersion.create({ data: { ruleSetId: scope.ruleSetId, version, yaml: input.yaml!, changeNote: input.changeNote ?? null, authorUserId: actorId(by) } });
-        const synced = await tx.monitor.findMany({ where: { ruleSetId: scope.ruleSetId, syncFromProject: true }, select: { id: true } });
-        if (synced.length) {
-          await tx.monitor.updateMany({ where: { id: { in: synced.map((m) => m.id) } }, data: { syncFromProject: false } });
-          detached = synced.map((m) => m.id);
-        }
-      }
-      const usedBy = await tx.monitor.count({ where: { ruleSetId: scope.ruleSetId } });
-      await audit(tx, {
-        ...by,
-        action: 'ruleSet.updated',
-        buId: scope.buId,
-        target: { type: 'ruleSet', id: scope.ruleSetId, label: `${scope.projectName} / ${input.name ?? before.name}` },
-        details: {
-          changed,
-          version: { before: before.version, after: version },
-          changeNote: input.changeNote ?? null,
-          ...(parsed ? { rules: parsed.ruleSet.rules.length } : {}),
-          monitorsAffected: usedBy,
-          ...(detached.length ? { monitorsDetachedFromProjectForm: detached } : {}),
-        },
-      });
-      return { id: scope.ruleSetId, version, warnings: parsed ? await warningsFor(parsed.ruleSet, parsed.warnings, scope.ruleSetId) : [], changed };
-    });
+    return await prisma.$transaction((tx) => updateRuleSetTx(tx, scope, input, parsed, by));
   } catch (e) {
     if (nameTaken(e)) throw new ServiceError(409, 'RULE_SET_NAME_TAKEN', 'A rule set with this name already exists in the project');
     throw e;
   }
+}
+
+/**
+ * The update inside the caller's transaction (accepting a rule suggestion writes its version and the
+ * suggestion's status together, §9.4). `parsed` is the validated YAML when it changes.
+ */
+export async function updateRuleSetTx(
+  tx: Tx,
+  scope: RuleSetScope,
+  input: RuleSetUpdateInput,
+  parsed: { ruleSet: RuleSet; warnings: RuleIssue[] } | null,
+  by: AuditCtx,
+) {
+  const before = await tx.ruleSet.findUniqueOrThrow({ where: { id: scope.ruleSetId }, select: { name: true, description: true, yaml: true, version: true } });
+  const yamlChanged = parsed !== null && input.yaml !== before.yaml;
+  const changed = [
+    ...(input.name !== undefined && input.name !== before.name ? ['name'] : []),
+    ...(input.description !== undefined && (input.description ?? null) !== before.description ? ['description'] : []),
+    ...(yamlChanged ? ['yaml'] : []),
+  ];
+  if (changed.length === 0) return { id: scope.ruleSetId, version: before.version, warnings: parsed ? await warningsFor(parsed.ruleSet, parsed.warnings, scope.ruleSetId) : [], changed };
+  const version = yamlChanged ? before.version + 1 : before.version;
+  await tx.ruleSet.update({
+    where: { id: scope.ruleSetId },
+    data: {
+      ...(input.name !== undefined ? { name: input.name } : {}),
+      ...(input.description !== undefined ? { description: input.description ?? null } : {}),
+      ...(yamlChanged ? { yaml: input.yaml!, parsed: parsed!.ruleSet as unknown as Prisma.InputJsonValue, version } : {}),
+    },
+  });
+  let detached: string[] = [];
+  if (yamlChanged) {
+    await tx.ruleSetVersion.create({ data: { ruleSetId: scope.ruleSetId, version, yaml: input.yaml!, changeNote: input.changeNote ?? null, authorUserId: actorId(by) } });
+    const synced = await tx.monitor.findMany({ where: { ruleSetId: scope.ruleSetId, syncFromProject: true }, select: { id: true } });
+    if (synced.length) {
+      await tx.monitor.updateMany({ where: { id: { in: synced.map((m) => m.id) } }, data: { syncFromProject: false } });
+      detached = synced.map((m) => m.id);
+    }
+  }
+  const usedBy = await tx.monitor.count({ where: { ruleSetId: scope.ruleSetId } });
+  await audit(tx, {
+    ...by,
+    action: 'ruleSet.updated',
+    buId: scope.buId,
+    target: { type: 'ruleSet', id: scope.ruleSetId, label: `${scope.projectName} / ${input.name ?? before.name}` },
+    details: {
+      changed,
+      version: { before: before.version, after: version },
+      changeNote: input.changeNote ?? null,
+      ...(parsed ? { rules: parsed.ruleSet.rules.length } : {}),
+      monitorsAffected: usedBy,
+      ...(detached.length ? { monitorsDetachedFromProjectForm: detached } : {}),
+    },
+  });
+  return { id: scope.ruleSetId, version, warnings: parsed ? await warningsFor(parsed.ruleSet, parsed.warnings, scope.ruleSetId) : [], changed };
 }
 
 /** §4.2: deleting is blocked while monitors use it. Runs keep their rule set name and version. */
@@ -240,7 +252,7 @@ export async function deleteRuleSet(scope: RuleSetScope, by: AuditCtx): Promise<
 
 // ── Dry run and re-classification (§6.7) ─────────────────────────────────────
 
-/** The run's stored differences with the tier they were classified with (acceptances aside). */
+/** The run's stored differences with the tier the rules gave them (acceptances and analyst decisions aside). */
 async function storedDifferences(db: Tx | typeof prisma, runId: string): Promise<{ stored: StoredDifference[]; capped: string[] }> {
   const results = await db.checkResult.findMany({
     where: { runId, rawStatus: { not: 'ERROR' } },
@@ -248,10 +260,11 @@ async function storedDifferences(db: Tx | typeof prisma, runId: string): Promise
   });
   const defects = await db.defect.findMany({
     where: { checkResult: { runId } },
-    select: { id: true, type: true, key: true, column: true, sourceValue: true, targetValue: true, tier: true, ruleName: true, checkResult: { select: { checkName: true } } },
+    select: { id: true, type: true, key: true, column: true, sourceValue: true, targetValue: true, tier: true, rawTier: true, ruleName: true, checkResult: { select: { checkName: true } } },
   });
   return {
     stored: defects.map((d) => ({
+      decided: d.rawTier !== null,
       id: d.id,
       checkName: d.checkResult.checkName,
       type: d.type,
@@ -259,7 +272,7 @@ async function storedDifferences(db: Tx | typeof prisma, runId: string): Promise
       column: d.column,
       sourceValue: d.sourceValue,
       targetValue: d.targetValue,
-      tier: (d.tier && d.tier !== 'MATCH' ? d.tier : 'REVIEW') as RuleTier,
+      tier: ((d.rawTier ?? d.tier) && (d.rawTier ?? d.tier) !== 'MATCH' ? (d.rawTier ?? d.tier) : 'REVIEW') as RuleTier,
       ruleName: d.ruleName,
     })),
     capped: results.filter((r) => r.defectsStored < r.defectCount).map((r) => r.checkName),
@@ -336,8 +349,13 @@ export async function reclassifyRun(scope: RunScope, dryRun: boolean, by: AuditC
       const k = `${c.to.tier}|${c.to.ruleName ?? ''}`;
       (groups.get(k) ?? groups.set(k, { tier: c.to.tier, ruleName: c.to.ruleName, ids: [] }).get(k)!).ids.push(c.id);
     }
+    // A difference an analyst decided keeps its decided tier (D-132): only its rules' tier (`rawTier`) moves.
+    const decided = new Set(stored.filter((d) => d.decided).map((d) => d.id));
     for (const g of groups.values()) {
-      await tx.defect.updateMany({ where: { id: { in: g.ids } }, data: { tier: g.tier, ruleName: g.ruleName } });
+      const ids = g.ids.filter((id) => !decided.has(id));
+      const kept = g.ids.filter((id) => decided.has(id));
+      if (ids.length) await tx.defect.updateMany({ where: { id: { in: ids } }, data: { tier: g.tier, ruleName: g.ruleName } });
+      if (kept.length) await tx.defect.updateMany({ where: { id: { in: kept } }, data: { rawTier: g.tier, ruleName: g.ruleName } });
     }
     await tx.defect.updateMany({ where: { checkResult: { runId: scope.runId } }, data: { ruleSetVersion: rs?.version ?? null } });
 

@@ -11,6 +11,8 @@ import { runCheck, type CheckOutcome, type Side } from './check-runner';
 import type { RunSnapshot, SnapshotCheck } from './snapshot';
 import { checkCounters, checkStatusFromTiers, runStatusFromChecks, type TierCheckStatus } from './status';
 import { currentTierCounts } from './tier-counts';
+import { detectPatterns } from '@/lib/rules/patterns';
+import { requestSuggestionRefresh } from '@/lib/jobs/suggestions';
 import { acquireSlot } from './connection-slots';
 import { snapshotWindow } from './window';
 import { parseRuleSet, type RuleSet } from '@/lib/rules';
@@ -122,6 +124,7 @@ async function persistOutcome(runId: string, o: CheckOutcome, rules: readonly Ru
         tier: d.tier ?? null,
         ruleName: d.ruleName ?? null,
         ruleSetVersion, // the version that classified it (also for unmatched_tier); null = no rule set
+        patterns: d.tier === 'REVIEW' ? detectPatterns(d) : [], // §7.2, §9.2: why the values differ
       })),
     });
   }
@@ -429,6 +432,10 @@ export async function executeRun(runId: string): Promise<void> {
         projectLog.error({ err: msg(err) }, 'could not finalize run');
       }
       if (run.monitorId) await startDownstream(run.id);
+      // MR §9.3: new Review differences change the suggestions' impact preview. Only projects with decisions.
+      if (!notReady && (await prisma.analystDecision.count({ where: { projectId: run.projectId } }).catch(() => 0)) > 0) {
+        await requestSuggestionRefresh(run.projectId);
+      }
     }
     const done = await prisma.run
       .findUnique({ where: { id: run.id }, select: { status: true, durationMs: true, defectsTotal: true } })

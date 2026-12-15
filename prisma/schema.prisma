@@ -598,6 +598,8 @@ model Defect {
   ruleSetVersion   Int?
   patterns         String[]        @default([])
   rowKey           String?
+  /// MR §8 (D-132): the tier the rules gave, kept when an analyst decision changed `tier`; null = no decision.
+  rawTier          Tier?
   comments         DefectComment[]
 
   @@index([checkResultId, type])
@@ -759,7 +761,8 @@ model AnalystDecision {
   id           String   @id @default(cuid())
   projectId    String
   project      Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  monitorId    String
+  /// Null for a run without a monitor (pre-monitor runs, or a deleted monitor).
+  monitorId    String?
   runId        String
   defectId     String
   checkName    String
@@ -797,8 +800,17 @@ model RuleSuggestion {
   targetRuleSetIds   String[]
   resolvedReason     String?
   snoozedUntil       DateTime?
+  /// §9.3: largest observed difference rounded up, and the observed differences (numeric patterns only).
+  tolerance          Json?
+  /// §9.4: evidence when dismissed; the group stays muted until its evidence doubles.
+  dismissedEvidence  Int?
+  resolvedById       String?
+  resolvedAt         DateTime?
+  acceptedRuleSetId  String?
+  acceptedVersion    Int?
   createdAt          DateTime         @default(now())
   updatedAt          DateTime         @updatedAt
 
   @@unique([projectId, checkName, column, pattern, proposedTier])
+  @@index([projectId, status])
 }

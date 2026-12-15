@@ -1,4 +1,3 @@
-import { Lightbulb } from 'lucide-react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -7,10 +6,10 @@ import { ProjectTabs, type TabDef } from '@/components/projects/ProjectTabs';
 import { RunsHistory } from '@/components/RunsHistory';
 import { Pager } from '@/components/RunsTable';
 import { Breadcrumbs } from '@/components/shell/Breadcrumbs';
-import { EmptyState } from '@/components/states/EmptyState';
 import { ConnectionsPanel } from '@/components/workspace/ConnectionsPanel';
 import { QuerySetsPanel } from '@/components/workspace/QuerySetsPanel';
 import { RuleSetsPanel } from '@/components/workspace/RuleSetsPanel';
+import { SuggestionsPanel } from '@/components/workspace/SuggestionsPanel';
 import { t } from '@/i18n/en';
 import { guard, pageActor } from '@/lib/auth/page-guard';
 import { can } from '@/lib/authz/can';
@@ -21,6 +20,7 @@ import { getProjectDetail, listRuns, projectOverviewFacts } from '@/lib/repos/pr
 import { listQuerySets } from '@/lib/repos/query-sets';
 import { listRuleSets } from '@/lib/repos/rule-sets';
 import { authorize, projectScope } from '@/lib/repos/scope';
+import { listSuggestions } from '@/lib/repos/suggestions';
 import { pageParam } from '@/lib/validation/project';
 import { WorkspaceHeader } from './WorkspaceHeader';
 
@@ -48,13 +48,15 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
     connections: can(actor, 'connection:readSummary', scope),
     querySets: can(actor, 'querySet:read', scope),
     ruleSets: can(actor, 'ruleSet:read', scope),
+    suggestions: can(actor, 'suggestion:review', scope),
     runs: can(actor, 'report:read', scope),
     members: can(actor, 'member:read', scope),
   };
-  const [connections, querySets, ruleSets, runs, readers, facts] = await Promise.all([
+  const [connections, querySets, ruleSets, suggestions, runs, readers, facts] = await Promise.all([
     may.connections ? listConnections(project.id) : null,
     may.querySets ? listQuerySets(project.id) : null,
     may.ruleSets ? listRuleSets(project.id) : null,
+    may.suggestions ? listSuggestions(project.id) : null,
     may.runs ? listRuns(project.id, pageParam(typeof sp.page === 'string' ? sp.page : null)) : null,
     may.members ? projectReaders(project.id) : null,
     projectOverviewFacts(project.id),
@@ -108,14 +110,13 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
       count: ruleSets.length,
       content: <RuleSetsPanel projectId={project.id} ruleSets={ruleSets} basePath={projectPath} canManage={can(actor, 'ruleSet:create', scope)} />,
     });
+  }
+  if (suggestions) {
     tabs.push({
       value: 'suggestions',
       label: W.tabs.suggestions,
-      content: (
-        <EmptyState Icon={Lightbulb} title={W.suggestions.empty}>
-          {W.suggestions.emptyBody}
-        </EmptyState>
-      ),
+      count: suggestions.open,
+      content: <SuggestionsPanel data={suggestions} basePath={projectPath} timezone={project.timezone} canAccept={can(actor, 'ruleSet:update', scope)} />,
     });
   }
   if (runs) {

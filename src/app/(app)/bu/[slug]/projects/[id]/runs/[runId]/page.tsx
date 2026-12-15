@@ -65,11 +65,6 @@ const PRINT_DEFECTS = 100;
 const CHUNK = 500;
 
 const str = (v: string | string[] | undefined) => (typeof v === 'string' ? v : undefined);
-/**
- * Set tier needs the decisions API (`POST /api/runs/:id/decisions`, SPEC_MONITORS_AND_RULES §8, §13),
- * which lands with MR6; until then the UI stays hidden even for actors with `defect:setTier`.
- */
-const DECISIONS_API_READY = false;
 type MonitorFacts = NonNullable<Awaited<ReturnType<typeof runMonitorFacts>>>;
 
 /**
@@ -277,7 +272,7 @@ export default async function RunReportPage({
                 canComment={can(actor, 'defect:comment', scope)}
                 finished={run.status !== 'RUNNING'}
                 classified={classified}
-                canSetTier={DECISIONS_API_READY && can(actor, 'defect:setTier', scope)}
+                canSetTier={can(actor, 'defect:setTier', scope)}
                 initial={{
                   type: str(sp.type),
                   column: str(sp.column),

@@ -6,7 +6,8 @@ import { createRun } from '@/lib/runs/create-run';
 import { executeRun } from '@/lib/runs/execute-run';
 import { setWorkerRunning } from '@/lib/worker-state';
 import { env } from '@/lib/env';
-import { ENTRA_SYNC_QUEUE, getBoss, MAINTENANCE_QUEUE, RUN_QUEUE, stopBoss } from './boss';
+import { ENTRA_SYNC_QUEUE, getBoss, MAINTENANCE_QUEUE, RUN_QUEUE, stopBoss, SUGGESTION_QUEUE } from './boss';
+import { handleSuggestionJob } from './suggestions';
 import { syncEntraUsers } from './entra-sync';
 import { deleteExpiredRuns, purgeAuditEvents, purgeDeletedRuns, recoverStaleRuns } from './maintenance';
 import { reconcileSchedules } from './schedules';
@@ -96,6 +97,9 @@ export async function startWorker(): Promise<void> {
       },
     );
     await boss.work<unknown>(MAINTENANCE_QUEUE, async () => handleMaintenance());
+    await boss.work<unknown>(SUGGESTION_QUEUE, async (jobs: Job<unknown>[]) => {
+      for (const job of jobs) await handleSuggestionJob(job.data);
+    });
     await boss.work<unknown>(ENTRA_SYNC_QUEUE, async () => {
       await syncEntraUsers();
     });
