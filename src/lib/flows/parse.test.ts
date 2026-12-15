@@ -72,8 +72,8 @@ describe('parseFlow: the example flow (FH §2.1)', () => {
     expect(flow.stages[5]).toMatchObject({ appliesTo: { worked_in_vertrax: true } });
     expect(flow.stages[6]).toMatchObject({ enabled: false });
     expect(flow.endings).toEqual([
-      { name: 'complete', kind: 'complete', whenStageDone: 'completed', check: null, time: null, fromAnyStage: false },
-      { name: 'cancelled', kind: 'cancel', whenStageDone: null, check: 'cancellations', time: 'cancelled_at', fromAnyStage: true },
+      { name: 'complete', kind: 'complete', whenStageDone: 'completed', check: null, time: null, fromAnyStage: false, withinMinutes: null },
+      { name: 'cancelled', kind: 'cancel', whenStageDone: null, check: 'cancellations', time: 'cancelled_at', fromAnyStage: true, withinMinutes: 60 },
     ]);
     expect(flow.corrections).toEqual({ check: 'corrections', time: 'corrected_at', reopensForMinutes: 7 * 24 * 60 });
     expect(flow.healthRules).toHaveLength(9);
@@ -201,6 +201,10 @@ describe('parseFlow: errors (FH §2.6)', () => {
     expect(errors(MIN.replace('when_stage_done: shipped', 'when_stage_done: lost'))).toContain('Ending "done": when_stage_done refers to unknown stage "lost"');
     expect(errors(MIN.replace('  done:\n    when_stage_done: shipped\n', '  done:\n    when_stage_done: shipped\n  gone:\n    time: at\n'))).toContain('Ending "gone" needs when_stage_done, or check and time');
     expect(errors(MIN.replace('  done:\n    when_stage_done: shipped\n', '  done:\n    when_stage_done: shipped\n    check: x\n'))).toContain('Ending "done": use either when_stage_done or check, not both');
+    const cancel = (within: string) => MIN.replace('  done:\n    when_stage_done: shipped\n', `  done:\n    when_stage_done: shipped\n  gone:\n    check: c\n    time: at\n    within: ${within}\n`);
+    expect(ok(parseFlow(cancel('2h'))).flow.endings[1]).toMatchObject({ kind: 'cancel', withinMinutes: 120 });
+    expect(errors(cancel('later'))).toContain('Ending "gone": within must be a duration such as 45m, 2h or 3d');
+    expect(errors(MIN.replace('when_stage_done: shipped', 'when_stage_done: shipped\n    within: 1h'))).toContain('Ending "done": within applies to cancel-type endings; a when_stage_done ending uses its stage\'s within');
   });
 
   it('health rules: unique names, tier or use_rule_set, known stage', () => {

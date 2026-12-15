@@ -9,6 +9,8 @@ import type { FlowContext, FlowDefinition, FlowEnding, FlowIssue, FlowParseResul
 
 const TIERS: Record<string, RuleTier> = { expected: 'EXPECTED', review: 'REVIEW', extreme: 'EXTREME' };
 const SYNC_LAG_MINUTES = 30;
+/** D-138: the other system has this long to show the same cancel-type ending. */
+export const DEFAULT_ENDING_WITHIN = 60;
 const DURATION_HINT = 'must be a duration such as 45m, 2h or 3d';
 
 type LineAt = (path: Path, key?: string) => number | undefined;
@@ -95,13 +97,19 @@ export function validateFlow(doc: FlowDocument, ctx: FlowContext, lineAt: LineAt
   for (const [name, e] of Object.entries(doc.endings)) {
     const at: Path = ['endings', name];
     const label = `Ending ${JSON.stringify(name)}`;
+    let within: number | null = null;
+    if (e.within !== undefined) {
+      within = parseDuration(e.within);
+      if (within === null) error(`${label}: within ${DURATION_HINT}`, [...at, 'within']);
+      if (e.when_stage_done) error(`${label}: within applies to cancel-type endings; a when_stage_done ending uses its stage's within`, [...at, 'within']);
+    }
     if (e.when_stage_done && e.check) error(`${label}: use either when_stage_done or check, not both`, at);
     else if (e.when_stage_done) {
       if (!allIds.has(e.when_stage_done)) error(`${label}: when_stage_done refers to unknown stage ${JSON.stringify(e.when_stage_done)}`, [...at, 'when_stage_done']);
-      endings.push({ name, kind: 'complete', whenStageDone: e.when_stage_done, check: null, time: null, fromAnyStage: e.from_any_stage ?? false });
+      endings.push({ name, kind: 'complete', whenStageDone: e.when_stage_done, check: null, time: null, fromAnyStage: e.from_any_stage ?? false, withinMinutes: null });
     } else if (e.check && e.time) {
       needCheck(e.check, `${label}: check`, [...at, 'check']);
-      endings.push({ name, kind: 'cancel', whenStageDone: null, check: e.check, time: e.time, fromAnyStage: e.from_any_stage ?? false });
+      endings.push({ name, kind: 'cancel', whenStageDone: null, check: e.check, time: e.time, fromAnyStage: e.from_any_stage ?? false, withinMinutes: within ?? DEFAULT_ENDING_WITHIN });
     } else error(`${label} needs when_stage_done, or check and time`, at);
   }
   if (!Object.values(doc.endings).some((e) => e.when_stage_done)) error('endings need at least one when_stage_done ending', ['endings']);

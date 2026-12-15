@@ -29,12 +29,12 @@ Rough total: 8–10 working days with a single Claude Code session, about 5 with
 **Checkpoint:** example flow parses; validation tests green; route authorization test green. ✅ `src/lib/flows/parse.test.ts` (D-137); FH1 adds no routes.
 
 ## FH2 — Flow engine (spec §4), pure, test-first
-- [ ] Key mapping (incl. unmapped rows), stage state per system, overdue/out-of-order/lag at an injected clock time.
-- [ ] `many` stages (lines, totals), `repeatable` stages, `applies_to`, `from_key_map`, disabled stages.
-- [ ] Endings, ending differs, corrections reopen, timeout → Broken.
-- [ ] Health rules (first match) and status precedence; transition generation.
+- [x] Key mapping (incl. unmapped rows), stage state per system, overdue/out-of-order/lag at an injected clock time.
+- [x] `many` stages (lines, totals), `repeatable` stages, `applies_to`, `from_key_map`, disabled stages.
+- [x] Endings, ending differs, corrections reopen, timeout → Broken.
+- [x] Health rules (first match) and status precedence; transition generation.
 
-**Checkpoint:** ≥ 95 % line coverage in `src/lib/flows/`; every scenario in spec §12 has a unit test.
+**Checkpoint:** ≥ 95 % line coverage in `src/lib/flows/`; every scenario in spec §12 has a unit test. ✅ 99 % lines (`engine.test.ts`, `parse.test.ts`; D-138). Business-day due dates are tested with FH5 (§6.1).
 
 ## FH3 — Flow monitor integration (spec §2.3, §3, §4.1)
 - [ ] Monitor wizard accepts a bridge connection and a flow definition; validation that stage checks exist.

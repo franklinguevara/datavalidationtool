@@ -44,6 +44,8 @@ export const endingSchema = z.strictObject({
   check: name.optional(),
   time: name.optional(),
   from_any_stage: z.boolean().optional(),
+  /** Cancel-type endings: how long the other system may take to show the same ending (D-138; default 1h). */
+  within: z.string().optional(),
 });
 
 export const correctionsSchema = z.strictObject({

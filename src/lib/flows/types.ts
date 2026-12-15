@@ -48,6 +48,8 @@ export interface FlowEnding {
   check: string | null;
   time: string | null;
   fromAnyStage: boolean;
+  /** Cancel-type endings: the other system must show the same ending within this many minutes (default 60). */
+  withinMinutes: number | null;
 }
 
 export interface FlowCorrections {
