@@ -99,7 +99,7 @@ table and column names are invented**; they are not the real systems' schemas. A
    ```bash
    docker compose up -d fixture-source-pg fixture-target-pg
    ```
-2. **Check that the flow data are there.** You should get `16`:
+2. **Check that the flow data are there.** You should get `17`:
    ```bash
    docker exec -e PGPASSWORD=src-Reader-pw-7f3a dvt-fixture-source-pg-1 \
      psql -h localhost -U dvt_reader dvt_source -Atc "SELECT count(*) FROM flow_smartdrops.orders"
@@ -118,20 +118,27 @@ table and column names are invented**; they are not the real systems' schemas. A
    ```bash
    npm run dvt:seed-flow-demo
    ```
-   It prints one line per run and ends with `orders: HEALTHY 3, DIVERGED 1, BROKEN 5, COMPLETED 7`. The runs say
+   It prints one line per run and ends with `orders: HEALTHY 4, DIVERGED 1, BROKEN 5, COMPLETED 7`. The runs say
    FAILED because some scenarios are broken on purpose.
 5. **Look at it:** open **Projects → Demo: parallel environment (fuel orders, synthetic)**. It opens on the **Flow board**:
-   - KPIs: Healthy 3, Diverged 1, Broken 3 open. Choose a KPI to filter the list.
+   - KPIs: Healthy 4, Diverged 1, Broken 3 open, Overdue triage 7. Choose a KPI to filter the list.
    - **Stages**: Ascend vs Vertrax per stage. Choose a red (missing) bar to list those orders.
    - **Orders**: set *Show* to *All orders* to see the completed ones too. Open **K5** (totals differ), **K9** (placeholder
      driver, value difference), **K2** (never created in Vertrax) and **K10** (clean, completed in both).
    - **Flows** tab: the flow YAML, its stage diagram and versions.
+   - **Triage** tab: one item per order that went Broken or Diverged, with owner, cause and a one-business-day due
+     date (all overdue: the test clock is in the past). Filter by *region* and assign several at once. **K17** broke
+     at 52 h (no Vertrax order ID yet) and is Healthy at 54 h, so it shows *Ready to resolve*.
+   - **Readiness** tab: the go-live criteria per region (`by: [region]`, 30-day window). Every region fails at first;
+     **Darwin** fails only on overdue review. Open K17, set its triage status to *Resolved* and save: Darwin passes,
+     while the project stays *Not ready*. Export the result as CSV or PDF (audited). Edit the criteria at the bottom.
+   - **Settings → Triage settings**: workdays, holidays and whether Delayed orders also open triage.
 6. **Start over** whenever you like: `npm run dvt:seed-flow-demo -- --fresh` (deletes the demo project, audited, and
    rebuilds it). `-- --all` also runs the last test hour (80 h), where every order ends or times out.
 
 The data sit on a test clock (1–4 Dec 2026), so the monitor is manual. To run it yourself, use **Run now → custom
 window** with the window **ending** at the hour to test, for example `2026-12-02 02:00 UTC` for hour 26. Building the same
-project by hand in the UI, what each order K1–K16 tests, the connection details and how to add scenarios:
+project by hand in the UI, what each order K1–K17 tests, the connection details and how to add scenarios:
 **`fixtures/flows/README.md`**.
 
 Automated checks over the same data: `npx vitest run --project integration test/integration/flows.test.ts` and

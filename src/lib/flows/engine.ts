@@ -73,6 +73,8 @@ export interface PriorInstance {
   closedAt: Date | null;
   reopenedAt: Date | null;
   stages: PriorStage[];
+  /** Signatures (`problemSignature`) of problems accepted in triage: they count as Expected (FH §6.1). */
+  accepted?: readonly string[];
 }
 
 export interface FlowInput {
@@ -98,6 +100,8 @@ export interface Problem {
   tier: 'REVIEW' | 'EXTREME';
   kind: 'progression' | 'value';
   detail: string;
+  /** Accepted in triage: kept for the record, counted as Expected (never set on a timeout). */
+  accepted?: true;
 }
 
 export interface StageEvent {
@@ -502,16 +506,18 @@ export function evaluateFlow(input: FlowInput): FlowOutput {
       problems.push({ stageId: null, system: null, rule: null, facet: 'timeout', tier: 'EXTREME', kind: 'progression', detail: `Still open after ${formatDuration(flow.trackForMinutes)}` });
     }
 
+    // Problems accepted in triage count as Expected (never a timeout).
+    const accepted = new Set(p?.accepted ?? []);
+    if (accepted.size) for (const x of problems) if (x.facet !== 'timeout' && accepted.has(problemSignature(x))) x.accepted = true;
+
     // Status (FH §4.4) and tier.
-    const progression = problems.filter((x) => x.kind === 'progression');
-    const value = problems.filter((x) => x.kind === 'value');
-    let status: FlowStatus;
-    if (timedOut || progression.some((x) => x.tier === 'EXTREME')) status = 'BROKEN';
-    else if (value.length) status = 'DIVERGED';
-    else if (progression.length) status = 'DELAYED';
-    else if (bothEnded) status = ending.source!.kind === 'cancel' ? 'CANCELLED' : 'COMPLETED';
-    else status = 'HEALTHY';
-    const tier: Tier = problems.length ? worstTier(problems.map((x) => x.tier))! : expected || events.some((e) => e.worstValueTier === 'EXPECTED') ? 'EXPECTED' : 'MATCH';
+    const { status, tier } = statusOf({
+      problems,
+      bothEnded,
+      cancelled: ending.source?.kind === 'cancel',
+      expected: expected || events.some((e) => e.worstValueTier === 'EXPECTED'),
+    });
+    const open = problems.filter((x) => !x.accepted);
 
     const closes = bothEnded || timedOut;
     const closedAt = closes ? (p?.closedAt && !reopened ? p.closedAt : now) : null;
@@ -528,9 +534,9 @@ export function evaluateFlow(input: FlowInput): FlowOutput {
             ? 'Completed in both systems'
             : status === 'CANCELLED'
               ? 'Cancelled in both systems'
-              : `Ended in both systems with problems: ${describe(worstFirst(problems)[0]!)}`
-        : problems.length
-          ? describe(worstFirst(problems)[0]!)
+              : `Ended in both systems with problems: ${describe(worstFirst(open)[0]!)}`
+        : open.length
+          ? describe(worstFirst(open)[0]!)
           : p
             ? 'Back on track'
             : 'First seen';
@@ -555,6 +561,32 @@ export function evaluateFlow(input: FlowInput): FlowOutput {
       transition,
     };
   }
+}
+
+/**
+ * Identifies a problem across runs without its values (stage, system at fault, facet, rule), so an
+ * acceptance still holds when, say, the totals change by a few gallons.
+ */
+export function problemSignature(p: Pick<Problem, 'kind' | 'stageId' | 'system' | 'facet' | 'rule'>): string {
+  return `${p.kind}:${p.stageId ?? '*'}:${p.system ?? '*'}:${p.facet}:${p.rule ?? ''}`;
+}
+
+/**
+ * Status and tier from an instance's problems (FH §4.4): a timeout or an Extreme progression problem is Broken,
+ * then value problems Diverged, other progression problems Delayed, else Completed / Cancelled when both systems
+ * ended, else Healthy. Accepted problems count as Expected. Used by the engine and when a triage is accepted.
+ */
+export function statusOf(x: { problems: readonly Problem[]; bothEnded: boolean; cancelled: boolean; expected: boolean }): { status: FlowStatus; tier: Tier } {
+  const open = x.problems.filter((p) => !p.accepted || p.facet === 'timeout');
+  const progression = open.filter((p) => p.kind === 'progression');
+  let status: FlowStatus;
+  if (open.some((p) => p.facet === 'timeout') || progression.some((p) => p.tier === 'EXTREME')) status = 'BROKEN';
+  else if (open.some((p) => p.kind === 'value')) status = 'DIVERGED';
+  else if (progression.length) status = 'DELAYED';
+  else if (x.bothEnded) status = x.cancelled ? 'CANCELLED' : 'COMPLETED';
+  else status = 'HEALTHY';
+  const tier: Tier = open.length ? worstTier(open.map((p) => p.tier))! : x.expected || x.problems.length > 0 ? 'EXPECTED' : 'MATCH';
+  return { status, tier };
 }
 
 /** Extreme before Review, progression before value problems; stable otherwise. */

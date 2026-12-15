@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attributeMatches, evaluateFlow, formatDuration, type FlowInput, type InstanceResult, type KeyMapRow, type PriorInstance, type StageRow } from './engine';
+import { attributeMatches, evaluateFlow, formatDuration, problemSignature, statusOf, type FlowInput, type InstanceResult, type KeyMapRow, type PriorInstance, type Problem, type StageRow } from './engine';
 import { conditionHolds, evaluateHealth, totalsDiffer, worstTier, type StageFacts } from './health';
 import { parseFlow } from './parse';
 import type { FlowDefinition } from './types';
@@ -531,5 +531,56 @@ describe('health helpers', () => {
     expect(formatDuration(45)).toBe('45m');
     expect(formatDuration(24 * 60)).toBe('24h');
     expect(formatDuration(7 * 24 * 60)).toBe('7d');
+  });
+});
+
+describe('problems accepted in triage (FH §6.1)', () => {
+  // K5-like: split deliveries, a line missing in Vertrax: count differs (Review), totals differ (Extreme); ended in both.
+  const splitRows = (): StageRow[] => [
+    ...both('created', 0),
+    ...both('dispatched', 1),
+    row('source', 'delivered', 5, { lineKey: 'T1', totals: { net: '600' } }),
+    row('source', 'delivered', 5.5, { lineKey: 'T2', totals: { net: '400' } }),
+    row('target', 'delivered', 5, { lineKey: 'T1', totals: { net: '600' } }),
+    ...both('completed', 6),
+  ];
+
+  it('signatures name the problem, not its values', () => {
+    const r = run({ now: at(7), rows: splitRows() });
+    expect(r).toMatchObject({ status: 'BROKEN', tier: 'EXTREME', closedAt: at(7) });
+    expect(r.problems.map(problemSignature)).toEqual(['progression:delivered:*:countDiffers:Delivery count differs', 'progression:delivered:*:totalsDiffer:Delivered totals differ']);
+  });
+
+  it('an accepted problem is kept, marked accepted, and counts as Expected for status and tier', () => {
+    const before = run({ now: at(5.2), rows: splitRows().filter((x) => x.stageId !== 'completed') });
+    expect(before.status).toBe('BROKEN');
+    const accepted = before.problems.map(problemSignature);
+    const after = run({ now: at(7), rows: splitRows(), prior: [{ ...priorOf(before), status: 'HEALTHY', tier: 'EXPECTED', accepted }] });
+    expect(after).toMatchObject({ status: 'COMPLETED', tier: 'EXPECTED', closedAt: at(7) });
+    expect(after.problems.every((p) => p.accepted)).toBe(true);
+    expect(ev(after, 'delivered', 'target').problems.every((p) => p.accepted)).toBe(true);
+    expect(after.transition!.reason).toBe('Completed in both systems');
+  });
+
+  it('a new problem is not covered by an earlier acceptance', () => {
+    const r = run({ now: at(7), rows: splitRows(), prior: [{ ...priorOf(run({ now: at(0.2), rows: both('created', 0) })), accepted: ['progression:delivered:*:countDiffers:Delivery count differs'] }] });
+    expect(r).toMatchObject({ status: 'BROKEN', tier: 'EXTREME' });
+    expect(r.problems.find((p) => p.facet === 'countDiffers')!.accepted).toBe(true);
+    expect(r.problems.find((p) => p.facet === 'totalsDiffer')!.accepted).toBeUndefined();
+  });
+
+  it('a timeout is never accepted', () => {
+    const r = run({ now: at(80), keyMap: [km()], rows: both('created', 0), prior: [{ ...priorOf(run({ now: at(0.2), rows: both('created', 0) })), accepted: ['progression:*:*:timeout:'] }] });
+    expect(r).toMatchObject({ status: 'BROKEN', tier: 'EXTREME' });
+    expect(r.problems.find((p) => p.facet === 'timeout')!.accepted).toBeUndefined();
+  });
+
+  it('statusOf: the same precedence the engine uses, from stored facts', () => {
+    const p = (o: Partial<Problem>): Problem => ({ stageId: 's', system: null, rule: 'r', facet: 'missing', tier: 'EXTREME', kind: 'progression', detail: 'd', ...o });
+    expect(statusOf({ problems: [p({ accepted: true })], bothEnded: true, cancelled: false, expected: false })).toEqual({ status: 'COMPLETED', tier: 'EXPECTED' });
+    expect(statusOf({ problems: [p({ accepted: true }), p({ kind: 'value', facet: 'value', tier: 'REVIEW' })], bothEnded: false, cancelled: false, expected: false })).toEqual({ status: 'DIVERGED', tier: 'REVIEW' });
+    expect(statusOf({ problems: [p({ facet: 'timeout', accepted: true })], bothEnded: false, cancelled: false, expected: false })).toEqual({ status: 'BROKEN', tier: 'EXTREME' });
+    expect(statusOf({ problems: [], bothEnded: true, cancelled: true, expected: false })).toEqual({ status: 'CANCELLED', tier: 'MATCH' });
+    expect(statusOf({ problems: [], bothEnded: false, cancelled: false, expected: true })).toEqual({ status: 'HEALTHY', tier: 'EXPECTED' });
   });
 });

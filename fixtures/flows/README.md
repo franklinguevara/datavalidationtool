@@ -33,7 +33,10 @@ monitor at hours 1, 12, 26, 52, 54 and 80 and compares every instance with `expe
 | K14 | Clean: split delivery, matching | Two tickets (500 + 300) in both → Healthy at 26h, Completed at 52h. |
 | K15 | Clean: `worked_in_vertrax = true` | Same as K10 but with the attribute set (for the attribute filter) → Completed at 52h. |
 | K16 | Clean: single delivery | Created 45h → Completed at 52h. |
-| `V-ORPHAN` | Unmapped Vertrax row | A delivery whose VE id has no key map entry: one unmapped row while it is in the look-back window (12h–54h). |
+| K17 | Fixed between runs (triage checkpoint) | Created 40h and dispatched 42h in both, but SmartDrops gets the Vertrax order ID only at 53.5h: "Not created in Vertrax" → Broken (Extreme) at 52h, triage opens; Healthy at 54h (*Ready to resolve*); delivered and completed at 60–61h → Completed at 80h. |
+| `V-ORPHAN` | Unmapped Vertrax row | A delivery whose VE id has no key map entry: one unmapped row while it is in the look-back window (12h–54h). At 52h K17's delivery has no VE id yet either, so that run reports 3 unmapped rows. |
+
+Every order also has a synthetic `region` in `flow_smartdrops.orders` (Alaska, Darwin, Puerto Rico, West Coast), selected by the key map for the Triage filters and per-region readiness (`by: [region]`). The regions are invented test labels.
 
 ## Using these databases
 
@@ -110,7 +113,7 @@ It creates **Demo: parallel environment (fuel orders, synthetic)** in the defaul
 connections above, the query set (`ascend_checks.sql` / `vertrax_checks.sql`), the rule set (`rules.yaml`), the
 `fuel_order` flow (`flow.yaml`) and a manual monitor **Fuel orders (flow)**. Then open the project: the
 **Flow board** shows the KPIs, stage funnel, 30-day trend and the work list; choose an order (K2, K5, K9…) for its
-timeline and history. At 54 h, K2, K3 and K7 are open and Broken, K9 is Diverged, K11–K13 are open and Healthy, and the rest are closed (K10, K14–K16 Completed with matching values).
+timeline and history. At 54 h, K2, K3 and K7 are open and Broken, K9 is Diverged, K11–K13 and K17 are open and Healthy (K17 with its triage item ready to resolve), and the rest are closed (K10, K14–K16 Completed with matching values).
 
 The monitor is manual because the data sit on a fake clock (1–4 Dec 2026): a normal Run now looks back 72 h from
 the real time and finds nothing. To run it by hand at a fake time, use **Run now → custom window** with the

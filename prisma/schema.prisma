@@ -415,6 +415,10 @@ model Project {
   timezone         String            @default("UTC")
   /// FH C1: set at creation; a System Admin can change it.
   type             ProjectType       @default(MIGRATION_VALIDATION)
+  /// FH §6.2 readiness criteria (YAML); null = the default criteria.
+  readinessYaml    String?
+  /// FH §6.1: also open triage for Delayed orders (Review), not only Broken and Diverged.
+  triageDelayed    Boolean           @default(false)
   flowDefinitions  FlowDefinition[]
   flowInstances    FlowInstance[]
   businessCalendar BusinessCalendar?
@@ -964,10 +968,17 @@ model FlowTriage {
   causeCategory    String? // mapping, configuration, integration, reference-data timing, source data, other
   notes            String?
   dueAt            DateTime? // one business day after the problem opened
+  /// When the problem (re)opened, by the engine's clock (FH5): the due date counts from here.
+  openedAt         DateTime     @default(now())
   resolvedAt       DateTime?
   resolvedByUserId String?
+  /// FH §6.1 Accepted: the analyst's reason and the problem signatures accepted (the engine treats them as Expected).
+  acceptedReason   String?
+  acceptedProblems Json?
   createdAt        DateTime     @default(now())
   updatedAt        DateTime     @updatedAt
+
+  @@index([status, dueAt])
 }
 
 /// Per run aggregates for the funnel and trends.

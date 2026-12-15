@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { FlowStatusBadge } from '@/components/flows/FlowStatusBadge';
 import { FlowTimeline } from '@/components/flows/FlowTimeline';
+import { TriageEditor } from '@/components/flows/TriageEditor';
 import { humanMinutes, stageStateMeta } from '@/components/flows/flowMeta';
 import { Breadcrumbs } from '@/components/shell/Breadcrumbs';
 import { TierBadge } from '@/components/status';
@@ -13,6 +14,7 @@ import { formatDateTime } from '@/lib/format';
 import { getFlowInstance } from '@/lib/repos/flow-board';
 import { projectTimezone } from '@/lib/repos/projects';
 import { authorize, flowInstanceScope } from '@/lib/repos/scope';
+import { assignableOwners } from '@/lib/repos/triage';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Order' };
@@ -22,7 +24,7 @@ const O = t.flows.order;
 /**
  * Order page (FH §7): header with both systems' IDs and the status, open problems, the two-lane timeline,
  * the stage detail table, value differences (links to the run report rows), history and the triage panel.
- * `flow:read`, so Report Readers see it read-only; nothing here edits.
+ * `flow:read`, so Report Readers see it read-only; `triage:update` holders edit the triage item (FH §6.1).
  */
 export default async function OrderPage({
   params,
@@ -34,6 +36,8 @@ export default async function OrderPage({
   const [o, tz] = await Promise.all([getFlowInstance(instanceId), projectTimezone(id)]);
   const projectPath = `/bu/${slug}/projects/${id}`;
   const canReport = can(actor, 'report:read', scope);
+  const canTriage = can(actor, 'triage:update', scope);
+  const owners = canTriage && o.triage ? await assignableOwners(scope.buId) : [];
   const sys = o.flow.systems;
   const sysName = (s: string | null) => (s === 'source' ? sys.source : s === 'target' ? sys.target : '');
   const stageLabel = (sid: string | null) =>
@@ -135,17 +139,7 @@ export default async function OrderPage({
           <h2 id="triage-h" className="font-semibold">
             {O.triage}
           </h2>
-          {o.triage ? (
-            <dl className="space-y-2 text-sm">
-              <Fact label={t.flows.board.status}>{O.triageStatus[o.triage.status]}</Fact>
-              <Fact label={O.owner}>{o.triage.owner?.name ?? t.flows.board.unassigned}</Fact>
-              <Fact label={O.cause}>{o.triage.causeCategory ?? '—'}</Fact>
-              <Fact label={O.dueAt}>{time(o.triage.dueAt)}</Fact>
-              {o.triage.notes ? <Fact label={O.notes}>{o.triage.notes}</Fact> : null}
-            </dl>
-          ) : (
-            <p className="text-sm text-muted-foreground">{O.triageNone}</p>
-          )}
+          <TriageEditor instanceId={o.id} triage={o.triage} owners={owners} canEdit={canTriage} timezone={tz} />
         </aside>
       </div>
 

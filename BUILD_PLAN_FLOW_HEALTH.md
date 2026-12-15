@@ -53,10 +53,10 @@ Rough total: 8–10 working days with a single Claude Code session, about 5 with
 **Checkpoint:** manual walkthrough on fixtures; axe clean; Report Reader sees read-only views. ✅ `e2e/flows.spec.ts` (6 tests: project type, flow editor, fake-clock replay, board, order page, Report Reader; axe on every screen) and `test/integration/flows.test.ts` (board, order page, type change) pass; screenshots reviewed (D-140).
 
 ## FH5 — Triage and readiness (spec §6)
-- [ ] Triage records on Broken/Diverged, one-business-day due dates from the business calendar, overdue counts, bulk assign, Accepted → analyst decision (MR §8).
-- [ ] Readiness config, evaluation per region, panel, PDF/CSV export (audited).
+- [x] Triage records on Broken/Diverged, one-business-day due dates from the business calendar, overdue counts, bulk assign, Accepted → analyst decision (MR §8).
+- [x] Readiness config, evaluation per region, panel, PDF/CSV export (audited).
 
-**Checkpoint:** E2E: broken order → triage assigned → fixed → next run Healthy → readiness passes.
+**Checkpoint:** E2E: broken order → triage assigned → fixed → next run Healthy → readiness passes. ✅ `e2e/flows.spec.ts` (K17 breaks at 52h, is assigned and marked Fix in progress, the 54h run shows it Healthy, it is resolved and the Darwin region passes while the project is not ready; axe on Triage, order and Readiness; Report Reader read-only) and `test/integration/flows.test.ts` (due dates, holidays, reopen, accept → decisions, bulk by region, exports; D-141).
 
 ## FH6 — Hardening and docs
 - [ ] Recommended reference-data sync monitor (spec §10) as an example in `examples/` with its rule set.

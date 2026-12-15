@@ -13,7 +13,7 @@ key_map:
   source_id: ascend_order_no
   target_id: ve_order_id
   started_at: created_at
-  attributes: [worked_in_vertrax]
+  attributes: [worked_in_vertrax, region]
 stages:
   - id: order_created
     label: Order created

@@ -167,7 +167,7 @@ describe('fake clock, hour by hour (fixtures/flows/expected.json)', () => {
   it('a monitor that tracks instances cannot be deleted (instances never disappear)', async () => {
     const { deleteMonitor } = await import('@/lib/repos/monitors');
     const scope = { ...(await projectScope(ws.projectId))!, monitorId, monitorName: 'Fuel orders' };
-    await expect(deleteMonitor(scope as never, by())).rejects.toThrow(/tracks 16 flow instances/);
+    await expect(deleteMonitor(scope as never, by())).rejects.toThrow(/tracks 17 flow instances/);
   });
 });
 
@@ -177,9 +177,9 @@ describe('flow board and order page data (FH §7, §9)', () => {
 
   it('KPIs, funnel from the latest run, trend from the run summaries, work list worst first', async () => {
     const b = await getFlowBoard(ws.projectId, q(), now(), 'UTC');
-    expect(b.flow).toMatchObject({ name: 'fuel_order', attributes: ['worked_in_vertrax'] });
+    expect(b.flow).toMatchObject({ name: 'fuel_order', attributes: ['worked_in_vertrax', 'region'] });
     // At 80h everything has ended or timed out, except K12 (clean, delivery not due until 99h).
-    expect(b.kpis).toMatchObject({ open: 1, healthy: 1, broken: 0, completed24h: 2, overdueTriage: 0 }); // K11, K13 completed in the 80h run
+    expect(b.kpis).toMatchObject({ open: 1, healthy: 1, broken: 0, completed24h: 3, overdueTriage: 7 }); // K11, K13, K17 completed in the 80h run; all 7 triage items (K2, K3, K5, K7, K8, K9, K17) are past their one-business-day due date
     // The funnel counts the orders the latest run evaluated: at 80h (the rerun) only K12 is still open.
     const created = b.funnel!.stages.find((s) => s.stageId === 'created_in_vertrax')!;
     expect(created.source).toBeNull();
@@ -190,7 +190,7 @@ describe('flow board and order page data (FH §7, §9)', () => {
     const dec1 = b.trend!.find((d) => d.day === '2026-12-01')!;
     expect(dec1.hasData).toBe(true);
     expect(dec1.counts.BROKEN).toBe(2); // the 12h run: K2 and K7
-    expect(b.list!.total).toBe(16);
+    expect(b.list!.total).toBe(17);
     // Closed newest first; every row carries its first problem from the stored, worst-first problems.
     const k2 = b.list!.rows.find((r) => r.flowKey === 'K2')!;
     expect(k2.firstProblem).toMatchObject({ tier: 'EXTREME' });
@@ -200,7 +200,7 @@ describe('flow board and order page data (FH §7, §9)', () => {
 
   it('filters: status, tier, stage state, rule, search, attributes, dates; open view', async () => {
     const keys = async (over: Record<string, unknown>, at = now()) => (await getFlowBoard(ws.projectId, q(over), at, 'UTC')).list!.rows.map((r) => r.flowKey).sort();
-    expect(await keys({ status: 'COMPLETED' })).toEqual(['K1', 'K10', 'K11', 'K13', 'K14', 'K15', 'K16', 'K4', 'K6']);
+    expect(await keys({ status: 'COMPLETED' })).toEqual(['K1', 'K10', 'K11', 'K13', 'K14', 'K15', 'K16', 'K17', 'K4', 'K6']);
     expect(await keys({ tier: 'EXPECTED' })).toEqual(['K1']);
     expect(await keys({ stage: 'created_in_vertrax', system: 'target', state: 'MISSING' })).toEqual(['K2']);
     expect(await keys({ rule: 'Delivered totals differ' })).toEqual(['K5', 'K8']);
@@ -261,6 +261,154 @@ describe('a failed flow check leaves the instances as they were (D-139)', () => 
       await prisma.querySet.update({ where: { id: qs.id }, data: { sourceFile: qs.sourceFile } });
     }
   }, 120_000);
+});
+
+describe('triage and readiness (FH §6)', () => {
+  const inst = (key: string) => prisma.flowInstance.findFirstOrThrow({ where: { monitorId, flowKey: key }, include: { triage: true } });
+  async function patch(key: string, body: unknown, who = user) {
+    const { PATCH } = await import('@/app/api/flow-instances/[id]/triage/route');
+    const { as } = await import('./personas');
+    const res = await PATCH(new Request('http://dvt.test/api', { method: 'PATCH', headers: as(who, { 'Content-Type': 'application/json' }), body: JSON.stringify(body) }), { params: Promise.resolve({ id: (await inst(key)).id }) });
+    return { status: res.status, body: await res.json() };
+  }
+  let reader = '';
+  beforeAll(async () => {
+    reader = await createUser(`Flows Reader ${tag}`);
+    await prisma.buMembership.create({ data: { buId, userId: reader, role: 'READER' } });
+    await prisma.projectAccess.create({ data: { projectId: ws.projectId, userId: reader } });
+  });
+
+  it('runs open triage for Broken and Diverged orders, due one business day later; healthy orders get none', async () => {
+    const withTriage = (await prisma.flowInstance.findMany({ where: { monitorId, flowName: 'fuel_order', triage: { isNot: null } }, select: { flowKey: true } })).map((i) => i.flowKey).sort();
+    expect(withTriage).toEqual(['K17', 'K2', 'K3', 'K5', 'K7', 'K8', 'K9']);
+    expect((await inst('K2')).triage).toMatchObject({ status: 'OPEN', openedAt: at(1), dueAt: at(25) }); // Tue 01:00 → Wed 01:00
+    expect((await inst('K17')).triage).toMatchObject({ status: 'OPEN', openedAt: at(52), dueAt: at(76) }); // Thu 04:00 → Fri 04:00
+    const k3 = await inst('K3');
+    const opened = await prisma.auditEvent.findFirst({ where: { action: 'flowInstance.statusChanged', targetId: k3.id, details: { path: ['triageOpened'], equals: true } } });
+    expect(opened).not.toBeNull();
+  });
+
+  it('assign, investigate; owners must be able to work triage; Readers cannot edit; all audited', async () => {
+    expect((await patch('K2', { ownerUserId: user })).status).toBe(200);
+    const assigned = await prisma.auditEvent.findFirst({ where: { action: 'triage.assigned', targetId: (await inst('K2')).id } });
+    expect(assigned?.details).toMatchObject({ to: user });
+    const bad = await patch('K2', { ownerUserId: reader });
+    expect(bad).toMatchObject({ status: 400, body: { error: { code: 'OWNER_NOT_ALLOWED' } } });
+    expect((await patch('K2', { status: 'INVESTIGATING', causeCategory: 'integration', notes: 'Checking the SmartDrops feed' })).body).toMatchObject({ status: 'INVESTIGATING', causeCategory: 'integration' });
+    const updated = await prisma.auditEvent.findFirst({ where: { action: 'triage.updated', targetId: (await inst('K2')).id } });
+    expect(updated?.details).toMatchObject({ fromStatus: 'OPEN', toStatus: 'INVESTIGATING', cause: 'integration', notesChanged: true });
+    expect(JSON.stringify(updated?.details)).not.toContain('SmartDrops feed'); // notes stay out of the audit log
+    expect((await patch('K2', { status: 'FIX_IN_PROGRESS' }, reader)).status).toBe(403);
+    expect((await patch('K1', { status: 'INVESTIGATING' })).body.error.code).toBe('NO_TRIAGE');
+  });
+
+  it('resolved only after a run shows the order fixed; closed items stay closed', async () => {
+    expect((await patch('K3', { status: 'RESOLVED' })).body.error.code).toBe('NOT_RESOLVABLE'); // still Broken
+    // K17: Broken at 52h, Healthy at 54h, Completed at 80h.
+    const r = await patch('K17', { status: 'RESOLVED' });
+    expect(r).toMatchObject({ status: 200, body: { status: 'RESOLVED' } });
+    expect((await inst('K17')).triage).toMatchObject({ status: 'RESOLVED', resolvedByUserId: user });
+    expect(await prisma.auditEvent.count({ where: { action: 'triage.resolved', targetId: (await inst('K17')).id } })).toBe(1);
+    expect((await patch('K17', { status: 'OPEN' })).body.error.code).toBe('TRIAGE_CLOSED');
+  });
+
+  it('accepting is an analyst decision: problems Expected, status recomputed with a transition, value differences decided', async () => {
+    expect((await patch('K5', { status: 'ACCEPTED' })).status).toBe(400); // reason required
+    const r = await patch('K5', { status: 'ACCEPTED', reason: 'Split delivery posted late in Vertrax; agreed with operations' });
+    expect(r).toMatchObject({ status: 200, body: { status: 'ACCEPTED', instance: { status: 'COMPLETED', tier: 'EXPECTED' } } });
+    const k5 = await prisma.flowInstance.findFirstOrThrow({ where: { monitorId, flowKey: 'K5' }, include: { triage: true, transitions: { orderBy: { at: 'desc' }, take: 1 } } });
+    expect(k5).toMatchObject({ status: 'COMPLETED', tier: 'EXPECTED' });
+    expect(k5.transitions[0]).toMatchObject({ fromStatus: 'BROKEN', toStatus: 'COMPLETED', runId: null, reason: 'Accepted in triage: Split delivery posted late in Vertrax; agreed with operations' });
+    expect(k5.triage!.acceptedProblems).toEqual(['progression:delivered:*:countDiffers:Delivery count differs', 'progression:delivered:*:totalsDiffer:Delivered totals differ'].sort().reverse());
+    expect((k5.problems as { accepted?: boolean }[]).every((p) => p.accepted)).toBe(true);
+    const audit = await prisma.auditEvent.findFirst({ where: { action: 'triage.accepted', targetId: k5.id } });
+    expect(audit?.details).toMatchObject({ reason: 'Split delivery posted late in Vertrax; agreed with operations', instance: { fromStatus: 'BROKEN', toStatus: 'COMPLETED', problems: 2 } });
+
+    // K9: the placeholder driver (Extreme value difference) becomes an Expected decision; the timeout stays Broken.
+    const k9 = await patch('K9', { status: 'ACCEPTED', reason: 'Placeholder driver known for this test order' });
+    expect(k9.body.instance).toMatchObject({ status: 'BROKEN', tier: 'EXTREME', decisions: 1 });
+    const decision = await prisma.analystDecision.findFirstOrThrow({ where: { projectId: ws.projectId, checkName: 'orders', column: 'driver_id', toTier: 'EXPECTED' } });
+    expect(decision.reason).toBe('Flow triage, order K9: Placeholder driver known for this test order');
+    expect(await prisma.defect.findUniqueOrThrow({ where: { id: decision.defectId } })).toMatchObject({ status: 'ACCEPTED', tier: 'EXPECTED', rawTier: 'EXTREME' });
+    expect(await prisma.auditEvent.count({ where: { action: 'defect.tierSet', details: { path: ['selection', 'flowTriage'], equals: (await inst('K9')).id } } })).toBe(1);
+    const order = await getFlowInstance((await inst('K9')).id);
+    expect(order.differences.find((d) => d.column === 'driver_id')!.tier).toBe('EXPECTED');
+  });
+
+  it('bulk: the open items a filter matches (a region), confirmed count, one audit event', async () => {
+    const { POST } = await import('@/app/api/flow-instances/bulk-triage/route');
+    const { as } = await import('./personas');
+    const post = (body: unknown) => POST(new Request('http://dvt.test/api', { method: 'POST', headers: as(user, { 'Content-Type': 'application/json' }), body: JSON.stringify(body) }));
+    const filter = { view: 'all', attrs: { region: 'Alaska' } };
+    const changed = await post({ projectId: ws.projectId, filter, set: { causeCategory: 'reference-data timing', ownerUserId: user }, expected: 3 });
+    expect(changed.status).toBe(409); // K2 and K7 only
+    const ok = await post({ projectId: ws.projectId, filter, set: { causeCategory: 'reference-data timing', ownerUserId: user }, expected: 2 });
+    expect(await ok.json()).toEqual({ updated: 2 });
+    expect((await inst('K7')).triage).toMatchObject({ ownerUserId: user, causeCategory: 'reference-data timing' });
+    const ev = await prisma.auditEvent.findFirstOrThrow({ where: { action: 'triage.updated', targetId: ws.projectId }, orderBy: { occurredAt: 'desc' } });
+    expect(ev.details).toMatchObject({ bulk: true, count: 2, filter: { view: 'all', attrs: { region: 'Alaska' } } });
+    const board = await getFlowBoard(ws.projectId, boardQuerySchema.parse({ view: 'all', triage: 'unassigned' }), at(80), 'UTC');
+    expect(board.list!.rows.map((r) => r.flowKey).sort()).toEqual(['K3', 'K8']);
+  });
+
+  it('readiness per region from the criteria, at the engine clock; exports are audited', async () => {
+    const { getReadiness, updateReadinessConfig } = await import('@/lib/repos/readiness');
+    const scope = (await projectScope(ws.projectId))!;
+    await expect(updateReadinessConfig(scope, 'readiness:\n  criteria: []\n', by())).rejects.toThrow(/criteria needs at least one item/);
+    await updateReadinessConfig(scope, 'readiness:\n  window_days: 30\n  criteria:\n    - broken_open: 0\n    - extreme_open: 0\n    - review_overdue: 0\n    - completed_rate_pct: { gte: 98 }\n  by: [region]\n', by());
+    expect(await prisma.auditEvent.count({ where: { action: 'readiness.configUpdated', targetId: ws.projectId } })).toBe(1);
+    const v = await getReadiness(ws.projectId, undefined, at(80), 'UTC');
+    const g = (label: string) => v.result!.groups.find((x) => x.label === label)!;
+    expect(v.result!.groups.map((x) => x.label)).toEqual(['All orders', 'Alaska', 'Darwin', 'Puerto Rico', 'West Coast']);
+    expect(g('Darwin')).toMatchObject({ orders: 4, pass: true }); // K10, K14, K16 completed; K17 fixed and resolved
+    expect(g('Alaska').pass).toBe(false);
+    expect(g('Alaska').criteria.find((c) => c.id === 'review_overdue')).toMatchObject({ value: 2, blocking: [{ flowKey: 'K2' }, { flowKey: 'K7' }] });
+    expect(g('West Coast').criteria.find((c) => c.id === 'completed_rate_pct')).toMatchObject({ value: 80, pass: false, blocking: [{ flowKey: 'K8' }] }); // K4, K5 (accepted), K11, K15 of 5 ended (K8 Broken)
+    expect(v.result!.pass).toBe(false);
+
+    const { as } = await import('./personas');
+    const csv = await (await import('@/app/api/projects/[id]/readiness/export.csv/route')).GET(new Request('http://dvt.test/api', { headers: as(reader) }), { params: Promise.resolve({ id: ws.projectId }) });
+    expect(csv.status).toBe(200);
+    const text = await csv.text();
+    expect(text.split('\r\n')[0]).toBe('project,flow,generated_at,window_days,group,orders,criterion,criterion_label,value,limit,result,blocking_count,blocking_orders');
+    expect(text).toContain(',Darwin,4,broken_open,Open Broken orders,0,0,pass,0,');
+    const pdf = await (await import('@/app/api/projects/[id]/readiness/export.pdf/route')).GET(new Request('http://dvt.test/api', { headers: as(user) }), { params: Promise.resolve({ id: ws.projectId }) });
+    expect(pdf.headers.get('content-type')).toBe('application/pdf');
+    expect(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString()).toBe('%PDF-');
+    const exports = await prisma.auditEvent.findMany({ where: { action: 'readiness.exported', targetId: ws.projectId }, orderBy: { occurredAt: 'asc' } });
+    expect(exports.map((e) => (e.details as { format: string }).format)).toEqual(['csv', 'pdf']);
+  });
+
+  it('a business calendar sets later due dates; a resolved item reopens when the order breaks again', async () => {
+    const { updateBusinessCalendar } = await import('@/lib/repos/readiness');
+    await updateBusinessCalendar((await projectScope(ws.projectId))!, { workdays: [1, 2, 3, 4, 5], holidays: ['2026-12-09'], timezone: 'UTC' }, by());
+    expect(await prisma.auditEvent.count({ where: { action: 'businessCalendar.updated', targetId: ws.projectId } })).toBe(1);
+
+    const r = parseFlow(readFixture('fixtures/flows/flow.yaml').replace('flow: fuel_order', 'flow: reopen'));
+    if (!r.ok) throw new Error('flow');
+    const flow = r.flow;
+    const H = (h: number) => at(170 + h); // Tue 2026-12-08 02:00 + h
+    const evaluate = async (h: number, keyMap: KeyMapRow[], rows: StageRow[]) => {
+      const run = await prisma.run.create({ data: { projectId: ws.projectId, monitorId, trigger: 'MANUAL', status: 'RUNNING', rawStatus: 'RUNNING', startedAt: H(h), snapshot: {} } });
+      const prior = await loadPriorInstances(monitorId, flow, H(h));
+      await persistFlowEvaluation({ runId: run.id, projectId: ws.projectId, monitorId, buId, label: 'reopen', flow, flowVersion: 1, now: H(h), output: evaluateFlow({ flow, now: H(h), keyMap, rows, prior }), prior });
+      return prisma.flowInstance.findFirstOrThrow({ where: { monitorId, flowName: 'reopen' }, include: { triage: true } });
+    };
+    const km = (targetId: string | null): KeyMapRow[] => [{ key: 'R1', sourceId: 'AR1', targetId, startedAt: H(0), attributes: { region: 'Darwin' } }];
+    const created: StageRow[] = [
+      { system: 'source', stageId: 'order_created', id: 'AR1', time: H(0) },
+      { system: 'target', stageId: 'order_created', id: 'VR1', time: H(0) },
+    ];
+    const broken = await evaluate(1, km(null), created.slice(0, 1)); // not created in Vertrax
+    expect(broken.status).toBe('BROKEN');
+    expect(broken.triage).toMatchObject({ status: 'OPEN', dueAt: H(1 + 48) }); // Tue → Wed 9 Dec is a holiday → Thu
+    await prisma.flowTriage.update({ where: { instanceId: broken.id }, data: { status: 'RESOLVED', resolvedAt: H(2) } });
+    const healthy = await evaluate(2, km('VR1'), created);
+    expect(healthy).toMatchObject({ status: 'HEALTHY', triage: { status: 'RESOLVED' } });
+    const dispatched: StageRow[] = [...created, { system: 'source', stageId: 'dispatch_assigned', id: 'AR1', time: H(3) }];
+    const again = await evaluate(30, km('VR1'), dispatched); // dispatch missing in Vertrax after 24h
+    expect(again).toMatchObject({ status: 'BROKEN', triage: { status: 'OPEN', openedAt: H(30), resolvedAt: null } });
+  });
 });
 
 describe('volume (FH §11: ~3,000 open orders)', () => {

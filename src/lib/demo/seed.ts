@@ -353,6 +353,16 @@ export const FLOW_DEMO_HOURS = [1, 12, 26, 52, 54, 80] as const;
  * connections, the flow query set, the rule set, the `fuel_order` flow and a manual flow monitor. Re-running
  * refreshes it. Returns the project and monitor IDs; `replayFlowDemo` (scripts) runs the fake-clock hours.
  */
+export const FLOW_DEMO_READINESS = `readiness:
+  window_days: 30
+  criteria:
+    - broken_open: 0
+    - extreme_open: 0
+    - review_overdue: 0
+    - completed_rate_pct: { gte: 98 }
+  by: [region]
+`;
+
 export async function seedFlowDemo(): Promise<{ projectId: string; monitorId: string }> {
   const project = await prisma.project.upsert({
     where: { buId_name: { buId: DEFAULT_BU_ID, name: FLOW_DEMO } },
@@ -362,6 +372,8 @@ export async function seedFlowDemo(): Promise<{ projectId: string; monitorId: st
       type: 'PARALLEL_ENVIRONMENT',
       description: 'Synthetic fixtures shaped like Ascend, the Vertrax parallel tenant and SmartDrops (fixtures/flows/README.md). Not real column names.',
       timezone: 'UTC',
+      // FH5: readiness per synthetic region; a 30-day window so the test-clock orders (1–4 Dec 2026) still count.
+      readinessYaml: FLOW_DEMO_READINESS,
     },
     update: { type: 'PARALLEL_ENVIRONMENT' },
     select: { id: true },

@@ -37,7 +37,7 @@ export function usesWindow(sql: string): boolean {
 // ---------------------------------------------------------------------------------------------
 // Wall-clock helpers
 
-interface Wall {
+export interface Wall {
   y: number;
   mo: number;
   d: number;
@@ -100,7 +100,12 @@ function offsetAt(t: number, tz: string): number {
 
 /** The instant of local midnight starting calendar day y-mo-d in `tz`. */
 export function zonedMidnight(y: number, mo: number, d: number, tz: string): Date {
-  const guess = Date.UTC(y, mo - 1, d);
+  return zonedTime({ y, mo, d, h: 0, mi: 0, s: 0 }, tz);
+}
+
+/** The instant of wall-clock time `w` in `tz` (a time skipped by a DST change lands an hour later). */
+export function zonedTime(w: Wall, tz: string): Date {
+  const guess = Date.UTC(w.y, w.mo - 1, w.d, w.h, w.mi, w.s);
   const first = guess - offsetAt(guess, tz);
   return new Date(guess - offsetAt(first, tz));
 }

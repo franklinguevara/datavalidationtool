@@ -4,7 +4,7 @@
 -- @description: Key map (SPEC_FLOW_HEALTH §2.3). Runs on the bridge connection; this's SQL is the one used.
 SELECT smartdrops_order_id AS flow_key, ascend_order_no,
        CASE WHEN ve_assigned_at < {{window_end}} THEN ve_order_id END AS ve_order_id,
-       created_at, worked_in_vertrax
+       created_at, worked_in_vertrax, region
 FROM flow_smartdrops.orders
 WHERE created_at >= {{window_start}} AND created_at < {{window_end}};
 

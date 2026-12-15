@@ -27,15 +27,22 @@ INSERT INTO flow_ascend.completions VALUES
 INSERT INTO flow_ascend.cancellations VALUES ('A7', flow_h(5));
 
 CREATE SCHEMA flow_smartdrops;
-CREATE TABLE flow_smartdrops.orders (smartdrops_order_id text PRIMARY KEY, ascend_order_no text, ve_order_id text, ve_assigned_at timestamp, created_at timestamp, worked_in_vertrax boolean);
+CREATE TABLE flow_smartdrops.orders (smartdrops_order_id text PRIMARY KEY, ascend_order_no text, ve_order_id text, ve_assigned_at timestamp, created_at timestamp, worked_in_vertrax boolean, region text);
 CREATE TABLE flow_smartdrops.id_translation (map_name text, ascend_value text, ve_value text);
 INSERT INTO flow_smartdrops.orders VALUES
-  ('K1', 'A1', 'V1', flow_h(10/60.0), flow_h(0), false), ('K2', 'A2', NULL, NULL, flow_h(0), false),
-  ('K3', 'A3', 'V3', flow_h(1 + 5/60.0), flow_h(1), false), ('K4', 'A4', 'V4', flow_h(2 + 5/60.0), flow_h(2), false),
-  ('K5', 'A5', 'V5', flow_h(2 + 5/60.0), flow_h(2), false), ('K6', 'A6', 'V6', flow_h(2 + 5/60.0), flow_h(2), false),
-  ('K7', 'A7', 'V7', flow_h(2 + 5/60.0), flow_h(2), false), ('K8', 'A8', 'V8', flow_h(3 + 5/60.0), flow_h(3), false),
-  ('K9', 'A9', 'V9', flow_h(4 + 5/60.0), flow_h(4), false);
+  ('K1', 'A1', 'V1', flow_h(10/60.0), flow_h(0), false, 'Alaska'), ('K2', 'A2', NULL, NULL, flow_h(0), false, 'Alaska'),
+  ('K3', 'A3', 'V3', flow_h(1 + 5/60.0), flow_h(1), false, 'Puerto Rico'), ('K4', 'A4', 'V4', flow_h(2 + 5/60.0), flow_h(2), false, 'West Coast'),
+  ('K5', 'A5', 'V5', flow_h(2 + 5/60.0), flow_h(2), false, 'West Coast'), ('K6', 'A6', 'V6', flow_h(2 + 5/60.0), flow_h(2), false, 'Puerto Rico'),
+  ('K7', 'A7', 'V7', flow_h(2 + 5/60.0), flow_h(2), false, 'Alaska'), ('K8', 'A8', 'V8', flow_h(3 + 5/60.0), flow_h(3), false, 'West Coast'),
+  ('K9', 'A9', 'V9', flow_h(4 + 5/60.0), flow_h(4), false, 'Puerto Rico');
 INSERT INTO flow_smartdrops.id_translation VALUES ('driver', 'DRV-7', 'D0007');
+
+-- K17 (fixed after triage): SmartDrops records the Vertrax order ID only at 53.5h → Broken at 52h, Healthy at 54h.
+INSERT INTO flow_ascend.orders VALUES ('A17', flow_h(40), 'C17', 'DRV-17');
+INSERT INTO flow_ascend.dispatch_assignments VALUES ('A17', flow_h(42));
+INSERT INTO flow_ascend.deliveries VALUES ('A17', 'T171', flow_h(60), 800);
+INSERT INTO flow_ascend.completions VALUES ('A17', flow_h(61));
+INSERT INTO flow_smartdrops.orders VALUES ('K17', 'A17', 'V17', flow_h(53.5), flow_h(40), false, 'Darwin');
 
 -- Clean orders (K10–K16): both systems agree on every value and every stage is on time (fixtures/flows/README.md).
 INSERT INTO flow_ascend.orders VALUES
@@ -50,10 +57,10 @@ INSERT INTO flow_ascend.deliveries VALUES
 INSERT INTO flow_ascend.completions VALUES
   ('A10', flow_h(41)), ('A11', flow_h(54.8)), ('A13', flow_h(76)), ('A14', flow_h(32)), ('A15', flow_h(40)), ('A16', flow_h(51));
 INSERT INTO flow_smartdrops.orders VALUES
-  ('K10', 'A10', 'V10', flow_h(30 + 5/60.0), flow_h(30), false), ('K11', 'A11', 'V11', flow_h(40 + 5/60.0), flow_h(40), false),
-  ('K12', 'A12', 'V12', flow_h(50 + 5/60.0), flow_h(50), false), ('K13', 'A13', 'V13', flow_h(53 + 5/60.0), flow_h(53), false),
-  ('K14', 'A14', 'V14', flow_h(20 + 5/60.0), flow_h(20), false), ('K15', 'A15', 'V15', flow_h(25 + 5/60.0), flow_h(25), true),
-  ('K16', 'A16', 'V16', flow_h(45 + 5/60.0), flow_h(45), false);
+  ('K10', 'A10', 'V10', flow_h(30 + 5/60.0), flow_h(30), false, 'Darwin'), ('K11', 'A11', 'V11', flow_h(40 + 5/60.0), flow_h(40), false, 'West Coast'),
+  ('K12', 'A12', 'V12', flow_h(50 + 5/60.0), flow_h(50), false, 'Alaska'), ('K13', 'A13', 'V13', flow_h(53 + 5/60.0), flow_h(53), false, 'Puerto Rico'),
+  ('K14', 'A14', 'V14', flow_h(20 + 5/60.0), flow_h(20), false, 'Darwin'), ('K15', 'A15', 'V15', flow_h(25 + 5/60.0), flow_h(25), true, 'West Coast'),
+  ('K16', 'A16', 'V16', flow_h(45 + 5/60.0), flow_h(45), false, 'Darwin');
 
 GRANT USAGE ON SCHEMA flow_ascend, flow_smartdrops TO dvt_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA flow_ascend, flow_smartdrops TO dvt_reader;

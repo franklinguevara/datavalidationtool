@@ -41,6 +41,8 @@ export const FLOW_AUDIT_ACTIONS = [
   'triage.resolved',
   'triage.accepted',
   'readiness.exported',
+  'readiness.configUpdated', // D-141: criteria YAML changed (flow:edit)
+  'businessCalendar.updated', // D-141: workdays, holidays, zone, Delayed triage switch
   'projectType.changed',
 ] as const;
 

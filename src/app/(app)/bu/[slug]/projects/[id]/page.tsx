@@ -1,9 +1,12 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { BusinessCalendarSetting } from '@/components/flows/BusinessCalendarSetting';
 import { FlowBoard } from '@/components/flows/FlowBoard';
 import { FlowsPanel } from '@/components/flows/FlowsPanel';
 import { ProjectTypeSetting } from '@/components/flows/ProjectTypeSetting';
+import { ReadinessPanel } from '@/components/flows/ReadinessPanel';
+import { TriagePanel } from '@/components/flows/TriagePanel';
 import { MonitorsBoard } from '@/components/monitors/MonitorsBoard';
 import { ProjectTabs, type TabDef } from '@/components/projects/ProjectTabs';
 import { RunsHistory } from '@/components/RunsHistory';
@@ -19,6 +22,8 @@ import { can } from '@/lib/authz/can';
 import { env } from '@/lib/env';
 import { listConnections } from '@/lib/repos/connections';
 import { listFlowsForPanel } from '@/lib/repos/flows';
+import { getBusinessCalendar } from '@/lib/repos/readiness';
+import { assignableOwners, openTriageCount } from '@/lib/repos/triage';
 import { projectReaders } from '@/lib/repos/members';
 import { getProjectDetail, listRuns, projectOverviewFacts } from '@/lib/repos/projects';
 import { listQuerySets } from '@/lib/repos/query-sets';
@@ -58,7 +63,7 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
     // FH §7: parallel environment projects add the flow board (default tab) and flows.
     flows: project.type === 'PARALLEL_ENVIRONMENT' && can(actor, 'flow:read', scope),
   };
-  const [connections, querySets, ruleSets, suggestions, runs, readers, facts, flows] = await Promise.all([
+  const [connections, querySets, ruleSets, suggestions, runs, readers, facts, flows, triageOpen, owners, calendar] = await Promise.all([
     may.connections ? listConnections(project.id) : null,
     may.querySets ? listQuerySets(project.id) : null,
     may.ruleSets ? listRuleSets(project.id) : null,
@@ -67,6 +72,9 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
     may.members ? projectReaders(project.id) : null,
     projectOverviewFacts(project.id),
     may.flows ? listFlowsForPanel(project.id) : null,
+    may.flows ? openTriageCount(project.id) : 0,
+    may.flows && can(actor, 'triage:update', scope) ? assignableOwners(scope.buId) : [],
+    may.flows && may.members ? getBusinessCalendar(project.id) : null,
   ]);
 
   const tabs: TabDef[] = [];
@@ -129,6 +137,28 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
       content: <FlowsPanel projectId={project.id} flows={flows} basePath={projectPath} canManage={can(actor, 'flow:edit', scope)} />,
     });
   }
+  if (flows) {
+    tabs.push({
+      value: 'triage',
+      label: W.tabs.triage,
+      count: triageOpen,
+      content: (
+        <TriagePanel
+          projectId={project.id}
+          projectPath={projectPath}
+          timezone={project.timezone}
+          canEdit={can(actor, 'triage:update', scope)}
+          owners={owners.map((o) => ({ id: o.id, name: o.name }))}
+          currentUserId={actor.user?.id ?? null}
+        />
+      ),
+    });
+    tabs.push({
+      value: 'readiness',
+      label: W.tabs.readiness,
+      content: <ReadinessPanel projectId={project.id} projectPath={projectPath} timezone={project.timezone} canEdit={can(actor, 'flow:edit', scope)} canExport={can(actor, 'readiness:export', scope)} />,
+    });
+  }
   if (suggestions) {
     tabs.push({
       value: 'suggestions',
@@ -158,6 +188,7 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
       content: (
         <>
         <ProjectTypeSetting projectId={project.id} type={project.type} canChange={can(actor, 'project:changeType', scope)} />
+        {calendar ? <BusinessCalendarSetting projectId={project.id} calendar={calendar} canEdit={can(actor, 'flow:edit', scope)} /> : null}
         <section aria-labelledby="readers-heading" className="max-w-2xl space-y-2 rounded-md border bg-surface p-4">
           <div className="flex items-baseline justify-between gap-2">
             <h2 id="readers-heading" className="font-semibold">

@@ -35,6 +35,13 @@ let reader = '';
 let projectId = '';
 let flowId = '';
 let base = '';
+let monitorId = '';
+
+async function runAt(request: Parameters<typeof call>[0], h: number) {
+  const r = await call<{ runId: string }>(request, owner, 'POST', `/api/monitors/${monitorId}/runs`, { window: { start: at(h - 1), end: at(h) } });
+  const done = await waitForRun(request, owner, projectId, r.runId);
+  expect(done.status, `run at ${h}h`).not.toBe('ERROR');
+}
 
 async function axe(page: Page, label: string) {
   const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
@@ -124,11 +131,62 @@ test('a flow monitor replays the fixtures on a fake clock', async ({ request }) 
     flowDefinitionId: flowId,
     timezone: 'UTC',
   });
-  for (const h of [1, 12, 26, 52, 54]) {
-    const r = await call<{ runId: string }>(request, owner, 'POST', `/api/monitors/${m.id}/runs`, { window: { start: at(h - 1), end: at(h) } });
-    const done = await waitForRun(request, owner, projectId, r.runId);
-    expect(done.status, `run at ${h}h`).not.toBe('ERROR');
-  }
+  monitorId = m.id;
+  for (const h of [1, 12, 26, 52]) await runAt(request, h);
+});
+
+test('FH5: a broken order gets triage, is assigned, the next run shows it fixed, it is resolved and its region is ready', async ({ browser, request }, info) => {
+  const page = await (await actAs(browser, owner)).newPage();
+  // Triage tab: K17 broke at 52h (SmartDrops had no Vertrax order ID yet); its item is open.
+  await page.goto(`${base}?tab=triage`, { waitUntil: 'networkidle' });
+  const k17 = page.getByRole('row').filter({ hasText: 'K17' });
+  await expect(k17).toContainText('Broken');
+  await expect(k17).toContainText('Open');
+  await expect(page.getByRole('heading', { name: 'Change every open item in this list' })).toBeVisible();
+  await axe(page, 'triage tab');
+  await page.screenshot({ path: info.outputPath('flow-triage.png'), fullPage: true });
+
+  // Assign it and mark the fix in progress on the order page.
+  await page.getByRole('link', { name: 'Open order K17' }).click();
+  await page.waitForURL(/\/orders\//);
+  const triage = page.getByRole('complementary', { name: 'Triage' });
+  await triage.getByLabel('Owner').selectOption({ label: 'Olivia Owner' });
+  await triage.getByLabel('Status').selectOption('FIX_IN_PROGRESS');
+  await triage.getByLabel('Cause').selectOption('integration');
+  await triage.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByText('Triage saved')).toBeVisible();
+  await expect(triage.getByLabel('Status')).toHaveValue('FIX_IN_PROGRESS');
+  await expect(triage.getByRole('option', { name: 'Resolved' })).toBeDisabled(); // no run has shown it fixed yet
+  await axe(page, 'order page triage editor');
+
+  // The next run (54h) sees the Vertrax order ID: K17 is Healthy, so the item can be resolved.
+  await runAt(request, 54);
+  await page.reload({ waitUntil: 'networkidle' });
+  await expect(page.getByRole('main').getByText('Healthy', { exact: true }).first()).toBeVisible();
+  await triage.getByLabel('Status').selectOption('RESOLVED');
+  await triage.getByRole('button', { name: 'Save' }).click();
+  await expect(triage.getByText(/^Resolved by Olivia Owner on /)).toBeVisible();
+  await page.screenshot({ path: info.outputPath('flow-order-resolved.png'), fullPage: true });
+
+  // Readiness per region: Darwin (K10, K14, K16 completed; K17 fixed and resolved) passes; the project is not ready yet.
+  await call(request, owner, 'PUT', `/api/projects/${projectId}/readiness`, {
+    yaml: 'readiness:\n  window_days: 30\n  criteria:\n    - broken_open: 0\n    - extreme_open: 0\n    - review_overdue: 0\n    - completed_rate_pct: { gte: 98 }\n  by: [region]\n',
+  });
+  await page.goto(`${base}?tab=readiness`, { waitUntil: 'networkidle' });
+  await expect(page.getByRole('status').filter({ hasText: 'Not ready' })).toBeVisible();
+  const darwin = page.getByRole('region', { name: /^Darwin/ }).first(); // the group card (its table scroller shares the name)
+  await expect(darwin.getByText('Pass').first()).toBeVisible(); // the group result
+  await expect(darwin.getByText('Fail', { exact: true })).toHaveCount(0); // and every criterion
+  const all = page.getByRole('region', { name: /^All orders/ }).first();
+  await expect(all.getByText('Fail', { exact: true }).first()).toBeVisible(); // K2 is still broken elsewhere
+  await axe(page, 'readiness tab');
+  await page.screenshot({ path: info.outputPath('flow-readiness.png'), fullPage: true });
+  const href = await page.getByRole('link', { name: 'Export PDF' }).getAttribute('href');
+  const pdf = await page.request.get(href!);
+  expect(pdf.status(), await pdf.text().catch(() => '')).toBe(200);
+  expect(pdf.headers()['content-type']).toBe('application/pdf');
+  expect(pdf.headers()['content-disposition']).toMatch(/filename="dvt-readiness-fuel_order-.*\.pdf"/);
+  expect((await pdf.body()).subarray(0, 5).toString('latin1')).toBe('%PDF-');
 });
 
 test('the board shows KPIs, the funnel, the trend and the work list; a funnel bar and search filter it', async ({ browser }, info) => {
@@ -137,7 +195,7 @@ test('the board shows KPIs, the funnel, the trend and the work list; a funnel ba
   const kpis = page.getByRole('region', { name: 'Flow health' });
   await expect(kpis.getByRole('button', { name: /Broken\s*3/ })).toBeVisible();
   await expect(kpis.getByRole('button', { name: /Diverged\s*1/ })).toBeVisible();
-  await expect(kpis.getByRole('button', { name: /Healthy\s*3/ })).toBeVisible(); // K11–K13: clean and on time
+  await expect(kpis.getByRole('button', { name: /Healthy\s*4/ })).toBeVisible(); // K11–K13 clean and on time; K17 fixed
   // Broken first, then Diverged; K2 (not created in Vertrax) is on the list with its first problem.
   const rows = page.getByRole('row');
   await expect(rows.filter({ hasText: 'K2' })).toContainText('Not created in Vertrax');
@@ -211,4 +269,16 @@ test('a Report Reader sees the board, order pages and flows read-only', async ({
   await expect(page.getByText('You can view this flow. Maintainers and above can change it.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Save new version' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Delete' })).toHaveCount(0);
+
+  // Triage and readiness: visible, nothing to change; exports allowed (assigned project).
+  await page.goto(`${base}?tab=triage`, { waitUntil: 'networkidle' });
+  await expect(page.getByRole('link', { name: 'Open order K2' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Change every open item in this list' })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Open order K2' }).click();
+  await page.waitForURL(/\/orders\//);
+  await expect(page.getByText('Read-only: you can view triage but not change it.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Accept the problems' })).toHaveCount(0);
+  await page.goto(`${base}?tab=readiness`, { waitUntil: 'networkidle' });
+  await expect(page.getByRole('link', { name: 'Export CSV' })).toBeVisible();
+  await expect(page.getByText('Only people who can edit flows change the criteria.')).toBeAttached();
 });

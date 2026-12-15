@@ -12,25 +12,26 @@
       "K5": "BROKEN/EXTREME/closed", "K6": "HEALTHY/MATCH/open", "K7": "BROKEN/EXTREME/open", "K8": "COMPLETED/MATCH/closed",
       "K9": "DIVERGED/EXTREME/open",
       "K14": "HEALTHY/MATCH/open", "K15": "HEALTHY/MATCH/open" } },
-    { "hour": 52, "unmapped": 1, "instances": {
+    { "hour": 52, "unmapped": 3, "instances": {
       "K1": "COMPLETED/EXPECTED/closed", "K2": "BROKEN/EXTREME/open", "K3": "BROKEN/EXTREME/open", "K4": "COMPLETED/MATCH/closed",
       "K5": "BROKEN/EXTREME/closed", "K6": "HEALTHY/MATCH/open", "K7": "BROKEN/EXTREME/open", "K8": "BROKEN/EXTREME/closed",
       "K9": "DIVERGED/EXTREME/open",
-      "K10": "COMPLETED/MATCH/closed", "K11": "HEALTHY/MATCH/open", "K12": "HEALTHY/MATCH/open", "K14": "COMPLETED/MATCH/closed", "K15": "COMPLETED/MATCH/closed", "K16": "COMPLETED/MATCH/closed" } },
+      "K10": "COMPLETED/MATCH/closed", "K11": "HEALTHY/MATCH/open", "K12": "HEALTHY/MATCH/open", "K14": "COMPLETED/MATCH/closed", "K15": "COMPLETED/MATCH/closed", "K16": "COMPLETED/MATCH/closed", "K17": "BROKEN/EXTREME/open" } },
     { "hour": 54, "unmapped": 1, "instances": {
       "K1": "COMPLETED/EXPECTED/closed", "K2": "BROKEN/EXTREME/open", "K3": "BROKEN/EXTREME/open", "K4": "COMPLETED/MATCH/closed",
       "K5": "BROKEN/EXTREME/closed", "K6": "COMPLETED/MATCH/closed", "K7": "BROKEN/EXTREME/open", "K8": "BROKEN/EXTREME/closed",
       "K9": "DIVERGED/EXTREME/open",
-      "K10": "COMPLETED/MATCH/closed", "K11": "HEALTHY/MATCH/open", "K12": "HEALTHY/MATCH/open", "K13": "HEALTHY/MATCH/open", "K14": "COMPLETED/MATCH/closed", "K15": "COMPLETED/MATCH/closed", "K16": "COMPLETED/MATCH/closed" } },
+      "K10": "COMPLETED/MATCH/closed", "K11": "HEALTHY/MATCH/open", "K12": "HEALTHY/MATCH/open", "K13": "HEALTHY/MATCH/open", "K14": "COMPLETED/MATCH/closed", "K15": "COMPLETED/MATCH/closed", "K16": "COMPLETED/MATCH/closed", "K17": "HEALTHY/MATCH/open" } },
     { "hour": 80, "unmapped": 0, "instances": {
       "K1": "COMPLETED/EXPECTED/closed", "K2": "BROKEN/EXTREME/closed", "K3": "BROKEN/EXTREME/closed", "K4": "COMPLETED/MATCH/closed",
       "K5": "BROKEN/EXTREME/closed", "K6": "COMPLETED/MATCH/closed", "K7": "BROKEN/EXTREME/closed", "K8": "BROKEN/EXTREME/closed",
       "K9": "BROKEN/EXTREME/closed",
-      "K10": "COMPLETED/MATCH/closed", "K11": "COMPLETED/MATCH/closed", "K12": "HEALTHY/MATCH/open", "K13": "COMPLETED/MATCH/closed", "K14": "COMPLETED/MATCH/closed", "K15": "COMPLETED/MATCH/closed", "K16": "COMPLETED/MATCH/closed" } }
+      "K10": "COMPLETED/MATCH/closed", "K11": "COMPLETED/MATCH/closed", "K12": "HEALTHY/MATCH/open", "K13": "COMPLETED/MATCH/closed", "K14": "COMPLETED/MATCH/closed", "K15": "COMPLETED/MATCH/closed", "K16": "COMPLETED/MATCH/closed", "K17": "COMPLETED/MATCH/closed" } }
   ],
   "transitions": {
     "K2": ["First seen → BROKEN: Not created in Vertrax (Missing in Vertrax)", "BROKEN → BROKEN: Timed out: still open after 3d"],
     "K5": ["First seen → HEALTHY: First seen", "HEALTHY → BROKEN: Ended in both systems with problems: Delivered totals differ (Totals differ: net_gallons 1000 vs 600)"],
+    "K17": ["First seen → BROKEN: Not created in Vertrax (Missing in Vertrax)", "BROKEN → HEALTHY: Back on track", "HEALTHY → COMPLETED: Completed in both systems"],
     "K8": ["First seen → COMPLETED: Completed in both systems", "COMPLETED → BROKEN: Reopened by a correction; ended in both systems with problems: Delivered totals differ (Totals differ: net_gallons 800 vs 750)"]
   }
 }

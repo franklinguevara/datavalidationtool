@@ -176,3 +176,15 @@ export async function decideTiers(scope: RunScope, input: DecisionInput, by: Aud
     return outcome;
   });
 }
+
+/**
+ * Sets the given differences of one run to `toTier` inside `tx` and recomputes the run (FH §6.1: accepting a
+ * flow triage item decides its order's value differences Expected). The caller audits its own action.
+ */
+export async function decideDefectsInTx(tx: Tx, runId: string, projectId: string, defectIds: readonly string[], toTier: RuleTier, reason: string, by: AuditCtx): Promise<DecisionOutcome> {
+  const run = await assertDecidable(tx, runId);
+  const defects = await tx.defect.findMany({ where: { id: { in: [...defectIds] }, checkResult: { runId } }, select: DEFECT_SELECT });
+  const outcome = await applyDecisions(tx, { runId, projectId, monitorId: run.monitorId }, defects, toTier, reason, by);
+  await recomputeEffective(tx, runId, [...new Set(defects.map((d) => d.checkResultId))]);
+  return outcome;
+}

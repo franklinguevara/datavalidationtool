@@ -240,6 +240,17 @@ const CASES: Case[] = [
   { method: 'POST', route: 'flows/validate', kind: 'utility', build: async () => ({ body: { yaml: flowYaml('matrix_validate') } }) },
   { method: 'GET', route: 'projects/[id]/flow-board', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] }, url: `/api/projects/${fx.project[t]}/flow-board?status=BROKEN&attr.region=AK` }) },
   { method: 'GET', route: 'flow-instances/[id]', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.flowInstance[t] } }) },
+  // FH5: triage (triage:update like defect:setTier, no Readers), readiness (flow:read; criteria flow:edit; exports
+  // readiness:export like report:export, Readers of assigned projects), business calendar (flow:read / flow:edit).
+  { method: 'PATCH', route: 'flow-instances/[id]/triage', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.flowInstance[t] }, body: { notes: `matrix ${randomUUID().slice(0, 8)}` } }) },
+  // An allowed bulk change ends in 409 SELECTION_CHANGED (the confirmed count does not match): past authorization.
+  { method: 'POST', route: 'flow-instances/bulk-triage', kind: 'projectWrite', build: async (fx, t) => ({ body: { projectId: fx.project[t], filter: { view: 'all' }, set: { causeCategory: 'other' }, expected: 999 } }) },
+  { method: 'GET', route: 'projects/[id]/readiness', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
+  { method: 'PUT', route: 'projects/[id]/readiness', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: { yaml: null } }) },
+  { method: 'GET', route: 'projects/[id]/readiness/export.csv', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
+  { method: 'GET', route: 'projects/[id]/readiness/export.pdf', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
+  { method: 'GET', route: 'projects/[id]/business-calendar', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
+  { method: 'PUT', route: 'projects/[id]/business-calendar', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: { workdays: [1, 2, 3, 4, 5], holidays: [], timezone: 'UTC' } }) },
   // MR5: workspace connections (summary like project:read, no secrets; writes without Readers) and query sets (no Readers).
   { method: 'GET', route: 'projects/[id]/connections', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
   { method: 'POST', route: 'projects/[id]/connections', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: CONNECTION_BODY() }) },
@@ -448,7 +459,7 @@ beforeAll(async () => {
     await prisma.monitor.update({ where: { id: fx.monitor[t] }, data: { flowDefinitionId: flowId } });
     fx.flow = { ...fx.flow, [t]: flowId } as Fixtures['flow'];
     const instance = await prisma.flowInstance.create({
-      data: { projectId: p.projectId, monitorId: fx.monitor[t], flowName: `matrix_flow_${t.toLowerCase()}`, flowVersion: 1, flowKey: `K-${t}`, startedAt: new Date(), status: 'BROKEN', tier: 'EXTREME' },
+      data: { projectId: p.projectId, monitorId: fx.monitor[t], flowName: `matrix_flow_${t.toLowerCase()}`, flowVersion: 1, flowKey: `K-${t}`, startedAt: new Date(), status: 'BROKEN', tier: 'EXTREME', triage: { create: { status: 'OPEN' } } },
     });
     fx.flowInstance = { ...fx.flowInstance, [t]: instance.id } as Fixtures['flowInstance'];
   }

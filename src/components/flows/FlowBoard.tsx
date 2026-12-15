@@ -148,7 +148,13 @@ export function FlowBoard({ projectId, projectPath, timezone }: { projectId: str
         </Field>
       ) : null}
 
-      {board.kpis ? <KpiStrip kpis={board.kpis} onStatus={(s) => apply({ ...(filters.flow ? { flow: filters.flow } : {}), status: s })} /> : null}
+      {board.kpis ? (
+        <KpiStrip
+          kpis={board.kpis}
+          onStatus={(s) => apply({ ...(filters.flow ? { flow: filters.flow } : {}), status: s })}
+          onOverdue={() => apply({ ...(filters.flow ? { flow: filters.flow } : {}), view: 'all', triage: 'overdue' })}
+        />
+      ) : null}
 
       {flow.monitors.length === 0 || !board.funnel?.asOf ? <p className="rounded-md border bg-surface p-3 text-sm text-muted-foreground">{B.noRuns}</p> : null}
 
@@ -267,6 +273,7 @@ function chipText(k: string, v: string, stageLabel: (s: string) => string, syste
   if (k === 'from') return `${B.from} ${v}`;
   if (k === 'to') return `${B.to} ${v}`;
   if (k.startsWith('attr.')) return `${k.slice(5)}: ${v}`;
+  if (k === 'triage') return `${t.flows.triage.heading}: ${t.flows.triage.views[v as keyof typeof t.flows.triage.views] ?? v}`;
   return `${k}: ${v}`;
 }
 
@@ -285,15 +292,15 @@ function Select({ label, id, value, onChange, options, any }: { label: string; i
   );
 }
 
-function KpiStrip({ kpis, onStatus }: { kpis: NonNullable<Board['kpis']>; onStatus: (s: string) => void }) {
-  const items: { label: string; value: number; status?: string; warn?: boolean }[] = [
+function KpiStrip({ kpis, onStatus, onOverdue }: { kpis: NonNullable<Board['kpis']>; onStatus: (s: string) => void; onOverdue: () => void }) {
+  const items: { label: string; value: number; status?: string; warn?: boolean; onClick?: () => void }[] = [
     { label: B.open, value: kpis.open },
     { label: t.flows.status.HEALTHY.label, value: kpis.healthy, status: 'HEALTHY' },
     { label: t.flows.status.DELAYED.label, value: kpis.delayed, status: 'DELAYED' },
     { label: t.flows.status.DIVERGED.label, value: kpis.diverged, status: 'DIVERGED' },
     { label: t.flows.status.BROKEN.label, value: kpis.broken, status: 'BROKEN' },
     { label: B.completed24h, value: kpis.completed24h },
-    { label: B.overdueTriage, value: kpis.overdueTriage, warn: kpis.overdueTriage > 0 },
+    { label: B.overdueTriage, value: kpis.overdueTriage, warn: kpis.overdueTriage > 0, onClick: onOverdue },
   ];
   return (
     <section aria-label={B.kpis}>
@@ -312,8 +319,12 @@ function KpiStrip({ kpis, onStatus }: { kpis: NonNullable<Board['kpis']>; onStat
           );
           return (
             <li key={k.label}>
-              {k.status && k.value > 0 ? (
-                <button type="button" onClick={() => onStatus(k.status!)} className="block h-full w-full rounded-md border bg-surface p-3 text-left hover:border-brand focus-visible:outline-2 focus-visible:outline-brand">
+              {(k.status || k.onClick) && k.value > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => (k.onClick ? k.onClick() : onStatus(k.status!))}
+                  className={`block h-full w-full rounded-md border bg-surface p-3 text-left hover:border-brand focus-visible:outline-2 focus-visible:outline-brand ${k.warn ? 'border-status-fail/50' : ''}`}
+                >
                   {body}
                 </button>
               ) : (

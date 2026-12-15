@@ -23,6 +23,12 @@ INSERT INTO flow_vertrax.deliveries VALUES
 INSERT INTO flow_vertrax.completions VALUES ('V1', flow_h(11)), ('V4', flow_h(23)), ('V5', flow_h(23)), ('V6', flow_h(53.5)), ('V8', flow_h(11));
 INSERT INTO flow_vertrax.corrections VALUES ('V8', flow_h(30));
 
+-- K17: on time in Vertrax; SmartDrops only learns the VE id at 53.5h (fixtures/flows/README.md).
+INSERT INTO flow_vertrax.orders VALUES ('V17', flow_h(40 + 5/60.0), 'C17', 'DRV-17');
+INSERT INTO flow_vertrax.dispatch_assignments VALUES ('V17', flow_h(42));
+INSERT INTO flow_vertrax.deliveries VALUES ('V17', 'T171', flow_h(60), 800);
+INSERT INTO flow_vertrax.completions VALUES ('V17', flow_h(61));
+
 -- Clean orders (K10–K16): the same values and stage times as Ascend; created 5 minutes later (fixtures/flows/README.md).
 INSERT INTO flow_vertrax.orders VALUES
   ('V10', flow_h(30 + 5/60.0), 'C10', 'DRV-10'), ('V11', flow_h(40 + 5/60.0), 'C11', 'DRV-11'), ('V12', flow_h(50 + 5/60.0), 'C12', 'DRV-12'),
