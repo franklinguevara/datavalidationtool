@@ -1,6 +1,6 @@
 import { compareResults, type Defect, type DefectSummary } from '@/lib/compare';
 import type { DbConnector, QueryResult } from '@/lib/connectors/types';
-import { capPerTier, classify, countTiers, tierMatchStats, type Classification, type RuleSet, type StoredMatchStats, type TierCounts } from '@/lib/rules';
+import { capPerTier, classify, countTiers, tierMatchStats, type Classification, type RuleSet, type StoredMatchStats, type TierCounts, type TransformContext } from '@/lib/rules';
 import { parseChecksFile } from '@/lib/sql-parser';
 import { bindWindow, usesWindow, type Engine, type TimeWindow } from '@/lib/windows';
 import type { SnapshotCheck } from './snapshot';
@@ -85,27 +85,25 @@ function prepareSide(sql: string, engine: Engine | undefined, o: CheckRunOptions
  * Classifies a comparison's differences and caps them per tier (§7.1): Extreme, then Review, then
  * Expected are kept, so the cap never drops an important difference. Counts are exact.
  */
-function classifyAndCap(
+export function classifyAndCap(
   checkName: string,
   all: Defect[],
   defectCount: number,
   ruleSet: RuleSet | null,
   maxDefects: number,
   stats: Parameters<typeof tierMatchStats>[0],
-): { defects: (Defect & Classification)[]; tierCounts: TierCounts; matchStats: StoredMatchStats } {
+  ctx: TransformContext = {},
+): { defects: (Defect & Classification)[]; tierCounts: TierCounts; matchStats: StoredMatchStats; all: (Defect & Classification)[] } {
   if (!ruleSet) {
     // A2: every difference is REVIEW; the comparison already capped and counted them.
-    return {
-      defects: all.map((d) => ({ ...d, tier: 'REVIEW', ruleName: null })),
-      tierCounts: { expected: 0, review: defectCount, extreme: 0 },
-      matchStats: tierMatchStats(stats, null),
-    };
+    const review = all.map((d) => ({ ...d, tier: 'REVIEW' as const, ruleName: null }));
+    return { defects: review.slice(0, maxDefects), tierCounts: { expected: 0, review: defectCount, extreme: 0 }, matchStats: tierMatchStats(stats, null), all: review };
   }
-  const classified = classify(ruleSet, checkName, all);
-  return { defects: capPerTier(classified, maxDefects), tierCounts: countTiers(classified.map((d) => d.tier)), matchStats: tierMatchStats(stats, classified) };
+  const classified = classify(ruleSet, checkName, all, ctx);
+  return { defects: capPerTier(classified, maxDefects), tierCounts: countTiers(classified.map((d) => d.tier)), matchStats: tierMatchStats(stats, classified), all: classified };
 }
 
-const errorOutcome = (
+export const errorOutcome = (
   check: SnapshotCheck,
   side: Side | null,
   message: string,
@@ -254,5 +252,38 @@ export async function runCheck(
     };
   } catch (e) {
     return errorOutcome(check, null, `Comparison failed: ${message(e)}`, durations);
+  }
+}
+
+export type SideQuery = { ok: true; result: QueryResult } | { ok: false; error: string; durationMs: number };
+
+/**
+ * One side of a check on its own (flow monitors, SPEC_FLOW_HEALTH §3): the read-only guard, the window bound
+ * as parameters, a connection slot held for the query, and the row limit. Never throws.
+ */
+export async function querySide(
+  sql: string,
+  connector: DbConnector,
+  o: { engine: Engine | undefined; windowTz?: string | null; window: TimeWindow | null; timezone: string; timeoutMs: number; maxRows: number; acquire?: () => Promise<{ release(): Promise<void> | void }> },
+): Promise<SideQuery> {
+  const violation = readOnlyViolation(sql);
+  if (violation) return { ok: false, error: `Blocked by the read-only guard: ${violation}`, durationMs: 0 };
+  const q = prepareSide(sql, o.engine, { window: o.window, timezone: o.timezone } as CheckRunOptions, o.windowTz);
+  if ('error' in q) return { ok: false, error: q.error, durationMs: 0 };
+  let lease: { release(): Promise<void> | void } | null = null;
+  try {
+    lease = o.acquire ? await o.acquire() : null;
+  } catch (e) {
+    return { ok: false, error: message(e), durationMs: 0 };
+  }
+  const start = Date.now();
+  try {
+    const result = await connector.query(q.sql, { timeoutMs: o.timeoutMs, maxRows: o.maxRows, ...(q.params ? { params: q.params } : {}) });
+    if (result.truncated) return { ok: false, error: `Result exceeds DVT_MAX_ROWS_PER_CHECK (${o.maxRows} rows): narrow the query`, durationMs: result.durationMs };
+    return { ok: true, result };
+  } catch (e) {
+    return { ok: false, error: message(e), durationMs: Date.now() - start };
+  } finally {
+    await Promise.resolve(lease?.release()).catch(() => undefined);
   }
 }

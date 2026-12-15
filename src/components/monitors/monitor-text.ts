@@ -101,6 +101,8 @@ export interface StoredMonitor extends WindowSettings {
   querySet: { id: string };
   ruleSet: { id: string } | null;
   upstream: { condition: LinkCondition | string; upstream: { id: string } }[];
+  bridgeConnection?: { id: string } | null;
+  flowDefinition?: { id: string } | null;
 }
 
 export function monitorToInput(m: StoredMonitor): MonitorInput {
@@ -127,6 +129,8 @@ export function monitorToInput(m: StoredMonitor): MonitorInput {
     freshness: f && (f.sourceSql || f.targetSql) ? { sourceSql: f.sourceSql ?? null, targetSql: f.targetSql ?? null, retryEveryMinutes: f.retryEveryMinutes ?? 15, maxWaitMinutes: f.maxWaitMinutes ?? 120 } : null,
     keepMatchedKeys: m.keepMatchedKeys,
     upstream: m.upstream.map((u) => ({ monitorId: u.upstream.id, condition: u.condition === 'ON_COMPLETION' ? 'ON_COMPLETION' : 'ON_SUCCESS' })),
+    bridgeConnectionId: m.bridgeConnection?.id ?? null,
+    flowDefinitionId: m.flowDefinition?.id ?? null,
   };
 }
 
@@ -134,8 +138,8 @@ export function monitorToInput(m: StoredMonitor): MonitorInput {
 export function stepOfPath(path: string): 0 | 1 | 2 | 3 | 4 {
   const head = path.split('.')[0] ?? '';
   if (head === 'name' || head === 'description') return 0;
-  if (head === 'sourceConnectionId' || head === 'targetConnectionId') return 1;
+  if (head === 'sourceConnectionId' || head === 'targetConnectionId' || head === 'bridgeConnectionId') return 1;
   if (head === 'querySetId' || head === 'checkSelection') return 2;
-  if (head === 'ruleSetId') return 3;
+  if (head === 'ruleSetId' || head === 'flowDefinitionId') return 3;
   return 4;
 }

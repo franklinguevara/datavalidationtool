@@ -67,6 +67,12 @@ describe('parseRuleSet: valid variations', () => {
     expect(ruleSet.rules[0]!.when).toEqual({});
   });
 
+  it('map names a translation table (FH §3)', () => {
+    expect(ok(withRules('  - name: a\n    when: { columns: [driver_id] }\n    equal_after: [trim, { map: ascend_to_ve }]\n    tier: expected\n')).ruleSet.rules[0]!.equalAfter).toEqual([{ op: 'trim' }, { op: 'map', arg: 'ascend_to_ve' }]);
+    expect(errors(withRules('  - name: a\n    when: {}\n    equal_after: [map]\n    tier: expected\n')).map((e) => e.message)[0]).toContain('needs a value');
+    expect(errors(withRules('  - name: a\n    when: {}\n    equal_after: [{ map: "Not A Name" }]\n    tier: expected\n')).map((e) => e.message)[0]).toContain('Transform "map" needs a table name');
+  });
+
   it('time_shift_hours as the last step, inline or in a normalizer (§6.5)', () => {
     const inline = ok(withRules('  - name: a\n    when: { columns: [posted_at] }\n    equal_after: [trim, { time_shift_hours: -6 }]\n    tier: expected\n'));
     expect(inline.ruleSet.rules[0]!.equalAfter).toEqual([{ op: 'trim' }, { op: 'time_shift_hours', arg: -6 }]);

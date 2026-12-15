@@ -1,0 +1,89 @@
+# Flow health fixture flow (SPEC_FLOW_HEALTH §12). Same shape as examples/fuel-order-flow.yaml, on the
+# synthetic fixture tables (fixtures/flows/README.md).
+version: 1
+flow: fuel_order
+label: Fuel order (fixture)
+entity: order
+track_for: 72h
+systems: { source: Ascend, target: Vertrax }
+key_map:
+  connection: bridge
+  check: order_key_map
+  key: flow_key
+  source_id: ascend_order_no
+  target_id: ve_order_id
+  started_at: created_at
+  attributes: [worked_in_vertrax]
+stages:
+  - id: order_created
+    label: Order created
+    check: orders
+    time: created_at
+    compare: true
+  - id: created_in_vertrax
+    label: Created in Vertrax
+    side: target_only
+    from_key_map: target_id
+    after: order_created
+    within: 45m
+  - id: dispatch_assigned
+    label: Dispatch assigned
+    check: dispatch_assignments
+    time: assigned_at
+    after: order_created
+    within: 24h
+    repeatable: true
+  - id: delivered
+    label: Delivered
+    check: deliveries
+    time: delivered_at
+    after: dispatch_assigned
+    within: 48h
+    cardinality: many
+    line_key: delivery_ticket
+    totals: [net_gallons]
+    compare: true
+  - id: completed
+    label: Completed
+    check: completions
+    time: completed_at
+    after: delivered
+    within: 2h
+endings:
+  complete:
+    when_stage_done: completed
+  cancelled:
+    check: cancellations
+    time: cancelled_at
+    from_any_stage: true
+corrections:
+  check: corrections
+  time: corrected_at
+  reopens_for: 7d
+health_rules:
+  - name: Not created in Vertrax
+    when: { stage: created_in_vertrax, target: missing, overdue: true }
+    tier: extreme
+  - name: Stage missing in Vertrax
+    when: { source: done, target: missing, overdue: true }
+    tier: extreme
+  - name: Stage missing in Ascend
+    when: { source: missing, target: done, overdue: true }
+    tier: review
+  - name: Ended differently
+    when: { ending_differs: true }
+    tier: extreme
+  - name: Stages out of order
+    when: { out_of_order: true }
+    tier: extreme
+  - name: Delivery count differs
+    when: { stage: delivered, count_differs: true }
+    tier: review
+  - name: Delivered totals differ
+    when: { stage: delivered, totals_differ: { within_abs: 0 } }
+    tier: extreme
+  - name: Vertrax slow
+    when: { target_lag_minutes_gte: 60 }
+    tier: review
+  - name: Stage values differ
+    use_rule_set: true

@@ -157,6 +157,7 @@ value as a one-key mapping (`{ round: 4 }`). In a chain, the steps run in order 
 | `{ replace: { pattern: "regex", with: "text" } }` | Regex replace (no lookaround or backreferences, at most 200 characters; `with` is literal) | `{ replace: { pattern: "^INV-", with: "" } }` |
 | `null_equals_empty` | NULL and `""` compare equal | NULL vs `""` → equal |
 | `{ time_shift_hours: n }` | Equal when the target is exactly n hours after the source (−14…14, not 0). It compares the two values, so it must be the **last** step. | `{ time_shift_hours: 5 }`: `10:00` vs `15:00` → equal |
+| `{ map: name }` | Flow monitors only: translates the **source** value through the translation table `name` (the `id_translation` check on the bridge connection returns `map`, `source_value`, `target_value`). Steps before it apply to both values; a value without a translation stays as it is. | `{ map: driver }`: `DRV-7` vs `D0007` → equal when the table maps one to the other |
 
 An unknown transform, a bad value or a misplaced `time_shift_hours` is an error, and the rule set cannot be saved.
 Timestamps with an offset (`Z`, `-05:00`) are compared as instants. Timestamps without an offset are compared as

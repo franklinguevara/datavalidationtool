@@ -6,6 +6,8 @@ export type Transform =
   | { op: 'strip_leading' | 'strip_trailing' | 'remove_chars'; arg: string }
   | { op: 'round' | 'truncate'; arg: number }
   | { op: 'time_shift_hours'; arg: number }
+  /** FH §3: translate the source value through a named table (the `id_translation` check of a flow monitor run). */
+  | { op: 'map'; arg: string }
   | { op: 'replace'; pattern: string; with: string };
 
 /** §6.4. Decimal strings for the thresholds (compared with decimal.js, never floats). */

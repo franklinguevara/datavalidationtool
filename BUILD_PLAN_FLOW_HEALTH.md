@@ -37,12 +37,12 @@ Rough total: 8–10 working days with a single Claude Code session, about 5 with
 **Checkpoint:** ≥ 95 % line coverage in `src/lib/flows/`; every scenario in spec §12 has a unit test. ✅ 99 % lines (`engine.test.ts`, `parse.test.ts`; D-138). Business-day due dates are tested with FH5 (§6.1).
 
 ## FH3 — Flow monitor integration (spec §2.3, §3, §4.1)
-- [ ] Monitor wizard accepts a bridge connection and a flow definition; validation that stage checks exist.
-- [ ] Run pipeline: key map first (look-back window = `track_for`), stage checks with slots, IDs replaced by flow key before `compare()`, rule sets applied.
-- [ ] `map` transform for the translation table (`id_translation` check on bridge, cached per run).
-- [ ] Persist instances, stage events, transitions, run stats; idempotent re-evaluation.
+- [x] Monitor wizard accepts a bridge connection and a flow definition; validation that stage checks exist.
+- [x] Run pipeline: key map first (look-back window = `track_for`), stage checks with slots, IDs replaced by flow key before `compare()`, rule sets applied.
+- [x] `map` transform for the translation table (`id_translation` check on bridge, cached per run).
+- [x] Persist instances, stage events, transitions, run stats; idempotent re-evaluation.
 
-**Checkpoint:** fixture run hour by hour (fake clock) produces `fixtures/flows/expected.json`; a 3,000-instance synthetic run finishes in < 5 minutes.
+**Checkpoint:** fixture run hour by hour (fake clock) produces `fixtures/flows/expected.json`; a 3,000-instance synthetic run finishes in < 5 minutes. ✅ `test/integration/flows.test.ts` (6 runs at 1h–80h match; 3,000 instances twice ≈ 13 s; D-139).
 
 ## FH4 — UI (spec §7)
 - [ ] Project type at creation; tabs per type.

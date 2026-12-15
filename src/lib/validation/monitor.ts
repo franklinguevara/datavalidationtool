@@ -42,6 +42,9 @@ export const monitorInputSchema = z.object({
   freshness: freshnessSchema.nullish(),
   keepMatchedKeys: z.boolean().default(false),
   upstream: z.array(upstreamLinkSchema).max(20).default([]),
+  /** FH §1: a flow monitor's third connection (SmartDrops) and its flow definition. */
+  bridgeConnectionId: id.nullish(),
+  flowDefinitionId: id.nullish(),
 });
 export type MonitorInput = z.infer<typeof monitorInputSchema>;
 

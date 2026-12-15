@@ -528,7 +528,7 @@ export function evaluateFlow(input: FlowInput): FlowOutput {
             ? 'Completed in both systems'
             : status === 'CANCELLED'
               ? 'Cancelled in both systems'
-              : `Ended in both systems with problems: ${describe(problems[0]!)}`
+              : `Ended in both systems with problems: ${describe(worstFirst(problems)[0]!)}`
         : problems.length
           ? describe(worstFirst(problems)[0]!)
           : p

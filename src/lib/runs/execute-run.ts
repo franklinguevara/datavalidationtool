@@ -19,6 +19,7 @@ import { freshnessVerdict, nextFreshnessAttempt } from '@/lib/monitors/freshness
 import { bindWindow, usesWindow, type Engine, type TimeWindow } from '@/lib/windows';
 import { enqueueRun } from '@/lib/jobs/enqueue';
 import { startDownstream } from '@/lib/jobs/monitor-runs';
+import { executeFlowRun } from './flow-run';
 
 const DEFECT_BATCH = 1000;
 
@@ -278,7 +279,7 @@ export async function executeRun(runId: string): Promise<void> {
   const log = logger.child({ runId });
   const run = await prisma.run.findUnique({
     where: { id: runId },
-    include: { project: { select: { name: true, timezone: true, buId: true } }, monitor: { include: { sourceConnection: true, targetConnection: true } } },
+    include: { project: { select: { name: true, timezone: true, buId: true } }, monitor: { include: { sourceConnection: true, targetConnection: true, bridgeConnection: true } } },
   });
   if (!run || run.status !== 'RUNNING') {
     log.warn({ status: run?.status }, 'run not found or not RUNNING; nothing to execute');
@@ -296,6 +297,7 @@ export async function executeRun(runId: string): Promise<void> {
   const timezone = run.monitor?.timezone ?? run.project.timezone;
   const label = run.monitor ? `${run.project.name} · ${run.monitor.name}` : run.project.name;
   let lane: Lane | null = null;
+  let bridge: OpenConnector | null = null;
   let statusReason: string | null = null;
   /** Set when the run waits for its data (freshness retry queued): it stays RUNNING, nothing is finalized. */
   let deferred = false;
@@ -380,6 +382,50 @@ export async function executeRun(runId: string): Promise<void> {
       await prisma.run.update({ where: { id: run.id }, data: { freshnessAttempts: attempts, freshnessReadyAt: new Date(), statusReason: null } });
     }
 
+    // Flow monitors (SPEC_FLOW_HEALTH §4.1): key map, stage checks and the flow engine.
+    const flow = snapshot.flow;
+    if (flow && window) {
+      const bridgeRec = run.monitor.bridgeConnection;
+      if (bridgeRec) {
+        try {
+          bridge = await openConnector(connectionFromRecord(bridgeRec, tag));
+        } catch (err) {
+          statusReason = `Connection failed (bridge: ${msg(err)})`;
+          return;
+        }
+      }
+      const r = await executeFlowRun({
+        runId: run.id,
+        projectId: run.projectId,
+        monitorId: run.monitor.id,
+        buId: run.project.buId,
+        label,
+        now: window.end,
+        window,
+        flow: flow.definition,
+        flowVersion: flow.version,
+        checks,
+        connectors: { SOURCE: lane.source.connector, TARGET: lane.target.connector, BRIDGE: bridge?.connector ?? null },
+        engines: { SOURCE: srcRec.engine as Engine, TARGET: tgtRec.engine as Engine, BRIDGE: bridgeRec?.engine as Engine | undefined },
+        timeoutsMs: { SOURCE: srcRec.queryTimeoutSec * 1000, TARGET: tgtRec.queryTimeoutSec * 1000, BRIDGE: (bridgeRec?.queryTimeoutSec ?? 0) * 1000 },
+        timezone,
+        ruleSet,
+        maxRows: e.DVT_MAX_ROWS_PER_CHECK,
+        maxDefects: e.DVT_MAX_DEFECTS_STORED_PER_CHECK,
+        gate: (connection, checkName) => acquireSlot(connection === 'SOURCE' ? srcRec.id : connection === 'TARGET' ? tgtRec.id : bridgeRec!.id, { label, runId: run.id, checkName }),
+        persistOutcome: async (o) => {
+          try {
+            await persistOutcome(run.id, o, rules, snapshot.ruleSet?.version ?? null);
+          } catch (err) {
+            projectLog.error({ checkName: o.checkName, err: msg(err) }, 'could not persist check result');
+          }
+        },
+        log: projectLog,
+      });
+      statusReason = r.statusReason;
+      return;
+    }
+
     const opts = {
       sourceTimeoutMs: srcRec.queryTimeoutSec * 1000,
       targetTimeoutMs: tgtRec.queryTimeoutSec * 1000,
@@ -418,6 +464,7 @@ export async function executeRun(runId: string): Promise<void> {
     projectLog.error({ err: msg(err) }, 'run failed');
   } finally {
     if (lane) await Promise.all([lane.source.release(), lane.target.release()]);
+    if (bridge) await bridge.release().catch(() => undefined);
     // A run waiting for its data (freshness retry queued) stays RUNNING: nothing to finalize yet.
     if (!deferred) {
       try {

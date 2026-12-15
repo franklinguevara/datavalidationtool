@@ -515,6 +515,8 @@ model Check {
 model Run {
   id                    String        @id @default(cuid())
   flowRunStats          FlowRunStat[]
+  /// Flow monitor runs (FH §4.1): instance counts, transitions, unmapped rows (capped), skipped rows.
+  flowSummary           Json?
   projectId             String
   project               Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
   trigger               RunTrigger

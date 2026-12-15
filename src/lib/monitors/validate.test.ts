@@ -81,3 +81,73 @@ describe('validateMonitor (MR §2.6)', () => {
     expect(r.warnings).toHaveLength(1);
   });
 });
+
+describe('flow monitors (FH §1, §2.3)', () => {
+  const FLOW_YAML = `
+version: 1
+flow: order
+label: Order
+entity: order
+track_for: 72h
+systems: { source: Ascend, target: Vertrax }
+key_map: { connection: bridge, check: km, key: k, source_id: a_id, target_id: v_id, started_at: created_at }
+stages:
+  - { id: created, label: Created, check: orders, time: created_at, compare: true }
+  - { id: shipped, label: Shipped, check: ships, time: at, after: created, within: 2h }
+  - { id: packed, label: Packed, check: packs, time: at, after: created, enabled: false }
+endings:
+  complete: { when_stage_done: shipped }
+  cancelled: { check: canc, time: at }
+`;
+  const check = (name: string, disabled = false) => ({ name, sourceSql: 'SELECT 1', targetSql: 'SELECT 1', disabled });
+  const flowCtx = (over: Partial<MonitorValidationContext> = {}) =>
+    ctx({
+      connections: [
+        { id: 'c1', engine: 'POSTGRES' },
+        { id: 'c2', engine: 'MYSQL' },
+        { id: 'c3', engine: 'MSSQL' },
+      ],
+      querySet: { id: 'q1', checks: [check('km'), check('orders'), check('ships'), check('canc'), check('id_translation')], firstUsedEngines: null },
+      projectType: 'PARALLEL_ENVIRONMENT',
+      flow: { id: 'f1', yaml: FLOW_YAML },
+      ...over,
+    });
+  const flowInput = (over: Record<string, unknown> = {}) => input({ flowDefinitionId: 'f1', bridgeConnectionId: 'c3', ruleSetId: null, ...over });
+
+  it('a valid flow monitor: no errors, and no window warnings (the flow sets its own look-back)', () => {
+    const r = validateMonitor(flowInput(), flowCtx());
+    expect(r.errors).toEqual([]);
+    expect(msgs(r.warnings)).toBe('Flow: Stage "packed" is disabled (enabled: false) | Flow: Stages created compare values, but the monitor has no rule set: every difference is Review');
+  });
+
+  it('needs a parallel environment project and a flow of this project', () => {
+    expect(msgs(validateMonitor(flowInput(), flowCtx({ projectType: 'MIGRATION_VALIDATION' })).errors)).toBe('Flow monitors need a parallel environment project');
+    expect(msgs(validateMonitor(flowInput(), flowCtx({ flow: null })).errors)).toBe('Choose a flow definition of this project');
+  });
+
+  it('the flow’s checks must be in the query set and run by the monitor', () => {
+    const missing = { id: 'q1', checks: [check('km'), check('orders'), check('ships')], firstUsedEngines: null };
+    expect(msgs(validateMonitor(flowInput(), flowCtx({ querySet: missing })).errors)).toBe('Flow: Ending "cancelled": check "canc" is not a check of the monitor\'s query set');
+    const disabled = { id: 'q1', checks: [check('km'), check('orders'), check('ships', true), check('canc')], firstUsedEngines: null };
+    expect(msgs(validateMonitor(flowInput(), flowCtx({ querySet: disabled })).errors)).toBe('The flow uses check "ships", which this monitor does not run');
+    expect(msgs(validateMonitor(flowInput({ checkSelection: ['km', 'orders', 'canc'] }), flowCtx()).errors)).toBe('The flow uses check "ships", which this monitor does not run');
+  });
+
+  it('a stored flow that no longer parses is an error', () => {
+    expect(msgs(validateMonitor(flowInput(), flowCtx({ flow: { id: 'f1', yaml: 'version: 2' } })).errors)).toMatch(/^Flow: /);
+  });
+
+  it('bridge connection: needed for a bridge key map, of this project, a third connection, only with a flow', () => {
+    expect(msgs(validateMonitor(flowInput({ bridgeConnectionId: null }), flowCtx()).errors)).toBe('The flow’s key map runs on the bridge connection: choose one');
+    expect(msgs(validateMonitor(flowInput({ bridgeConnectionId: 'zz' }), flowCtx()).errors)).toBe('Choose a connection of this project');
+    expect(msgs(validateMonitor(flowInput({ bridgeConnectionId: 'c1' }), flowCtx()).errors)).toBe('The bridge must be a third connection, not the source or target');
+    expect(msgs(validateMonitor(input({ bridgeConnectionId: 'c3' }), flowCtx()).errors)).toBe('A bridge connection is only for flow monitors');
+    // A key map on the target needs no bridge.
+    const onTarget = { id: 'f1', yaml: FLOW_YAML.replace('connection: bridge', 'connection: target') };
+    expect(validateMonitor(flowInput({ bridgeConnectionId: null }), flowCtx({ flow: onTarget })).errors).toEqual([]);
+  });
+
+  it('a rule set silences the no-rule-set warning', () => {
+    expect(msgs(validateMonitor(flowInput({ ruleSetId: 'r1' }), flowCtx({ ruleSet: { id: 'r1', parses: true } })).warnings)).toBe('Flow: Stage "packed" is disabled (enabled: false)');
+  });
+});

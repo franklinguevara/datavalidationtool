@@ -29,6 +29,14 @@ export const MAX_SHIFT_HOURS = 14;
 
 export const MAX_PATTERN_LENGTH = 200;
 
+/** `{ map: name }` (FH §3): a translation table name, as the `id_translation` check returns it. */
+export const MAP_NAME = /^[a-z][a-z0-9_]{0,62}$/;
+
+/** Values a run supplies to transforms: translation tables for `map`, by name (source value → target value). */
+export interface TransformContext {
+  maps?: Readonly<Record<string, ReadonlyMap<string, string>>>;
+}
+
 /**
  * Why a `replace` pattern is not allowed, or null when it is fine. RE2-safe subset (§6.5): no lookaround,
  * no backreferences, at most 200 characters, and it must compile.
@@ -115,7 +123,8 @@ export function applyTransform(value: string | null, t: Transform): string | nul
       // Function replacer: `with` is literal text ($1 etc. are not expanded).
       return value.replace(replaceRegex(t.pattern), () => t.with);
     case 'time_shift_hours':
-      // Compares two values (see equalAfter): on one value it changes nothing.
+    case 'map':
+      // Compare or translate between two values (see equalAfter): on one value they change nothing.
       return value;
   }
 }
@@ -131,7 +140,24 @@ export function applyTransforms(value: string | null, chain: readonly Transform[
  * A final `{ time_shift_hours: n }` instead holds when, after the earlier steps, both values are timestamps
  * and the target is exactly n hours after the source (offsets honoured; values without one read as UTC).
  */
-export function equalAfter(source: string | null, target: string | null, chain: readonly Transform[]): boolean {
+export function equalAfter(source: string | null, target: string | null, chain: readonly Transform[], ctx: TransformContext = {}): boolean {
+  if (chain.some((t) => t.op === 'map')) {
+    // `map` translates the source side only; a value without a translation stays as it is.
+    let s = source;
+    let t = target;
+    for (const step of chain) {
+      if (step.op === 'map') {
+        const translated = s === null ? undefined : ctx.maps?.[step.arg]?.get(s);
+        if (translated !== undefined) s = translated;
+      } else if (step.op === 'time_shift_hours') {
+        return equalAfter(s, t, [step]);
+      } else {
+        s = applyTransform(s, step);
+        t = applyTransform(t, step);
+      }
+    }
+    return s === t;
+  }
   const last = chain.at(-1);
   if (last?.op === 'time_shift_hours') {
     const before = chain.slice(0, -1);

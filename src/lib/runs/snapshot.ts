@@ -1,4 +1,5 @@
 /** What a run executed (SPEC §10 Run.snapshot): no secrets, so old reports survive later edits. */
+import type { FlowDefinition } from '@/lib/flows/types';
 import { sha256 } from './evidence';
 
 export interface SnapshotConnection {
@@ -53,6 +54,11 @@ export interface RunSnapshot {
   /** Monitor runs: the query set and rule set versions in use (MR §2.2). */
   querySet?: { id: string; name: string; version: number; sourceFileSha256: string; targetFileSha256: string | null };
   ruleSet?: { id: string; name: string; version: number } | null;
+  /**
+   * Flow monitor runs (SPEC_FLOW_HEALTH §4.1): the flow definition as parsed at run start (so re-evaluating
+   * the run gives the same statuses), and the bridge connection. The run window is [now − track_for, now].
+   */
+  flow?: { definitionId: string; name: string; version: number; definition: FlowDefinition; bridge: SnapshotConnection | null } | null;
 }
 
 export interface SnapshotMonitor {

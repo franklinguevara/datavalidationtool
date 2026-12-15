@@ -9,6 +9,7 @@ import {
   BARE_TRANSFORMS,
   MAX_DECIMAL_PLACES,
   PLACES_TRANSFORMS,
+  MAP_NAME,
   replacePatternProblem,
   STRING_ARG_TRANSFORMS,
   MAX_SHIFT_HOURS,
@@ -192,7 +193,7 @@ function parseTransform(ctx: Ctx, node: unknown, where: string, ruleName?: strin
       ctx.error(`Transform "replace" needs { replace: { pattern: "regex", with: "text" } } (${where}).`, node as Node, ruleName);
       return null;
     }
-    if (has(STRING_ARG_TRANSFORMS, name) || has(PLACES_TRANSFORMS, name) || name === 'time_shift_hours') {
+    if (has(STRING_ARG_TRANSFORMS, name) || has(PLACES_TRANSFORMS, name) || name === 'time_shift_hours' || name === 'map') {
       ctx.error(`Transform ${quote(name)} needs a value, e.g. { ${name}: ${has(STRING_ARG_TRANSFORMS, name) ? '"x"' : '2'} } (${where}).`, node as Node, ruleName);
       return null;
     }
@@ -219,6 +220,14 @@ function parseTransform(ctx: Ctx, node: unknown, where: string, ruleName?: strin
       return { op: name as (typeof PLACES_TRANSFORMS)[number], arg: n };
     }
     if (name === 'replace') return parseReplace(ctx, p, where, ruleName);
+    if (name === 'map') {
+      const arg = isScalar(p.value) && typeof p.value.value === 'string' ? p.value.value.trim() : '';
+      if (!MAP_NAME.test(arg)) {
+        ctx.error(`Transform "map" needs a table name in lowercase letters, digits and _, e.g. { map: ascend_to_ve } (${where}).`, p, ruleName);
+        return null;
+      }
+      return { op: 'map', arg };
+    }
     if (name === 'time_shift_hours') {
       const n = isScalar(p.value) ? p.value.value : null;
       if (typeof n !== 'number' || !Number.isInteger(n) || n === 0 || Math.abs(n) > MAX_SHIFT_HOURS) {

@@ -42,9 +42,9 @@ export async function listConnections(projectId: string) {
   const rows = await prisma.connection.findMany({
     where: { projectId },
     orderBy: [{ name: 'asc' }, { createdAt: 'asc' }],
-    select: { ...CONNECTION_SUMMARY, _count: { select: { sourceOfMonitors: true, targetOfMonitors: true } } },
+    select: { ...CONNECTION_SUMMARY, _count: { select: { sourceOfMonitors: true, targetOfMonitors: true, bridgeOfMonitors: true } } },
   });
-  return rows.map(({ _count, ...c }) => ({ ...c, usedByMonitors: _count.sourceOfMonitors + _count.targetOfMonitors }));
+  return rows.map(({ _count, ...c }) => ({ ...c, usedByMonitors: _count.sourceOfMonitors + _count.targetOfMonitors + _count.bridgeOfMonitors }));
 }
 
 /** Query sets of a project, without file contents (MR §12.2 Query sets tab). */
@@ -97,6 +97,8 @@ const MONITOR_SUMMARY = {
   targetConnection: { select: { id: true, name: true, engine: true } },
   querySet: { select: { id: true, name: true, version: true } },
   ruleSet: { select: { id: true, name: true, version: true } },
+  bridgeConnection: { select: { id: true, name: true, engine: true } },
+  flowDefinition: { select: { id: true, name: true, version: true } },
 } as const;
 
 /** Monitors of a project with their latest run (MR §12.2 Monitors board). */
@@ -135,7 +137,7 @@ export async function getMonitor(monitorId: string) {
 type Tx = Prisma.TransactionClient;
 
 async function validationContext(tx: Tx, projectId: string, m: MonitorInput, monitorId: string | null) {
-  const [connections, querySet, ruleSet, monitors, edges] = await Promise.all([
+  const [connections, querySet, ruleSet, monitors, edges, project, flow] = await Promise.all([
     tx.connection.findMany({ where: { projectId }, select: { id: true, engine: true } }),
     tx.querySet.findFirst({
       where: { id: m.querySetId, projectId },
@@ -144,6 +146,8 @@ async function validationContext(tx: Tx, projectId: string, m: MonitorInput, mon
     m.ruleSetId ? tx.ruleSet.findFirst({ where: { id: m.ruleSetId, projectId }, select: { id: true, yaml: true } }) : null,
     tx.monitor.findMany({ where: { projectId, ...(monitorId ? { id: { not: monitorId } } : {}) }, select: { id: true, name: true } }),
     tx.monitorLink.findMany({ where: { downstream: { projectId } }, select: { upstreamId: true, downstreamId: true } }),
+    tx.project.findUniqueOrThrow({ where: { id: projectId }, select: { type: true } }),
+    m.flowDefinitionId ? tx.flowDefinition.findFirst({ where: { id: m.flowDefinitionId, projectId }, select: { id: true, yaml: true } }) : null,
   ]);
   return {
     monitorId,
@@ -153,6 +157,8 @@ async function validationContext(tx: Tx, projectId: string, m: MonitorInput, mon
     monitors,
     edges,
     maxDepth: env().DVT_MAX_CHAIN_DEPTH,
+    projectType: project.type,
+    flow,
   };
 }
 
@@ -176,6 +182,8 @@ function columns(m: MonitorInput) {
     windowConfig: (window ?? undefined) as Prisma.InputJsonValue | undefined,
     freshnessConfig: (m.freshness ?? undefined) as Prisma.InputJsonValue | undefined,
     keepMatchedKeys: m.keepMatchedKeys,
+    bridgeConnectionId: m.flowDefinitionId ? (m.bridgeConnectionId ?? null) : null,
+    flowDefinitionId: m.flowDefinitionId ?? null,
   };
 }
 
@@ -263,6 +271,9 @@ export async function deleteMonitor(scope: MonitorScope, by: AuditCtx): Promise<
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`dvt-monitor-run:${scope.monitorId}`}))`;
     const running = await tx.run.findFirst({ where: { monitorId: scope.monitorId, status: 'RUNNING' }, select: { id: true } });
     if (running) throw new ServiceError(409, 'RUN_IN_PROGRESS', 'The monitor is running; wait for the run to finish', { runningRunId: running.id });
+    // Flow instances never disappear without a recorded reason (CLAUDE.md flow health rules).
+    const tracked = await tx.flowInstance.count({ where: { monitorId: scope.monitorId } });
+    if (tracked) throw new ServiceError(409, 'MONITOR_TRACKS_FLOWS', `The monitor tracks ${tracked} flow ${tracked === 1 ? 'instance' : 'instances'}; disable it instead of deleting it`);
     const runs = await tx.run.updateMany({ where: { monitorId: scope.monitorId }, data: { monitorId: null } });
     await tx.monitor.delete({ where: { id: scope.monitorId } });
     await audit(tx, { ...by, action: 'monitor.deleted', buId: scope.buId, target: { type: 'monitor', id: scope.monitorId, label: scope.monitorName }, details: { runsKept: runs.count } });

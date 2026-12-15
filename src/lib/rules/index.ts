@@ -16,6 +16,7 @@ export * from './tiers';
 export * from './types';
 export { parseRuleSet } from './parse';
 export { classify, classifyDefect } from './evaluate';
+export type { TransformContext } from './transforms';
 export { DRY_RUN_EXAMPLES, reclassifiedRawCounts, reclassify, type ReclassifyResult, type StoredDifference, type TierChange } from './dry-run';
 export { ruleSetContextWarnings, type RuleSetContext } from './context';
 export { tierMatchStats, type ClassifiedDifference, type ColumnTierStats, type RowsByTier, type StoredMatchStats } from './match-stats';

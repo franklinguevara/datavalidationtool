@@ -1,0 +1,11 @@
+version: 1
+name: fuel-fixture
+unmatched_tier: review
+rules:
+  - name: Placeholder driver
+    when: { columns: [driver_id], target_matches: "^(UNKNOWN|0+)$" }
+    tier: extreme
+  - name: Driver translated
+    when: { columns: [driver_id] }
+    equal_after: [{ map: driver }]
+    tier: expected

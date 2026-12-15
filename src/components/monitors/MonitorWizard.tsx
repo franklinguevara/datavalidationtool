@@ -29,6 +29,7 @@ const W = t.monitors.wizard;
 const STEPS = W.steps.length; // 5 steps + review
 type Step = 0 | 1 | 2 | 3 | 4 | 5;
 const REVIEW: Step = 5;
+const NO_FLOWS: WizardFlow[] = [];
 
 export interface WizardConnection {
   id: string;
@@ -46,6 +47,13 @@ export interface WizardRuleSet {
   id: string;
   name: string;
   version: number;
+}
+/** FH §1: a flow definition the monitor can track (YAML for the browser-side validation). */
+export interface WizardFlow {
+  id: string;
+  name: string;
+  version: number;
+  yaml: string;
 }
 
 interface QuerySetDetail {
@@ -76,6 +84,8 @@ interface FormState {
   maxWait: string;
   keepMatchedKeys: boolean;
   upstream: { monitorId: string; condition: 'ON_SUCCESS' | 'ON_COMPLETION' }[];
+  bridgeConnectionId: string;
+  flowDefinitionId: string;
 }
 
 function stateOf(m: MonitorInput): FormState {
@@ -102,6 +112,8 @@ function stateOf(m: MonitorInput): FormState {
     maxWait: String(m.freshness?.maxWaitMinutes ?? 120),
     keepMatchedKeys: m.keepMatchedKeys,
     upstream: m.upstream,
+    bridgeConnectionId: m.bridgeConnectionId ?? '',
+    flowDefinitionId: m.flowDefinitionId ?? '',
   };
 }
 
@@ -132,6 +144,8 @@ function bodyOf(f: FormState): MonitorInput {
       : null,
     keepMatchedKeys: f.keepMatchedKeys,
     upstream: f.upstream,
+    bridgeConnectionId: f.flowDefinitionId ? f.bridgeConnectionId || null : null,
+    flowDefinitionId: f.flowDefinitionId || null,
   };
 }
 
@@ -176,6 +190,8 @@ export function MonitorWizard({
   querySets,
   ruleSets,
   peers,
+  projectType = 'MIGRATION_VALIDATION',
+  flows = NO_FLOWS,
 }: {
   mode: 'create' | 'edit';
   projectId: string;
@@ -186,7 +202,10 @@ export function MonitorWizard({
   querySets: WizardQuerySet[];
   ruleSets: WizardRuleSet[];
   peers: { id: string; name: string }[];
+  projectType?: 'MIGRATION_VALIDATION' | 'PARALLEL_ENVIRONMENT';
+  flows?: WizardFlow[];
 }) {
+  const parallel = projectType === 'PARALLEL_ENVIRONMENT';
   const router = useRouter();
   const [f, setF] = useState<FormState>(() => stateOf(initial));
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setF((x) => ({ ...x, [k]: v }));
@@ -228,6 +247,8 @@ export function MonitorWizard({
       monitors: peers,
       edges: [],
       maxDepth: Number.MAX_SAFE_INTEGER,
+      projectType,
+      flow: flows.find((x) => x.id === body.flowDefinitionId) ?? null,
     });
     // Until the query set's checks have loaded, its own checks are the server's job.
     const local = v.errors.filter((e) => detail || (e.path !== 'querySetId' && e.path !== 'checkSelection'));
@@ -240,7 +261,7 @@ export function MonitorWizard({
     });
     if (serverIssues?.key === bodyKey) errs.push(...serverIssues.issues.filter((s) => !seen.has(`${s.path}|${s.message}`)));
     return { errors: errs, warnings: v.warnings };
-  }, [body, bodyKey, detail, connections, peers, monitorId, serverIssues]);
+  }, [body, bodyKey, detail, connections, peers, monitorId, serverIssues, projectType, flows]);
 
   const errorsOf = (s: Step) => (s === REVIEW ? errors : errors.filter((e) => stepOfPath(e.path) === s));
   const warningsOf = (s: Step) => (s === REVIEW ? warnings : warnings.filter((e) => stepOfPath(e.path) === s));
@@ -354,6 +375,20 @@ export function MonitorWizard({
                 <ArrowRightLeft aria-hidden />
                 {`${W.source} ⇄ ${W.target}`}
               </Button>
+              {parallel ? (
+                <div className="max-w-md space-y-2">
+                  <Field label={W.bridge} id="monitor-bridge" hint={W.bridgeHint} error={fieldError('bridgeConnectionId', 1)}>
+                    <NativeSelect value={f.bridgeConnectionId} onChange={(e) => set('bridgeConnectionId', e.target.value)}>
+                      <option value="">{W.noBridge}</option>
+                      {connections.map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {`${x.name} (${ENGINE_LABELS[x.engine] ?? x.engine})`}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  </Field>
+                </div>
+              ) : null}
               <Issues warnings={warningsOf(1)} />
               <p className="text-sm">
                 <Link href={`${projectPath}?tab=connections`} className="inline-flex items-center gap-1 font-medium text-brand hover:underline">
@@ -454,6 +489,19 @@ export function MonitorWizard({
                   <ExternalLink className="size-3.5" aria-hidden />
                 </Link>
               ) : null}
+              {parallel ? (
+                <Field label={W.flow} id="monitor-flow" hint={W.flowHint} error={fieldError('flowDefinitionId', 3)}>
+                  <NativeSelect value={f.flowDefinitionId} onChange={(e) => set('flowDefinitionId', e.target.value)}>
+                    <option value="">{W.noFlow}</option>
+                    {flows.map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {`${x.name} · v${x.version}`}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </Field>
+              ) : null}
+              <Issues warnings={warningsOf(3)} />
             </div>
           )}
 
@@ -609,6 +657,7 @@ export function MonitorWizard({
                     {tgt ? <EngineTag engine={tgt.engine} /> : null}
                     {tgt?.name ?? W.none}
                   </p>
+                  {f.flowDefinitionId && f.bridgeConnectionId ? <p className="text-muted-foreground">{`${W.bridge}: ${connections.find((c) => c.id === f.bridgeConnectionId)?.name ?? W.none}`}</p> : null}
                 </ReviewCard>
                 <ReviewCard title={W.steps[2]} ok={!errorsOf(2).length} onEdit={() => go(2)}>
                   <p>{qsRow ? `${qsRow.name} · v${qsRow.version}` : W.none}</p>
@@ -616,6 +665,7 @@ export function MonitorWizard({
                 </ReviewCard>
                 <ReviewCard title={W.steps[3]} ok={!errorsOf(3).length} onEdit={() => go(3)}>
                   <p>{rsRow ? `${rsRow.name} · v${rsRow.version}` : W.noRuleSet}</p>
+                  {f.flowDefinitionId ? <p>{`${W.flow}: ${flows.find((x) => x.id === f.flowDefinitionId)?.name ?? W.none}`}</p> : null}
                 </ReviewCard>
                 <ReviewCard title={W.steps[4]} ok={!errorsOf(4).length} onEdit={() => go(4)}>
                   <ReviewWhen f={f} peers={peers} />

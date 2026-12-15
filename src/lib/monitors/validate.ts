@@ -6,6 +6,8 @@ import { freshnessSqlProblems } from './freshness';
 import { chainProblems, type ChainEdge } from './chain';
 import { usesWindow } from '../windows';
 import type { MonitorInput } from '../validation/monitor';
+import { parseFlow } from '../flows/parse';
+import { flowCheckNames } from '../flows/checks';
 
 export interface MonitorIssue {
   path: string;
@@ -23,6 +25,9 @@ export interface MonitorValidationContext {
   monitors: { id: string; name: string }[];
   edges: ChainEdge[];
   maxDepth: number;
+  /** FH §1: the project's type and the selected flow definition (null when none is selected or not found). */
+  projectType?: 'MIGRATION_VALIDATION' | 'PARALLEL_ENVIRONMENT';
+  flow?: { id: string; yaml: string } | null;
 }
 
 export function validateMonitor(m: MonitorInput, ctx: MonitorValidationContext): { errors: MonitorIssue[]; warnings: MonitorIssue[] } {
@@ -65,13 +70,18 @@ export function validateMonitor(m: MonitorInput, ctx: MonitorValidationContext):
     }
   }
 
-  // Window warnings (no effect / placeholders without a window).
+  const isFlow = Boolean(m.flowDefinitionId);
+  if (isFlow) flowProblems(m, ctx, selected, errors, warnings);
+  else if (m.bridgeConnectionId) errors.push({ path: 'bridgeConnectionId', message: 'A bridge connection is only for flow monitors' });
+
+  // Window warnings (no effect / placeholders without a window). A flow monitor's look-back is its
+  // track_for (FH §2.3), so its window settings do not apply.
   const placeholders = selected.some((c) => usesWindow(c.sourceSql) || usesWindow(c.targetSql));
   const chained = m.upstream.length > 0;
-  if (m.window.mode === 'NONE' && placeholders && !chained) {
+  if (!isFlow && m.window.mode === 'NONE' && placeholders && !chained) {
     warnings.push({ path: 'window', message: 'Some checks use {{window_start}}/{{window_end}} but the monitor has no window: they will fail unless the run gets a custom window' });
   }
-  if (m.window.mode !== 'NONE' && selected.length && !placeholders) {
+  if (!isFlow && m.window.mode !== 'NONE' && selected.length && !placeholders) {
     warnings.push({ path: 'window', message: 'Window has no effect: no selected check uses {{window_start}} or {{window_end}}' });
   }
   if (m.window.mode === 'PREVIOUS_INTERVAL' && m.schedule.type === 'MANUAL') {
@@ -87,4 +97,35 @@ export function validateMonitor(m: MonitorInput, ctx: MonitorValidationContext):
     warnings.push({ path: 'targetConnectionId', message: `The query set was written for ${first.target} on the target; this connection is ${tgt.engine} (SQL dialects differ)` });
   }
   return { errors, warnings };
+}
+
+/** FH §1, §2.3, §2.6: the flow parses against this monitor, its checks run here, the bridge is a third connection. */
+function flowProblems(m: MonitorInput, ctx: MonitorValidationContext, selected: { name: string }[], errors: MonitorIssue[], warnings: MonitorIssue[]): void {
+  if (ctx.projectType !== 'PARALLEL_ENVIRONMENT') {
+    errors.push({ path: 'flowDefinitionId', message: 'Flow monitors need a parallel environment project' });
+    return;
+  }
+  if (!ctx.flow) {
+    errors.push({ path: 'flowDefinitionId', message: 'Choose a flow definition of this project' });
+    return;
+  }
+  const parsed = parseFlow(ctx.flow.yaml, { checkNames: ctx.querySet?.checks.map((c) => c.name) ?? [], hasRuleSet: Boolean(m.ruleSetId) });
+  for (const w of parsed.warnings) warnings.push({ path: 'flowDefinitionId', message: `Flow: ${w.message}` });
+  if (!parsed.ok) {
+    for (const e of parsed.errors) errors.push({ path: 'flowDefinitionId', message: `Flow: ${e.message}` });
+    return;
+  }
+  const flow = parsed.flow;
+  const running = new Set(selected.map((c) => c.name));
+  const inSet = new Set(ctx.querySet?.checks.map((c) => c.name) ?? []);
+  for (const name of flowCheckNames(flow)) {
+    if (inSet.has(name) && !running.has(name)) errors.push({ path: 'checkSelection', message: `The flow uses check ${JSON.stringify(name)}, which this monitor does not run` });
+  }
+  if (!m.bridgeConnectionId) {
+    if (flow.keyMap.connection === 'bridge') errors.push({ path: 'bridgeConnectionId', message: 'The flow’s key map runs on the bridge connection: choose one' });
+  } else if (!ctx.connections.some((c) => c.id === m.bridgeConnectionId)) {
+    errors.push({ path: 'bridgeConnectionId', message: 'Choose a connection of this project' });
+  } else if (m.bridgeConnectionId === m.sourceConnectionId || m.bridgeConnectionId === m.targetConnectionId) {
+    errors.push({ path: 'bridgeConnectionId', message: 'The bridge must be a third connection, not the source or target' });
+  }
 }

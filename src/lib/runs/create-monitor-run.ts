@@ -7,6 +7,7 @@ import { customWindowProblem, monitorWindow, type ScheduleType, type TimeWindow,
 import type { FreshnessConfig } from '@/lib/validation/monitor';
 import { sha256 } from './evidence';
 import { snapshotCheck, snapshotConnection, type RunSnapshot, type SnapshotMonitor } from './snapshot';
+import type { FlowDefinition } from '@/lib/flows/types';
 import { blockingPairingProblem, pairStoredFiles } from '@/lib/projects/pairing';
 
 /** The status reason of a SKIPPED run (SPEC §7.2 overlap protection). */
@@ -42,6 +43,8 @@ const monitorInclude = {
   targetConnection: true,
   querySet: { include: { checks: { orderBy: [{ sortOrder: 'asc' as const }, { name: 'asc' as const }] } } },
   ruleSet: { select: { id: true, name: true, version: true } },
+  bridgeConnection: true,
+  flowDefinition: { select: { id: true, name: true, version: true, parsed: true } },
 } satisfies Prisma.MonitorInclude;
 
 type LoadedMonitor = Prisma.MonitorGetPayload<{ include: typeof monitorInclude }>;
@@ -59,6 +62,13 @@ function selectChecks(m: LoadedMonitor, subset: string[] | undefined): { checks:
 }
 
 function pickWindow(m: LoadedMonitor, o: MonitorRunOptions, at: Date): { window: TimeWindow | null; source: SnapshotMonitor['windowSource']; problem: string | null } {
+  const flow = m.flowDefinition?.parsed as FlowDefinition | undefined;
+  if (flow) {
+    // FH §2.3: a flow monitor looks back track_for from now (a custom window: from its end).
+    const end = o.window?.end ?? at;
+    const problem = o.window ? customWindowProblem(o.window, at) : null;
+    return { window: { start: new Date(end.getTime() - flow.trackForMinutes * 60_000), end }, source: o.window ? 'custom' : 'monitor', problem };
+  }
   if (o.window) {
     const problem = customWindowProblem(o.window, at);
     return { window: o.window, source: 'custom', problem };
@@ -107,7 +117,8 @@ export async function createMonitorRun(monitorId: string, o: MonitorRunOptions):
     const pairingProblem = pairing ? `Checks cannot run until the queries files are fixed: ${pairing}` : null;
     const { checks, problem: checkProblem } = selectChecks(m, o.checks);
     const { window, source, problem: windowProblem } = pickWindow(m, o, at);
-    const problem = pairingProblem ?? checkProblem ?? windowProblem;
+    const flowProblem = m.flowDefinition && o.checks ? 'A flow monitor runs all its checks: run the whole monitor' : null;
+    const problem = pairingProblem ?? checkProblem ?? flowProblem ?? windowProblem;
     if (problem && o.onBusy === 'reject') return { status: 'INVALID', message: problem } as const;
 
     const freshness = (m.freshnessConfig as FreshnessConfig | null) ?? null;
@@ -147,6 +158,15 @@ export async function createMonitorRun(monitorId: string, o: MonitorRunOptions):
         targetFileSha256: m.querySet.targetFile ? sha256(m.querySet.targetFile) : null,
       },
       ruleSet: m.ruleSet ? { id: m.ruleSet.id, name: m.ruleSet.name, version: m.ruleSet.version } : null,
+      flow: m.flowDefinition
+        ? {
+            definitionId: m.flowDefinition.id,
+            name: m.flowDefinition.name,
+            version: m.flowDefinition.version,
+            definition: m.flowDefinition.parsed as unknown as FlowDefinition,
+            bridge: m.bridgeConnection ? snapshotConnection({ ...m.bridgeConnection, sqlFileName: null, sqlFileContent: null, sqlUploadedAt: null }) : null,
+          }
+        : null,
     };
     const base = {
       projectId: m.project.id,

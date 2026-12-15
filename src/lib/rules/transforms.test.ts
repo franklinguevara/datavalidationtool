@@ -108,4 +108,20 @@ describe('transforms (§6.5)', () => {
     // On a single value it changes nothing (it compares two values).
     expect(applyTransform('2026-12-01 10:00:00', shift(3))).toBe('2026-12-01 10:00:00');
   });
+
+  it('map: translates the source value through a named table, then compares (FH §3)', () => {
+    const maps = { ascend_to_ve: new Map([['DRV-7', 'D0007'], ['T-1', 'TRK1']]) };
+    const map = t('map', 'ascend_to_ve');
+    expect(equalAfter('DRV-7', 'D0007', [map], { maps })).toBe(true);
+    expect(equalAfter('DRV-7', 'D0008', [map], { maps })).toBe(false);
+    // Steps before apply to both sides; steps after apply to the translated value and the target.
+    expect(equalAfter(' drv-7 ', 'd0007', [t('trim'), t('upper'), map, t('lower')], { maps })).toBe(true);
+    // No translation (or no table this run): the source stays as is, so different values stay different.
+    expect(equalAfter('X', 'Y', [map], { maps })).toBe(false);
+    expect(equalAfter('DRV-7', 'D0007', [map])).toBe(false);
+    expect(equalAfter('same', 'same', [map])).toBe(true);
+    expect(equalAfter(null, null, [map], { maps })).toBe(true);
+    // On a single value it changes nothing.
+    expect(applyTransform('DRV-7', map)).toBe('DRV-7');
+  });
 });

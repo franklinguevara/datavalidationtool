@@ -70,7 +70,8 @@ export function validateFlow(doc: FlowDocument, ctx: FlowContext, lineAt: LineAt
     for (const attr of Object.keys(s.applies_to ?? {})) {
       if (!attributes.includes(attr)) error(`${label}: applies_to uses ${JSON.stringify(attr)}, which is not a key map attribute`, at('applies_to'));
     }
-    if (s.check) needCheck(s.check, `${label}: check`, at('check'));
+    // A disabled stage's check may not exist yet (A2: switched on once confirmed).
+    if (s.check && s.enabled !== false) needCheck(s.check, `${label}: check`, at('check'));
     if (s.enabled === false) warn(`${label} is disabled (enabled: false)`, at('enabled'));
     seen.set(s.id, i);
     stages.push({
