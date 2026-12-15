@@ -291,3 +291,14 @@
     box-shadow: none !important;
   }
 }
+
+/* Flow board funnel: "Missing" is the fail colour with a 45° hatch, so it never relies on red vs green alone. */
+.hatch-missing {
+  background-color: var(--status-fail);
+  background-image: repeating-linear-gradient(45deg, transparent 0 3px, color-mix(in srgb, var(--surface) 55%, transparent) 3px 5px);
+}
+@media (forced-colors: active) {
+  .hatch-missing {
+    background: repeating-linear-gradient(45deg, CanvasText 0 2px, Canvas 2px 4px);
+  }
+}

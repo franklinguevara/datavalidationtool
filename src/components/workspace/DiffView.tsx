@@ -55,7 +55,8 @@ export function DiffView({ before, after, label, className }: { before: string; 
           +{added} −{removed}
         </span>
       </figcaption>
-      <div className="max-h-[28rem] overflow-auto bg-surface font-mono text-xs leading-5">{added + removed === 0 ? <p className="px-3 py-2 text-muted-foreground">No changes.</p> : rows}</div>
+      {/* Scrolls when long: focusable so keyboard users can scroll it (WCAG 2.1.1). */}
+      <div tabIndex={0} role="region" aria-label={label} className="max-h-[28rem] overflow-auto bg-surface font-mono text-xs leading-5 focus-visible:outline-2 focus-visible:outline-brand">{added + removed === 0 ? <p className="px-3 py-2 text-muted-foreground">No changes.</p> : rows}</div>
     </figure>
   );
 }

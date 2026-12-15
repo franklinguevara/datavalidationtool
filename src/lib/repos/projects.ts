@@ -9,7 +9,7 @@ import { logger } from '@/lib/logger';
 import { audit, diff, type AuditCtx } from './audit';
 import { nextRunTimes } from '@/lib/schedule';
 import type { ConnectionInput } from '@/lib/validation/connection';
-import type { DefectTierFilter, ProjectCreateInput, ProjectPatchInput } from '@/lib/validation/project';
+import type { DefectTierFilter, ProjectCreateInput, ProjectPatchInput, ProjectTypeValue } from '@/lib/validation/project';
 import { effectiveTier, type RuleTier } from '@/lib/rules/tiers';
 import { readTierCounts } from '@/lib/runs/tier-counts';
 import type { ParseSummary } from '@/lib/api-types';
@@ -143,16 +143,32 @@ export async function createProject(input: ProjectCreateInput, buId: string, by:
   try {
     return await prisma.$transaction(async (tx) => {
       const p = await tx.project.create({
-        data: { buId, name: input.name, description: input.description || null, timezone: input.timezone },
+        data: { buId, name: input.name, description: input.description || null, timezone: input.timezone, type: input.type },
         select: { id: true },
       });
-      await audit(tx, { ...by, action: 'project.created', buId, target: { type: 'project', id: p.id, label: input.name }, details: { timezone: input.timezone } });
+      await audit(tx, { ...by, action: 'project.created', buId, target: { type: 'project', id: p.id, label: input.name }, details: { timezone: input.timezone, type: input.type } });
       return p;
     });
   } catch (e) {
     if (isUniqueViolation(e)) throw new ServiceError(409, 'NAME_TAKEN', `A project named "${input.name}" already exists`);
     throw e;
   }
+}
+
+/**
+ * Change the project type (FH §1, System Admin). Back to migration validation only while the project has
+ * no flow definitions: its flows, tracked orders and flow monitors would lose their home. `projectType.changed`.
+ */
+export async function changeProjectType(id: string, type: ProjectTypeValue, by: AuditCtx): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    const before = await tx.project.findUniqueOrThrow({ where: { id }, select: { type: true, name: true, buId: true, _count: { select: { flowDefinitions: true } } } });
+    if (before.type === type) throw new ServiceError(400, 'NO_CHANGE', 'The project already has this type');
+    if (type === 'MIGRATION_VALIDATION' && before._count.flowDefinitions > 0) {
+      throw new ServiceError(409, 'PROJECT_HAS_FLOWS', `The project has ${before._count.flowDefinitions} flow definition${before._count.flowDefinitions === 1 ? '' : 's'}: delete them first`);
+    }
+    await tx.project.update({ where: { id }, data: { type } });
+    await audit(tx, { ...by, action: 'projectType.changed', buId: before.buId, target: { type: 'project', id, label: before.name }, details: { from: before.type, to: type } });
+  });
 }
 
 /** PATCH a project: name, description, display time zone; `project.updated` with a field-level diff when something changed. */
@@ -185,10 +201,11 @@ export async function updateProject(id: string, input: ProjectPatchInput, by: Au
 
 export async function deleteProject(id: string, by: AuditCtx): Promise<void> {
   await prisma.$transaction(async (tx) => {
-    const p = await tx.project.findUnique({ where: { id }, select: { name: true, buId: true, _count: { select: { runs: true } } } });
+    const p = await tx.project.findUnique({ where: { id }, select: { name: true, buId: true, _count: { select: { runs: true, flowInstances: true } } } });
     if (!p) throw notFound();
     await tx.project.delete({ where: { id } });
-    await audit(tx, { ...by, action: 'project.deleted', buId: p.buId, target: { type: 'project', id, label: p.name }, details: { runs: p._count.runs } });
+    // Tracked flow instances go with the project: the audit event records how many (FH: never silently).
+    await audit(tx, { ...by, action: 'project.deleted', buId: p.buId, target: { type: 'project', id, label: p.name }, details: { runs: p._count.runs, ...(p._count.flowInstances ? { flowInstances: p._count.flowInstances } : {}) } });
   });
   await syncSchedulesSafely(id); // no project → its schedules are removed
 }
@@ -310,7 +327,7 @@ export async function projectsHomeStats(projectIds: string[], now: Date = new Da
 export async function getProjectDetail(id: string) {
   const p = await prisma.project.findUnique({
     where: { id },
-    select: { id: true, name: true, description: true, timezone: true, createdAt: true, bu: { select: { id: true, slug: true, name: true } }, _count: { select: { monitors: true, connections: true } } },
+    select: { id: true, name: true, description: true, timezone: true, type: true, createdAt: true, bu: { select: { id: true, slug: true, name: true } }, _count: { select: { monitors: true, connections: true } } },
   });
   if (!p) return null;
   const running = await prisma.run.findFirst({ where: { projectId: id, status: 'RUNNING', deletedAt: null }, select: { id: true } });
@@ -320,6 +337,7 @@ export async function getProjectDetail(id: string) {
     name: p.name,
     description: p.description,
     timezone: p.timezone,
+    type: p.type,
     createdAt: p.createdAt.toISOString(),
     monitors: p._count.monitors,
     connections: p._count.connections,

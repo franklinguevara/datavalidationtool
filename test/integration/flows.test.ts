@@ -5,7 +5,10 @@ import { stopBoss } from '@/lib/jobs/boss';
 import { evaluateFlow, type KeyMapRow, type StageRow } from '@/lib/flows/engine';
 import { parseFlow } from '@/lib/flows/parse';
 import type { FlowDefinition } from '@/lib/flows/types';
-import { createFlowDefinition } from '@/lib/repos/flows';
+import { getFlowBoard, getFlowInstance } from '@/lib/repos/flow-board';
+import { createFlowDefinition, deleteFlowDefinition } from '@/lib/repos/flows';
+import { changeProjectType } from '@/lib/repos/projects';
+import { boardQuerySchema } from '@/lib/validation/flow';
 import { projectScope } from '@/lib/repos/scope';
 import { createMonitorRun } from '@/lib/runs/create-monitor-run';
 import { executeRun } from '@/lib/runs/execute-run';
@@ -125,7 +128,7 @@ describe('fake clock, hour by hour (fixtures/flows/expected.json)', () => {
     const events = await prisma.auditEvent.findMany({ where: { action: 'flowInstance.statusChanged', buId } });
     const k8 = await prisma.flowInstance.findFirstOrThrow({ where: { monitorId, flowKey: 'K8' } });
     expect(events.find((e) => e.targetId === k8.id)).toMatchObject({ actorType: 'SYSTEM', details: expect.objectContaining({ fromStatus: 'COMPLETED', toStatus: 'BROKEN', reopened: true, closed: true }) });
-    expect(JSON.stringify(events.map((e) => e.details))).not.toMatch(/net_gallons|800|750/); // no data values in audit
+    expect(JSON.stringify(events.map((e) => e.details))).not.toMatch(/net_gallons|\b800\b|\b750\b/); // no data values in audit (whole numbers: run ids may contain the digits)
   });
 
   it('stage events, value tiers through the map transform, run stats and unmapped rows', async () => {
@@ -165,6 +168,76 @@ describe('fake clock, hour by hour (fixtures/flows/expected.json)', () => {
     const { deleteMonitor } = await import('@/lib/repos/monitors');
     const scope = { ...(await projectScope(ws.projectId))!, monitorId, monitorName: 'Fuel orders' };
     await expect(deleteMonitor(scope as never, by())).rejects.toThrow(/tracks 9 flow instances/);
+  });
+});
+
+describe('flow board and order page data (FH §7, §9)', () => {
+  const q = (over: Record<string, unknown> = {}) => boardQuerySchema.parse({ view: 'all', ...over });
+  const now = () => at(80);
+
+  it('KPIs, funnel from the latest run, trend from the run summaries, work list worst first', async () => {
+    const b = await getFlowBoard(ws.projectId, q(), now(), 'UTC');
+    expect(b.flow).toMatchObject({ name: 'fuel_order', attributes: ['worked_in_vertrax'] });
+    // At 80h everything has ended or timed out.
+    expect(b.kpis).toMatchObject({ open: 0, broken: 0, completed24h: 0, overdueTriage: 0 });
+    // The funnel counts the orders the latest run evaluated: at 80h (the rerun) none changed, so all zero.
+    const created = b.funnel!.stages.find((s) => s.stageId === 'created_in_vertrax')!;
+    expect(created.source).toBeNull();
+    expect(created.target).toEqual({ done: 0, pending: 0, missing: 0, waiting: 0, na: 0 });
+    expect(b.funnel!.asOf).toBe(at(80).toISOString());
+    const earlier = await getFlowBoard(ws.projectId, q(), at(54), 'UTC');
+    expect(earlier.kpis).toMatchObject({ open: 0 }); // KPIs are the stored state, not a replay
+    const dec1 = b.trend!.find((d) => d.day === '2026-12-01')!;
+    expect(dec1.hasData).toBe(true);
+    expect(dec1.counts.BROKEN).toBe(2); // the 12h run: K2 and K7
+    expect(b.list!.total).toBe(9);
+    // Closed newest first; every row carries its first problem from the stored, worst-first problems.
+    const k2 = b.list!.rows.find((r) => r.flowKey === 'K2')!;
+    expect(k2.firstProblem).toMatchObject({ tier: 'EXTREME' });
+    const k1 = b.list!.rows.find((r) => r.flowKey === 'K1')!;
+    expect(k1.firstProblem).toBeNull();
+  });
+
+  it('filters: status, tier, stage state, rule, search, attributes, dates; open view', async () => {
+    const keys = async (over: Record<string, unknown>, at = now()) => (await getFlowBoard(ws.projectId, q(over), at, 'UTC')).list!.rows.map((r) => r.flowKey).sort();
+    expect(await keys({ status: 'COMPLETED' })).toEqual(['K1', 'K4', 'K6']);
+    expect(await keys({ tier: 'EXPECTED' })).toEqual(['K1']);
+    expect(await keys({ stage: 'created_in_vertrax', system: 'target', state: 'MISSING' })).toEqual(['K2']);
+    expect(await keys({ rule: 'Delivered totals differ' })).toEqual(['K5', 'K8']);
+    expect(await keys({ q: 'k9' })).toEqual(['K9']);
+    expect(await keys({ view: 'open' })).toEqual([]);
+    expect(await keys({ from: '2026-12-05' })).toEqual([]);
+    expect((await keys({ to: '2026-12-01' })).length).toBe(9);
+    expect(await keys({ attrs: { worked_in_vertrax: 'nope' } })).toEqual([]);
+  });
+
+  it('the order page: events in flow order, due times, transitions newest first, value differences', async () => {
+    const k5 = await prisma.flowInstance.findFirstOrThrow({ where: { monitorId, flowKey: 'K5' } });
+    const o = await getFlowInstance(k5.id);
+    expect(o.flow).toMatchObject({ name: 'fuel_order', label: 'Fuel order (fixture)', systems: { source: 'Ascend', target: 'Vertrax' } });
+    expect(o.stages[0]!.stageId).toBe('order_created');
+    expect(o.transitions[0]).toMatchObject({ toStatus: 'BROKEN' });
+    expect(o.problems.map((p) => p.rule)).toContain('Delivered totals differ');
+    const dispatched = o.stages.find((e) => e.stageId === 'dispatch_assigned' && e.system === 'target')!;
+    expect(dispatched.dueAt).not.toBeNull();
+    const k9 = await getFlowInstance((await prisma.flowInstance.findFirstOrThrow({ where: { monitorId, flowKey: 'K9' } })).id);
+    expect(k9.differences.some((d) => d.tier === 'EXTREME' && d.stageId === 'order_created')).toBe(true);
+    expect(k9.differences.every((d) => d.checkResultId)).toBe(true);
+    expect(k9.differencesRun!.evaluatedAt).not.toBe(at(80).toISOString()); // K9 was last compared before it left the window
+  });
+
+  it('the project type cannot go back to migration validation while it has flows; changes are audited', async () => {
+    await expect(changeProjectType(ws.projectId, 'MIGRATION_VALIDATION', by())).rejects.toThrow(/has 1 flow definition/);
+    await expect(changeProjectType(ws.projectId, 'PARALLEL_ENVIRONMENT', by())).rejects.toThrow(/already has this type/);
+    const other = await prisma.project.create({ data: { buId, name: `Type change ${tag}` } });
+    await changeProjectType(other.id, 'PARALLEL_ENVIRONMENT', by());
+    expect(await prisma.auditEvent.findFirst({ where: { action: 'projectType.changed', targetId: other.id } })).toMatchObject({ details: { from: 'MIGRATION_VALIDATION', to: 'PARALLEL_ENVIRONMENT' } });
+    await prisma.project.delete({ where: { id: other.id } });
+  });
+
+  it('a flow that tracks orders or is used by a monitor cannot be deleted', async () => {
+    const scope = { ...(await projectScope(ws.projectId))!, flowDefinitionId: flowId, flowName: 'fuel_order' };
+    await expect(deleteFlowDefinition(scope, by())).rejects.toThrow(/Used by 1 monitor/);
   });
 });
 

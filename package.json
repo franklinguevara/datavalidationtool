@@ -16,6 +16,7 @@
     "test:integration": "vitest run --project integration",
     "db:migrate": "prisma migrate dev",
     "dvt:seed-demo": "tsx --conditions=react-server scripts/seed-demo.mts",
+    "dvt:seed-flow-demo": "tsx --conditions=react-server scripts/seed-flow-demo.mts",
     "postinstall": "prisma generate",
     "dvt:run": "tsx --conditions=react-server scripts/run-project.mts",
     "test:e2e": "next build && node scripts/prepare-standalone.mjs && playwright test"

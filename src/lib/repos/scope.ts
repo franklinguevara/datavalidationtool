@@ -112,6 +112,19 @@ export async function suggestionScope(suggestionId: string): Promise<SuggestionS
   return s ? { ...ofProject(s.project), suggestionId: s.id } : null;
 }
 
+export type FlowScope = ProjectScope & { flowDefinitionId: string; flowName: string };
+export type FlowInstanceScope = ProjectScope & { instanceId: string; flowKey: string };
+
+export async function flowScope(flowDefinitionId: string): Promise<FlowScope | null> {
+  const f = await prisma.flowDefinition.findUnique({ where: { id: flowDefinitionId }, select: { id: true, name: true, project: PROJECT_SELECT } });
+  return f ? { ...ofProject(f.project), flowDefinitionId: f.id, flowName: f.name } : null;
+}
+
+export async function flowInstanceScope(instanceId: string): Promise<FlowInstanceScope | null> {
+  const i = await prisma.flowInstance.findUnique({ where: { id: instanceId }, select: { id: true, flowKey: true, project: PROJECT_SELECT } });
+  return i ? { ...ofProject(i.project), instanceId: i.id, flowKey: i.flowKey } : null;
+}
+
 export type CommentScope = CheckResultScope & { commentId: string; authorId: string; createdAt: Date; deleted: boolean };
 
 /** A comment's scope comes from its check result's run (P2 §4 rule 2). */

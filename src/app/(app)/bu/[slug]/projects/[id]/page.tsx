@@ -1,6 +1,9 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { FlowBoard } from '@/components/flows/FlowBoard';
+import { FlowsPanel } from '@/components/flows/FlowsPanel';
+import { ProjectTypeSetting } from '@/components/flows/ProjectTypeSetting';
 import { MonitorsBoard } from '@/components/monitors/MonitorsBoard';
 import { ProjectTabs, type TabDef } from '@/components/projects/ProjectTabs';
 import { RunsHistory } from '@/components/RunsHistory';
@@ -15,6 +18,7 @@ import { guard, pageActor } from '@/lib/auth/page-guard';
 import { can } from '@/lib/authz/can';
 import { env } from '@/lib/env';
 import { listConnections } from '@/lib/repos/connections';
+import { listFlowsForPanel } from '@/lib/repos/flows';
 import { projectReaders } from '@/lib/repos/members';
 import { getProjectDetail, listRuns, projectOverviewFacts } from '@/lib/repos/projects';
 import { listQuerySets } from '@/lib/repos/query-sets';
@@ -51,8 +55,10 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
     suggestions: can(actor, 'suggestion:review', scope),
     runs: can(actor, 'report:read', scope),
     members: can(actor, 'member:read', scope),
+    // FH §7: parallel environment projects add the flow board (default tab) and flows.
+    flows: project.type === 'PARALLEL_ENVIRONMENT' && can(actor, 'flow:read', scope),
   };
-  const [connections, querySets, ruleSets, suggestions, runs, readers, facts] = await Promise.all([
+  const [connections, querySets, ruleSets, suggestions, runs, readers, facts, flows] = await Promise.all([
     may.connections ? listConnections(project.id) : null,
     may.querySets ? listQuerySets(project.id) : null,
     may.ruleSets ? listRuleSets(project.id) : null,
@@ -60,9 +66,13 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
     may.runs ? listRuns(project.id, pageParam(typeof sp.page === 'string' ? sp.page : null)) : null,
     may.members ? projectReaders(project.id) : null,
     projectOverviewFacts(project.id),
+    may.flows ? listFlowsForPanel(project.id) : null,
   ]);
 
   const tabs: TabDef[] = [];
+  if (may.flows) {
+    tabs.push({ value: 'board', label: W.tabs.board, content: <FlowBoard projectId={project.id} projectPath={projectPath} timezone={project.timezone} /> });
+  }
   if (may.monitors) {
     tabs.push({
       value: 'monitors',
@@ -111,6 +121,14 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
       content: <RuleSetsPanel projectId={project.id} ruleSets={ruleSets} basePath={projectPath} canManage={can(actor, 'ruleSet:create', scope)} />,
     });
   }
+  if (flows) {
+    tabs.push({
+      value: 'flows',
+      label: W.tabs.flows,
+      count: flows.length,
+      content: <FlowsPanel projectId={project.id} flows={flows} basePath={projectPath} canManage={can(actor, 'flow:edit', scope)} />,
+    });
+  }
   if (suggestions) {
     tabs.push({
       value: 'suggestions',
@@ -138,6 +156,8 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
       value: 'settings',
       label: W.tabs.settings,
       content: (
+        <>
+        <ProjectTypeSetting projectId={project.id} type={project.type} canChange={can(actor, 'project:changeType', scope)} />
         <section aria-labelledby="readers-heading" className="max-w-2xl space-y-2 rounded-md border bg-surface p-4">
           <div className="flex items-baseline justify-between gap-2">
             <h2 id="readers-heading" className="font-semibold">
@@ -163,6 +183,7 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
             <p className="text-sm text-muted-foreground">{t.project.noReaders}</p>
           )}
         </section>
+        </>
       ),
     });
   }

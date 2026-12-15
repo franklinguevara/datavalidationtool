@@ -903,6 +903,8 @@ model FlowInstance {
   closedAt           DateTime?
   reopenedAt         DateTime?
   lastEvaluatedRunId String?
+  /// Open problems, worst first: [{ stageId, system, rule, facet, tier, kind, detail }] (work list, order page).
+  problems           Json?
   triage             FlowTriage?
   stages             FlowStageEvent[]
   transitions        FlowTransition[]
@@ -928,6 +930,10 @@ model FlowStageEvent {
   valuesFingerprint String?
   worstValueTier    Tier?
   problems          Json? // [{ rule, tier, detail }]
+  /// When the stage is due in this system (predecessor time + within); null without a limit.
+  dueAt             DateTime?
+  overdue           Boolean      @default(false)
+  outOfOrder        Boolean      @default(false)
   updatedRunId      String
 
   @@unique([instanceId, stageId, system])

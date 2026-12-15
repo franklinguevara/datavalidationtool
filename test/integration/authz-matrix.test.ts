@@ -3,6 +3,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { prisma } from '@/lib/db';
+import { parseFlow } from '@/lib/flows/parse';
 import { stopBoss } from '@/lib/jobs/boss';
 import { FIXTURES, readFixture, root } from './helpers';
 import { as, createUser, systemAdminId } from './personas';
@@ -45,6 +46,9 @@ interface Fixtures {
   ruleSet: Record<Target, string>;
   /** A BU-visible saved view in each BU. */
   view: Record<Target, string>;
+  /** A flow definition used by the fixture monitor, and one order it tracks (FH §9). */
+  flow: Record<Target, string>;
+  flowInstance: Record<Target, string>;
   users: Record<Persona, string | null>;
   /** A user who is a MAINTAINER in both BUs (target of member changes) and one with no memberships. */
   memberOf: Record<Target, string>;
@@ -98,6 +102,8 @@ interface Helpers {
   querySet: () => Promise<string>;
   /** A new OPEN rule suggestion in the target project. */
   suggestion: () => Promise<string>;
+  /** A new flow definition no monitor uses and no order is tracked under, in the target project. */
+  flow: () => Promise<string>;
 }
 
 interface Case {
@@ -222,6 +228,18 @@ const CASES: Case[] = [
   { method: 'GET', route: 'rule-sets/[id]/versions', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.ruleSet[t] } }) },
   { method: 'POST', route: 'rule-sets/[id]/dry-run', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.ruleSet[t] }, body: { yaml: RULES_YAML, runId: fx.run[t] } }) },
   { method: 'POST', route: 'rule-sets/validate', kind: 'utility', build: async () => ({ body: { yaml: RULES_YAML } }) },
+  // FH4: project type (System Admin), flows (flow:read like monitor:read, flow:edit like ruleSet:*), board, order page.
+  { method: 'PUT', route: 'projects/[id]/type', kind: 'sysAdminProject', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: { type: 'MIGRATION_VALIDATION' } }) },
+  { method: 'GET', route: 'projects/[id]/flows', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
+  // The fixture projects are migration validation projects: an allowed create ends in 409 NOT_PARALLEL_PROJECT.
+  { method: 'POST', route: 'projects/[id]/flows', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: { yaml: flowYaml(`matrix_${randomUUID().slice(0, 8)}`) } }) },
+  { method: 'GET', route: 'flows/[id]', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.flow[t] } }) },
+  { method: 'PUT', route: 'flows/[id]', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.flow[t] }, body: { yaml: flowYaml(`matrix_flow_${t.toLowerCase()}`), changeNote: 'matrix' } }) },
+  { method: 'DELETE', route: 'flows/[id]', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { id: await h.flow() } }) },
+  { method: 'GET', route: 'flows/[id]/versions', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.flow[t] } }) },
+  { method: 'POST', route: 'flows/validate', kind: 'utility', build: async () => ({ body: { yaml: flowYaml('matrix_validate') } }) },
+  { method: 'GET', route: 'projects/[id]/flow-board', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] }, url: `/api/projects/${fx.project[t]}/flow-board?status=BROKEN&attr.region=AK` }) },
+  { method: 'GET', route: 'flow-instances/[id]', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.flowInstance[t] } }) },
   // MR5: workspace connections (summary like project:read, no secrets; writes without Readers) and query sets (no Readers).
   { method: 'GET', route: 'projects/[id]/connections', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
   { method: 'POST', route: 'projects/[id]/connections', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: CONNECTION_BODY() }) },
@@ -351,6 +369,15 @@ async function makeRuleSet(projectId: string): Promise<string> {
   return rs.id;
 }
 
+const FLOW_YAML = readFixture('fixtures/flows/flow.yaml');
+const flowYaml = (name: string) => FLOW_YAML.replace(/^flow: fuel_order$/m, `flow: ${name}`);
+async function makeFlow(projectId: string, name = `matrix_${randomUUID().slice(0, 8).replace(/-/g, '')}`): Promise<string> {
+  const r = parseFlow(flowYaml(name));
+  if (!r.ok) throw new Error(r.errors.map((e) => e.message).join('; '));
+  const yaml = flowYaml(name);
+  return (await prisma.flowDefinition.create({ data: { projectId, name, yaml, parsed: r.flow as object, versions: { create: { version: 1, yaml } } } })).id;
+}
+
 const CONNECTION_BODY = () => ({
   name: `Matrix conn ${randomUUID().slice(0, 8)}`,
   maxConcurrentQueries: 1,
@@ -417,6 +444,13 @@ beforeAll(async () => {
     fx.defect = { ...fx.defect, [t]: p.defectId } as Fixtures['defect'];
     fx.monitor = { ...fx.monitor, [t]: await makeMonitor(p.projectId) } as Fixtures['monitor'];
     fx.ruleSet = { ...fx.ruleSet, [t]: await makeRuleSet(p.projectId) } as Fixtures['ruleSet'];
+    const flowId = await makeFlow(p.projectId, `matrix_flow_${t.toLowerCase()}`);
+    await prisma.monitor.update({ where: { id: fx.monitor[t] }, data: { flowDefinitionId: flowId } });
+    fx.flow = { ...fx.flow, [t]: flowId } as Fixtures['flow'];
+    const instance = await prisma.flowInstance.create({
+      data: { projectId: p.projectId, monitorId: fx.monitor[t], flowName: `matrix_flow_${t.toLowerCase()}`, flowVersion: 1, flowKey: `K-${t}`, startedAt: new Date(), status: 'BROKEN', tier: 'EXTREME' },
+    });
+    fx.flowInstance = { ...fx.flowInstance, [t]: instance.id } as Fixtures['flowInstance'];
   }
   const users: Partial<Record<Persona, string | null>> = { SYSADMIN: await systemAdminId(), ANON: null };
   const member = async (p: Persona, buId: string, role: 'OWNER' | 'ADMIN' | 'MAINTAINER' | 'READER', status: 'ACTIVE' | 'DISABLED' = 'ACTIVE') => {
@@ -513,6 +547,7 @@ describe('authorization matrix (P2 §4, §10)', () => {
             connection: () => makeConnection(fx.project[t]),
             querySet: () => makeQuerySet(fx.project[t]),
             suggestion: () => makeSuggestion(fx.project[t]),
+            flow: () => makeFlow(fx.project[t]),
           };
           const r = await c.build(fx, t, h);
           const url = `http://dvt.test${r.url ?? `/api/${c.route}`}`;

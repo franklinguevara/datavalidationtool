@@ -40,7 +40,7 @@ test.beforeAll(async ({ request }) => {
   base = `/bu/${bu.slug}/projects/${projectId}`;
 });
 
-test('a new project asks only for name, description and time zone, then lands on its empty workspace', async ({ browser }, info) => {
+test('a new project asks for its type, name, description and time zone, then lands on its empty workspace', async ({ browser }, info) => {
   const page = await (await actAs(browser, owner)).newPage();
   await page.goto(`/bu/${bu.slug}/projects/new`, { waitUntil: 'networkidle' });
   await page.getByRole('button', { name: 'Create project' }).click();

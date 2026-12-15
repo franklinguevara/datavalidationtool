@@ -7,6 +7,7 @@ import { prisma } from '@/lib/db';
 import { pairChecks, parseChecksFile } from '@/lib/sql-parser';
 import type { Prisma } from '@/generated/prisma/client';
 import { parseRuleSet } from '@/lib/rules';
+import { parseFlow } from '@/lib/flows/parse';
 
 /**
  * Demo projects pointing at the docker-compose fixtures (`npm run dvt:seed-demo`).
@@ -339,4 +340,78 @@ export async function seedMonitorsDemo(): Promise<string> {
     prisma.monitorLink.create({ data: { upstreamId: hourly, downstreamId: oracleMonitor, condition: 'ON_COMPLETION' } }),
   ]);
   return projectId;
+}
+
+export const FLOW_DEMO = 'Demo: parallel environment (fuel orders, synthetic)';
+export const FLOW_DEMO_T0 = Date.UTC(2026, 11, 1, 0, 0);
+/** The fake-clock hours of fixtures/flows/expected.json. */
+export const FLOW_DEMO_HOURS = [1, 12, 26, 52, 54, 80] as const;
+
+/**
+ * The flow health demo (SPEC_FLOW_HEALTH §12): a parallel environment project on the synthetic Ascend-,
+ * Vertrax- and SmartDrops-like fixture schemas (fixtures/flows, not the real systems), with the three
+ * connections, the flow query set, the rule set, the `fuel_order` flow and a manual flow monitor. Re-running
+ * refreshes it. Returns the project and monitor IDs; `replayFlowDemo` (scripts) runs the fake-clock hours.
+ */
+export async function seedFlowDemo(): Promise<{ projectId: string; monitorId: string }> {
+  const project = await prisma.project.upsert({
+    where: { buId_name: { buId: DEFAULT_BU_ID, name: FLOW_DEMO } },
+    create: {
+      buId: DEFAULT_BU_ID,
+      name: FLOW_DEMO,
+      type: 'PARALLEL_ENVIRONMENT',
+      description: 'Synthetic fixtures shaped like Ascend, the Vertrax parallel tenant and SmartDrops (fixtures/flows/README.md). Not real column names.',
+      timezone: 'UTC',
+    },
+    update: { type: 'PARALLEL_ENVIRONMENT' },
+    select: { id: true },
+  });
+  const projectId = project.id;
+  const pg = (label: string, host: string, port: number, database: string, password: string) =>
+    upsertConnection(projectId, label, { engine: 'POSTGRES', connectionType: 'DIRECT', authMethod: 'PASSWORD', sslMode: 'DISABLE', host, port, database, username: 'dvt_reader', passwordEnc: encrypt(password) });
+  const src = inCompose() ? { host: 'fixture-source-pg', port: 5432 } : { host: 'localhost', port: 5434 };
+  const tgt = inCompose() ? { host: 'fixture-target-pg', port: 5432 } : { host: 'localhost', port: 5435 };
+  const ascend = await pg('Ascend-like (fixture)', src.host, src.port, 'dvt_source', 'src-Reader-pw-7f3a');
+  const vertrax = await pg('Vertrax-like (fixture)', tgt.host, tgt.port, 'dvt_target', 'tgt-Reader-pw-91c2');
+  const smartdrops = await pg('SmartDrops-like (fixture)', src.host, src.port, 'dvt_source', 'src-Reader-pw-7f3a');
+
+  const querySetId = await upsertQuerySet(projectId, 'Fuel order flow', fixture('flows/ascend_checks.sql'), fixture('flows/vertrax_checks.sql'), { source: 'ascend_checks.sql', target: 'vertrax_checks.sql' });
+
+  const rulesYaml = fixture('flows/rules.yaml');
+  const rules = parseRuleSet(rulesYaml);
+  if (!rules.ok) throw new Error(`fixtures/flows/rules.yaml is invalid: ${JSON.stringify(rules.errors)}`);
+  const ruleSet = await prisma.ruleSet.upsert({
+    where: { projectId_name: { projectId, name: 'fuel-order-rules' } },
+    create: { projectId, name: 'fuel-order-rules', yaml: rulesYaml, parsed: rules.ruleSet as unknown as Prisma.InputJsonValue, versions: { create: { version: 1, yaml: rulesYaml, changeNote: 'Demo seed' } } },
+    update: {},
+    select: { id: true },
+  });
+
+  const flowYaml = fixture('flows/flow.yaml');
+  const flow = parseFlow(flowYaml);
+  if (!flow.ok) throw new Error(`fixtures/flows/flow.yaml is invalid: ${JSON.stringify(flow.errors)}`);
+  const def = await prisma.flowDefinition.upsert({
+    where: { projectId_name: { projectId, name: flow.flow.flow } },
+    create: { projectId, name: flow.flow.flow, yaml: flowYaml, parsed: flow.flow as unknown as Prisma.InputJsonValue, versions: { create: { version: 1, yaml: flowYaml, changeNote: 'Demo seed' } } },
+    update: {},
+    select: { id: true },
+  });
+
+  const monitorId = await upsertMonitor(projectId, 'Fuel orders (flow)', {
+    enabled: true,
+    timezone: 'UTC',
+    checkSelection: 'ALL',
+    description: 'Follows each fixture order through Ascend and Vertrax via the SmartDrops key map. Manual: the fixture data sit on a fake clock (1–4 Dec 2026).',
+    sourceConnectionId: ascend,
+    targetConnectionId: vertrax,
+    bridgeConnectionId: smartdrops,
+    querySetId,
+    ruleSetId: ruleSet.id,
+    flowDefinitionId: def.id,
+    scheduleType: 'MANUAL',
+    scheduleConfig: { type: 'MANUAL' },
+    cronExpressions: [],
+    windowMode: 'NONE',
+  });
+  return { projectId, monitorId };
 }

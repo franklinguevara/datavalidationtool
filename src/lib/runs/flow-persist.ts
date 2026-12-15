@@ -1,7 +1,7 @@
 import 'server-only';
-import type { Prisma } from '@/generated/prisma/client';
+import { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/db';
-import type { FlowOutput, InstanceResult, PriorInstance, StageState, System } from '@/lib/flows/engine';
+import { worstFirst, type FlowOutput, type InstanceResult, type PriorInstance, type StageState, type System } from '@/lib/flows/engine';
 import type { AttributeValue, FlowDefinition } from '@/lib/flows/types';
 import { audit, SYSTEM_AUDIT } from '@/lib/repos/audit';
 
@@ -92,6 +92,8 @@ function instanceData(i: InstanceResult, p: PersistInput) {
     closedAt: i.closedAt,
     reopenedAt: i.reopenedAt,
     lastEvaluatedRunId: p.runId,
+    // Worst first, as the engine orders them: the work list shows the first one.
+    problems: i.problems.length ? (worstFirst(i.problems).map((pr) => ({ stageId: pr.stageId, system: pr.system, rule: pr.rule, facet: pr.facet, tier: pr.tier, kind: pr.kind, detail: pr.detail })) as Prisma.InputJsonValue) : Prisma.DbNull,
   };
 }
 
@@ -130,6 +132,9 @@ export async function persistFlowEvaluation(p: PersistInput): Promise<PersistSum
               occurrences: e.occurrences,
               totals: json(e.totals),
               worstValueTier: e.worstValueTier,
+              dueAt: e.dueAt,
+              overdue: e.overdue,
+              outOfOrder: e.outOfOrder,
               problems: e.problems.length ? (e.problems.map((pr) => ({ rule: pr.rule, tier: pr.tier, detail: pr.detail, facet: pr.facet, system: pr.system })) as Prisma.InputJsonValue) : undefined,
               updatedRunId: p.runId,
             })),

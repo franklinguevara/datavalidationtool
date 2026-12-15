@@ -557,7 +557,8 @@ export function evaluateFlow(input: FlowInput): FlowOutput {
   }
 }
 
-function worstFirst(problems: Problem[]): Problem[] {
+/** Extreme before Review, progression before value problems; stable otherwise. */
+export function worstFirst(problems: readonly Problem[]): Problem[] {
   const rank = (p: Problem) => (p.tier === 'EXTREME' ? 0 : 1) + (p.kind === 'progression' ? 0 : 0.5);
   return [...problems].sort((a, b) => rank(a) - rank(b));
 }

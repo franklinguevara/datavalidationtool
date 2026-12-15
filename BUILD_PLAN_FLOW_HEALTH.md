@@ -45,12 +45,12 @@ Rough total: 8–10 working days with a single Claude Code session, about 5 with
 **Checkpoint:** fixture run hour by hour (fake clock) produces `fixtures/flows/expected.json`; a 3,000-instance synthetic run finishes in < 5 minutes. ✅ `test/integration/flows.test.ts` (6 runs at 1h–80h match; 3,000 instances twice ≈ 13 s; D-139).
 
 ## FH4 — UI (spec §7)
-- [ ] Project type at creation; tabs per type.
-- [ ] Flows tab: YAML editor with live validation, stage preview diagram, versions.
-- [ ] Flow board: KPI strip, per-stage funnel (Ascend vs Vertrax), work list with filters and search, 30-day trend.
-- [ ] Order page: two-lane timeline, stage detail table, history, triage panel.
+- [x] Project type at creation; tabs per type.
+- [x] Flows tab: YAML editor with live validation, stage preview diagram, versions.
+- [x] Flow board: KPI strip, per-stage funnel (Ascend vs Vertrax), work list with filters and search, 30-day trend.
+- [x] Order page: two-lane timeline, stage detail table, history, triage panel.
 
-**Checkpoint:** manual walkthrough on fixtures; axe clean; Report Reader sees read-only views.
+**Checkpoint:** manual walkthrough on fixtures; axe clean; Report Reader sees read-only views. ✅ `e2e/flows.spec.ts` (6 tests: project type, flow editor, fake-clock replay, board, order page, Report Reader; axe on every screen) and `test/integration/flows.test.ts` (board, order page, type change) pass; screenshots reviewed (D-140).
 
 ## FH5 — Triage and readiness (spec §6)
 - [ ] Triage records on Broken/Diverged, one-business-day due dates from the business calendar, overdue counts, bulk assign, Accepted → analyst decision (MR §8).

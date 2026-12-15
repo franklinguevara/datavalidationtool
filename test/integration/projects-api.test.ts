@@ -79,7 +79,7 @@ describe('projects API (SPEC §12)', () => {
     expect(await prisma.connection.count({ where: { projectId: id } })).toBe(0);
     expect(await prisma.monitor.count({ where: { projectId: id } })).toBe(0);
     const audit = await prisma.auditEvent.findFirstOrThrow({ where: { action: 'project.created', targetId: id } });
-    expect(audit.details).toEqual({ timezone: 'America/Guatemala' });
+    expect(audit.details).toEqual({ timezone: 'America/Guatemala', type: 'MIGRATION_VALIDATION' });
 
     const list = await (await listProjectsRoute(get('http://dvt.test/api/projects?bu=default'))).json();
     expect(list.projects.find((p: { id: string }) => p.id === id)).toMatchObject({ monitors: 0, monitorsEnabled: 0, engines: [], nextRun: null, lastRun: null });

@@ -28,6 +28,11 @@ export const sqlFileSchema = z.object({
 });
 export type SqlFileInput = z.infer<typeof sqlFileSchema>;
 
+/** FH C1: what the project is for. Parallel environment projects also get flows, the flow board, triage and readiness. */
+export const projectTypeSchema = z.enum(['MIGRATION_VALIDATION', 'PARALLEL_ENVIRONMENT']);
+export type ProjectTypeValue = z.infer<typeof projectTypeSchema>;
+export const projectTypeChangeSchema = z.object({ type: projectTypeSchema }).strict();
+
 export const projectNameSchema = z.string().trim().min(1, 'Project name is required').max(120);
 
 /**
@@ -42,6 +47,8 @@ export const projectCreateSchema = z
     description: z.string().trim().max(2000).nullish(),
     /** Default time zone for new monitors and for dates shown in the project. */
     timezone: timezoneSchema,
+    /** FH C1; defaults to migration validation. */
+    type: projectTypeSchema.default('MIGRATION_VALIDATION'),
   })
   .strict();
 export type ProjectCreateInput = z.infer<typeof projectCreateSchema>;
