@@ -394,7 +394,8 @@ const makeSuggestion = async (projectId: string) => {
 async function makeProject(buId: string, name: string): Promise<{ projectId: string; checkId: string; runId: string; checkResultId: string; defectId: string }> {
   const project = await prisma.project.create({ data: { buId, name: `${name}-${tag}-${randomUUID().slice(0, 6)}` } });
   createdProjects.push(project.id);
-  const check = await prisma.check.create({ data: { projectId: project.id, name: 'row_count', sourceSql: 'SELECT 1 AS n', targetSql: 'SELECT 1 AS n', sortOrder: 0 } });
+  const qs = await prisma.querySet.create({ data: { projectId: project.id, name: 'Default', sourceFileName: 'm.sql', sourceFile: '-- @check: row_count\nSELECT 1 AS n;\n' } });
+  const check = await prisma.check.create({ data: { projectId: project.id, querySetId: qs.id, name: 'row_count', sourceSql: 'SELECT 1 AS n', targetSql: 'SELECT 1 AS n', sortOrder: 0 } });
   const run = await prisma.run.create({
     data: { projectId: project.id, trigger: 'MANUAL', status: 'NEEDS_REVIEW', rawStatus: 'NEEDS_REVIEW', snapshot: {}, startedAt: new Date(), finishedAt: new Date() },
   });

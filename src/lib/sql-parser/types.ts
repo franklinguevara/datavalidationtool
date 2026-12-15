@@ -1,5 +1,5 @@
 export type DirectiveName =
-  'description' | 'key' | 'ignore' | 'tolerance' | 'case_insensitive' | 'trim' | 'disabled';
+  'description' | 'key' | 'ignore' | 'tolerance' | 'case_insensitive' | 'trim' | 'disabled' | 'window_tz';
 
 export interface ParsedCheck {
   name: string;
@@ -13,6 +13,8 @@ export interface ParsedCheck {
   caseInsensitive: boolean;
   trim: boolean;
   disabled: boolean;
+  /** `-- @window_tz:` (MR §2.4): the IANA zone this side's window values are bound in; null = the monitor's. */
+  windowTz: string | null;
   /** 1-based line of the `-- @check:` header. */
   lineStart: number;
   /** Directives explicitly written in the file (used to detect source/target conflicts). */
@@ -49,6 +51,9 @@ export interface PairedCheck {
   caseInsensitive: boolean;
   trim: boolean;
   disabled: boolean;
+  /** `@window_tz` of each side (a reused source file sets both); null = the monitor's time zone. */
+  sourceWindowTz: string | null;
+  targetWindowTz: string | null;
   sortOrder: number;
 }
 

@@ -36,6 +36,16 @@ SELECT ID, V FROM t;`);
     expect(r.checks[1]).toMatchObject({ trim: true, sortOrder: 1, targetSql: 'SELECT 2 AS x' });
   });
 
+  it('keeps @window_tz per side; a reused source file sets both sides', () => {
+    const src = parseChecksFile('-- @check: a\n-- @window_tz: America/Chicago\nSELECT 1 FROM s WHERE d >= {{window_start}};');
+    const tgt = parseChecksFile('-- @check: a\n-- @window_tz: UTC\nSELECT 1 FROM t WHERE d >= {{window_start}};');
+    const r = pairChecks(src, tgt);
+    expect(r.warnings).toEqual([]);
+    expect(r.checks[0]).toMatchObject({ sourceWindowTz: 'America/Chicago', targetWindowTz: 'UTC' });
+    expect(pairChecks(src, parseChecksFile('-- @check: a\nSELECT 1 FROM t WHERE d >= {{window_start}};')).checks[0]).toMatchObject({ sourceWindowTz: 'America/Chicago', targetWindowTz: null });
+    expect(pairChecks(src, null).checks[0]).toMatchObject({ sourceWindowTz: 'America/Chicago', targetWindowTz: 'America/Chicago' });
+  });
+
   it('reuses the source file when the target file is empty or absent', () => {
     const src = parseChecksFile('-- @check: a\nSELECT 1;');
     for (const tgt of [null, '', '   \n']) {

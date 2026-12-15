@@ -176,7 +176,6 @@ export function MonitorWizard({
   querySets,
   ruleSets,
   peers,
-  syncFromProject = false,
 }: {
   mode: 'create' | 'edit';
   projectId: string;
@@ -187,7 +186,6 @@ export function MonitorWizard({
   querySets: WizardQuerySet[];
   ruleSets: WizardRuleSet[];
   peers: { id: string; name: string }[];
-  syncFromProject?: boolean;
 }) {
   const router = useRouter();
   const [f, setF] = useState<FormState>(() => stateOf(initial));
@@ -303,7 +301,6 @@ export function MonitorWizard({
   return (
     <div className="space-y-6">
       <StepIndicator step={step} reached={reached} hasErrors={(s) => errorsOf(s).length > 0} onSelect={go} />
-      {syncFromProject && mode === 'edit' ? <p className="rounded-md border bg-surface-sunken px-3 py-2 text-sm text-muted-foreground">{t.monitors.detachedNote}</p> : null}
 
       <form
         noValidate

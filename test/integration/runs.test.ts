@@ -6,14 +6,12 @@ import { deleteExpiredRuns, recoverStaleRuns, STALE_REASON } from '@/lib/jobs/ma
 import { requestMonitorRun } from '@/lib/jobs/monitor-runs';
 import { monitorScheduleKey, reconcileSchedules, syncMonitorSchedules, syncProjectSchedules } from '@/lib/jobs/schedules';
 import { handleRunJob } from '@/lib/jobs/worker';
-import { createMonitorRun } from '@/lib/runs/create-monitor-run';
-import { OVERLAP_REASON } from '@/lib/runs/create-run';
+import { createMonitorRun, OVERLAP_REASON } from '@/lib/runs/create-monitor-run';
 import { executeRun } from '@/lib/runs/execute-run';
 import { expected as crossEngineExpected } from '../../fixtures/cross-engine-customers/model';
 import { sha256 } from '@/lib/runs/evidence';
 import type { RunSnapshot } from '@/lib/runs/snapshot';
-import { expectedChecks, FIXTURES, readFixture } from './helpers';
-import { seedLegacyProject } from './legacy-project';
+import { expectedChecks, readFixture } from './helpers';
 
 /** The answer keys record the comparison (SPEC §16): PASS/FAIL. Without a rule set a check with differences is REVIEW (A2, D-122). */
 const asComparison = (status: string) => {
@@ -44,7 +42,7 @@ async function cloneProject(fromId: string, name: string, overrides: { targetPor
     where: { projectId_name: { projectId: fromId, name: 'Default' } },
     include: { project: true, sourceConnection: true, targetConnection: true, querySet: { include: { checks: true } } },
   });
-  const p = await prisma.project.create({ data: { buId: m.project.buId, name: `${PREFIX}${name}-${Date.now()}`, scheduleType: 'MANUAL', cronExpressions: [] } });
+  const p = await prisma.project.create({ data: { buId: m.project.buId, name: `${PREFIX}${name}-${Date.now()}` } });
   const copy = async (conn: typeof m.sourceConnection, port?: number) => {
     const c = omit(conn, ['id', 'projectId', 'createdAt', 'updatedAt']);
     return (await prisma.connection.create({ data: { ...c, options: c.options ?? undefined, port: port ?? c.port, projectId: p.id } })).id;
@@ -351,33 +349,21 @@ describe('pg-boss schedules and jobs', () => {
     expect(await mine()).toEqual([]);
   });
 
-  it('reconcile migrates pre-monitor projects only, removes orphan and pre-monitor schedules, and recreates missing ones', async () => {
+  it('reconcile removes orphan and unknown schedules and recreates missing ones', async () => {
     const boss = await getBoss();
     await boss.schedule(RUN_QUEUE, '0 0 * * *', { monitorId: 'gone', trigger: 'SCHEDULED' }, { key: monitorScheduleKey('gone', 0), tz: 'UTC' });
-    await boss.schedule(RUN_QUEUE, '0 0 * * *', { projectId: 'old', trigger: 'SCHEDULED' }, { key: 'project/old/0', tz: 'UTC' });
-    const buId = (await prisma.project.findUniqueOrThrow({ where: { id: ids['Demo: Postgres → Postgres'] } })).buId;
-    const legacyId = await seedLegacyProject({
-      buId,
-      name: `${PREFIX}reconcile-${Date.now()}`,
-      schedule: { type: 'EVERY_N_HOURS', everyHours: 4, minute: 0 },
-      source: { connection: { ...FIXTURES.sourcePg, label: 'Src' }, content: readFixture('fixtures/checks/source_checks.sql') },
-      target: { connection: { ...FIXTURES.targetPg, label: 'Tgt' }, content: readFixture('fixtures/checks/target_checks.sql') },
-    });
-    // A new, empty workspace is not a pre-monitor project (D-130): reconcile leaves it alone.
-    const empty = await prisma.project.create({ data: { buId, name: `${PREFIX}empty-${Date.now()}`, cronExpressions: [] } });
-    await prisma.connection.create({ data: { projectId: empty.id, name: 'Lonely', label: 'Lonely', engine: 'POSTGRES', host: 'h', database: 'd', username: 'u' } });
+    await boss.schedule(RUN_QUEUE, '0 0 * * *', { runId: 'old' }, { key: 'project/old/0', tz: 'UTC' });
+    const p = await cloneProject(ids['Demo: Postgres → Postgres'], 'reconcile');
+    await prisma.monitor.update({ where: { id: p.monitorId }, data: { enabled: true, scheduleType: 'EVERY_N_HOURS', scheduleConfig: { everyHours: 4, minute: 0 }, cronExpressions: ['0 */4 * * *'] } });
 
     const r = await reconcileSchedules();
     expect(r.removed).toBeGreaterThanOrEqual(2);
-    expect(r.migrated).toBeGreaterThanOrEqual(1);
-    const m = await prisma.monitor.findFirstOrThrow({ where: { projectId: legacyId }, select: { id: true, syncFromProject: true } });
-    expect(m.syncFromProject).toBe(true);
-    expect(await prisma.monitor.count({ where: { projectId: empty.id } })).toBe(0);
-    expect(await prisma.querySet.count({ where: { projectId: empty.id } })).toBe(0);
     const keys = (await boss.getSchedules(RUN_QUEUE)).map((s) => s.key);
     expect(keys).not.toContain(monitorScheduleKey('gone', 0));
     expect(keys).not.toContain('project/old/0');
-    expect(keys).toContain(monitorScheduleKey(m.id, 0));
+    expect(keys).toContain(monitorScheduleKey(p.monitorId, 0));
+    await prisma.monitor.update({ where: { id: p.monitorId }, data: { enabled: false } });
+    await syncMonitorSchedules(p.monitorId);
   });
 
   it('a scheduled job creates and executes a run; a manual job executes its pre-created run', async () => {
@@ -395,7 +381,7 @@ describe('pg-boss schedules and jobs', () => {
     await handleRunJob({ runId: queued.runId });
     expect(await prisma.run.findUniqueOrThrow({ where: { id: queued.runId } })).toMatchObject({ trigger: 'MANUAL', status: 'NEEDS_REVIEW' });
 
-    // Invalid payloads, deleted monitors and pre-monitor jobs for deleted projects are ignored without throwing.
+    // Invalid payloads (including pre-monitor project jobs) and deleted monitors are ignored without throwing.
     await expect(handleRunJob({ nope: true })).resolves.toBeUndefined();
     await expect(handleRunJob({ monitorId: 'gone', trigger: 'SCHEDULED' })).resolves.toBeUndefined();
     await expect(handleRunJob({ projectId: 'gone', trigger: 'SCHEDULED' })).resolves.toBeUndefined();

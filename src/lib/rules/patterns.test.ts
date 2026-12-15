@@ -89,7 +89,7 @@ describe('pattern helpers', () => {
     expect(patternRule('eq:round:2')).toEqual({ kind: 'equal_after', chain: [{ op: 'round', arg: 2 }] });
     expect(patternRule('num:pct:0.5')).toEqual({ kind: 'numeric', measure: 'pct' });
     expect(patternRule('struct:MISSING_IN_SOURCE')).toEqual({ kind: 'defect_type', defectType: 'MISSING_IN_SOURCE' });
-    expect(patternRule('eq:time_shift:5')).toBeNull();
+    expect(patternRule('eq:time_shift:5')).toEqual({ kind: 'equal_after', chain: [{ op: 'time_shift_hours', arg: 5 }] });
     expect(patternRule('unexplained')).toBeNull();
   });
 

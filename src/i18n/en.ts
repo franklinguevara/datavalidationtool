@@ -1051,7 +1051,6 @@ export const en = {
       ready: 'Data ready',
       configured: 'Freshness check on',
     },
-    detachedNote: 'Editing this monitor here stops it following the project form.',
     // Run now dialog
     runNowTitle: (name: string) => `Run ${name} now`,
     runNowBody: 'Runs the checks the monitor selects, with the window it would use now, unless you choose otherwise.',
@@ -1150,7 +1149,7 @@ export const en = {
       exampleInherited: 'When started by another monitor, the run checks that monitor’s window.',
       freshness: 'Freshness check',
       freshnessToggle: 'Wait until the data is ready',
-      freshnessHint: 'A query that returns a row with ready = true (or any row) once the data has loaded. DVT retries until it does.',
+      freshnessHint: 'A query that returns one row with a ready column (true when loaded) or a last_loaded_at timestamp (ready once it reaches the window end). DVT retries until the data is ready.',
       freshnessSource: 'Source query',
       freshnessTarget: 'Target query',
       retryEvery: 'Retry every (minutes)',

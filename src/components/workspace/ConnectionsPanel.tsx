@@ -266,7 +266,7 @@ function ConnectionSheet({
   const saved = useMemo(() => savedSecretsFromDto(connection), [connection]);
   const [name, setName] = useState(connection?.name ?? connection?.label ?? '');
   const [max, setMax] = useState(String(Math.min(connection?.maxConcurrentQueries ?? maxConcurrency, maxConcurrency)));
-  const [form, setForm] = useState<ConnectionFormState>(() => (connection ? stateFromDto(connection) : emptyConnectionState(null)));
+  const [form, setForm] = useState<ConnectionFormState>(() => (connection ? stateFromDto(connection) : emptyConnectionState()));
   const [lastTest, setLastTest] = useState<LastTest>(null);
   const [saving, setSaving] = useState(false);
   const [showErrors, setShowErrors] = useState(false);

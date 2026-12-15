@@ -16,7 +16,6 @@ import type { ParseSummary } from '@/lib/api-types';
 import { notFound, ServiceError } from '@/lib/projects/errors';
 import type { StoredPairing } from '@/lib/projects/pairing';
 
-type Role = 'SOURCE' | 'TARGET';
 export type LastTest = { ok: boolean; message: string } | null | undefined;
 
 const blank = (v: string | null | undefined) => v === undefined || v === null || v === '';
@@ -43,13 +42,12 @@ export type ExistingSecrets = Partial<
 >;
 
 /** Connection fields for Prisma (never stores plaintext secrets). */
-/** `role` null = a workspace connection (D-121): its label is the input's label. */
-export function connectionData(input: ConnectionInput, role: Role | null, lastTest: LastTest, existing: ExistingSecrets = {}) {
+export function connectionData(input: ConnectionInput, lastTest: LastTest, existing: ExistingSecrets = {}) {
   const knownSecrets = [...secretsOfInput(input), ...storedSecrets(existing)];
   const sf = input.engine === 'SNOWFLAKE';
   const ssh = !sf && input.connectionType === 'SSH_TUNNEL' ? input.ssh : null;
   return {
-    label: input.label?.trim() || (role === 'SOURCE' ? 'Source database' : role === 'TARGET' ? 'Target database' : 'Database'),
+    label: input.label?.trim() || 'Database',
     engine: input.engine,
     connectionType: ssh ? ('SSH_TUNNEL' as const) : ('DIRECT' as const),
     host: sf ? null : (input.host ?? null),
@@ -145,7 +143,7 @@ export async function createProject(input: ProjectCreateInput, buId: string, by:
   try {
     return await prisma.$transaction(async (tx) => {
       const p = await tx.project.create({
-        data: { buId, name: input.name, description: input.description || null, timezone: input.timezone, scheduleType: 'MANUAL', cronExpressions: [] },
+        data: { buId, name: input.name, description: input.description || null, timezone: input.timezone },
         select: { id: true },
       });
       await audit(tx, { ...by, action: 'project.created', buId, target: { type: 'project', id: p.id, label: input.name }, details: { timezone: input.timezone } });

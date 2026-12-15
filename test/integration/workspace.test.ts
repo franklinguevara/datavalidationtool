@@ -53,8 +53,6 @@ beforeAll(async () => {
   });
   projectId = ws.projectId;
   sourceConnectionId = ws.sourceConnectionId;
-  // As if migrate-to-monitors made it (D-119): query set edits detach it.
-  await prisma.monitor.update({ where: { id: ws.monitorId! }, data: { syncFromProject: true } });
   await prisma.projectAccess.create({ data: { projectId, userId: reader } });
 }, 60_000);
 
@@ -73,8 +71,9 @@ describe('workspace connections', () => {
     const created = await json(await createConnectionRoute(call(maintainer, body), ctx({ id: projectId })), 201);
     connectionId = created.id;
     const one = await json(await getConnectionRoute(call(reader), ctx({ id: connectionId })), 200);
-    expect(one).toMatchObject({ name: 'Warehouse', role: null, maxConcurrentQueries: 2, hasPassword: true, usedBy: [] });
+    expect(one).toMatchObject({ name: 'Warehouse', maxConcurrentQueries: 2, hasPassword: true, usedBy: [] });
     expect(JSON.stringify(one)).not.toContain(SECRET);
+    expect(one).not.toHaveProperty('role');
     expect(JSON.stringify(one)).not.toContain('passwordEnc');
 
     const list = await json(await listConnectionsRoute(call(reader), ctx({ id: projectId })), 200);
@@ -166,8 +165,8 @@ describe('query sets', () => {
     expect(await prisma.querySet.count({ where: { projectId, name: 'Broken' } })).toBe(0);
   });
 
-  it('versions every file change, keeps history, and detaches a project-synced monitor', async () => {
-    const synced = await prisma.monitor.findFirstOrThrow({ where: { projectId, syncFromProject: true } });
+  it('versions every file change and keeps history', async () => {
+    const synced = await prisma.monitor.findFirstOrThrow({ where: { projectId, name: 'Default' } });
     await prisma.monitor.update({ where: { id: synced.id }, data: { querySetId } });
 
     const r = await json(await putQuerySetRoute(call(maintainer, { targetFile: null }, 'PUT'), ctx({ id: querySetId })), 200);
@@ -180,9 +179,8 @@ describe('query sets', () => {
     expect(v.versions[0]).toMatchObject({ targetFile: null, author: `WS Maintainer ${tag}` });
     expect(v.versions[1].targetFile).toBe(TARGET_SQL);
 
-    expect((await prisma.monitor.findUniqueOrThrow({ where: { id: synced.id } })).syncFromProject).toBe(false);
     const audit = await prisma.auditEvent.findFirstOrThrow({ where: { action: 'querySet.updated', targetId: querySetId }, orderBy: { occurredAt: 'asc' } });
-    expect(audit.details).toMatchObject({ changed: ['targetFile'], version: 2, monitorsDetachedFromProjectForm: [synced.name] });
+    expect(audit.details).toMatchObject({ changed: ['targetFile'], version: 2, monitorsAffected: [synced.name] });
     expect(JSON.stringify(audit.details)).not.toContain('SELECT');
 
     const blocked = await json(await deleteQuerySetRoute(call(maintainer, undefined, 'DELETE'), ctx({ id: querySetId })), 409);

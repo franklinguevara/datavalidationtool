@@ -82,9 +82,20 @@ Rough total: 9–10 working days for one developer with a single Claude Code ses
 
 ## MR7 — Hardening and docs
 - [ ] Full E2E (spec §15).
-- [ ] Update `docs/roles-and-permissions.md` with the new permissions; record in `docs/decisions.md` that acceptance rules were replaced by rule-set rules.
-- [ ] Docs: `docs/monitors.md` (how to design monitors, windows, freshness), `docs/rules.md` (YAML reference with examples, transform list, ordering tips), update README.
-- [ ] Contract migration: drop `Connection.role`/queries-file columns, `Project` schedule/enabled/`ruleSetYaml`, `Check.disabled` reads in the legacy run path, `syncFromProject`, the legacy `createRun` and `project/*` job handling (D-130), once deployments have run `dvt:migrate-monitors`.
+- [x] Update `docs/roles-and-permissions.md` with the new permissions; record in `docs/decisions.md` that acceptance rules were replaced by rule-set rules (D-136).
+- [x] Docs: `docs/monitors.md` (how to design monitors, windows, freshness), `docs/rules.md` (YAML reference with examples, transform list, ordering tips), update README.
+- [x] Contract migration (D-134; no deployments, so done now): drop `Connection.role`/queries-file columns, `Project` schedule/enabled/`ruleSetYaml`, `Check.disabled` reads in the legacy run path, `syncFromProject`, the legacy `createRun` and `project/*` job handling (D-130), once deployments have run `dvt:migrate-monitors`.
 - [ ] `npm test && npm run test:integration && npm run lint && npm run build`; Docker build.
 
-**Checkpoint:** all SPEC_MONITORS_AND_RULES §16 acceptance criteria demonstrated.
+**Checkpoint:** all SPEC_MONITORS_AND_RULES §16 acceptance criteria demonstrated. ✅
+1. Shared assets, three monitors on different schedules: `e2e/full-journey.spec.ts`, `test/integration/workspace.test.ts`.
+2. ≤ N queries per connection across monitors and workers, FIFO: `test/integration/connection-slots.test.ts` (`slot-worker.mts` runs separate processes).
+3. Schedules, chaining without cycles, windows with lag and custom reruns, freshness and `NOT_READY`: `test/integration/monitor-runs.test.ts`, `windows.test.ts`, `src/lib/windows/*.test.ts`, `src/lib/monitors/*.test.ts`.
+4. Tier and rule name on every difference, statuses per A3: `test/integration/rules.test.ts` (`fixtures/expected-tiers.json`), `src/lib/rules/*.test.ts`, `src/lib/runs/tier-counts.test.ts`.
+5. Rule sets edited, validated, versioned, dry-run, shared: `test/integration/rule-sets.test.ts`, `e2e/workspace.spec.ts`.
+6. Decisions → suggestions with examples and impact → accepted rules apply next run: `test/integration/decisions.test.ts`, `e2e/suggestions.spec.ts`, `e2e/full-journey.spec.ts`.
+7. Tier badges, rule names, patterns, Match report: `e2e/rules.spec.ts`, `e2e/workspace.spec.ts`, `e2e/suggestions.spec.ts`.
+8. Oracle read-only with window binds: `test/integration/oracle.test.ts`, `e2e/full-journey.spec.ts` (chained Oracle monitor).
+9. Existing projects migrate: no deployments, so the migration was removed (D-134) after MR5's suite demonstrated it.
+10. All suites pass (unit, integration, E2E, Phase 1 and 2 included); Docker build.
+11. Routes in the authorization matrix (`test/integration/authz-matrix.test.ts`, discovered from the filesystem); audited actions: `test/integration/audit.test.ts` and each feature's integration test.

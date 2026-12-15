@@ -5,7 +5,6 @@ import { logger } from '@/lib/logger';
 import { chainFires, type ChainCondition } from '@/lib/monitors/chain';
 import { SYSTEM_AUDIT, type AuditCtx } from '@/lib/repos/audit';
 import { createMonitorRun } from '@/lib/runs/create-monitor-run';
-import { migrateProject } from '@/lib/repos/monitor-migration';
 import type { TimeWindow } from '@/lib/windows';
 import { enqueueRun } from './enqueue';
 
@@ -42,13 +41,7 @@ export type ProjectRunNowResult =
 export async function requestProjectRun(projectId: string, by: AuditCtx = SYSTEM_AUDIT): Promise<ProjectRunNowResult> {
   const project = await prisma.project.findUnique({ where: { id: projectId }, select: { id: true } });
   if (!project) return { status: 'NOT_FOUND' };
-  let monitors = await prisma.monitor.findMany({ where: { projectId, enabled: true }, orderBy: { createdAt: 'asc' }, select: { id: true } });
-  if (!monitors.length && !(await prisma.monitor.count({ where: { projectId } }))) {
-    // Not migrated yet (MR §11.1): migrate now, so the project form keeps working (D-119).
-    const report = await migrateProject(projectId, { dryRun: false });
-    if (report.problems.length) return { status: 'INVALID', message: `Checks cannot run until the project is fixed: ${report.problems.join('; ')}` };
-    monitors = await prisma.monitor.findMany({ where: { projectId, enabled: true }, orderBy: { createdAt: 'asc' }, select: { id: true } });
-  }
+  const monitors = await prisma.monitor.findMany({ where: { projectId, enabled: true }, orderBy: { createdAt: 'asc' }, select: { id: true } });
   if (!monitors.length) return { status: 'INVALID', message: 'This project has no enabled monitor to run' };
   const runIds: string[] = [];
   const busy: string[] = [];

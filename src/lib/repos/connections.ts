@@ -65,7 +65,7 @@ export function storedConnectionById(connectionId: string) {
 
 export async function createConnection(scope: ProjectScope, input: WorkspaceConnectionInput, by: AuditCtx): Promise<{ id: string }> {
   const max = maxConcurrency(input.maxConcurrentQueries);
-  const data = connectionData({ ...input.connection, label: input.connection.label || input.name }, null, input.lastTest);
+  const data = connectionData({ ...input.connection, label: input.connection.label || input.name }, input.lastTest);
   try {
     return await prisma.$transaction(async (tx) => {
       const c = await tx.connection.create({ data: { ...data, projectId: scope.projectId, name: input.name, maxConcurrentQueries: max }, select: { id: true } });
@@ -97,7 +97,7 @@ export async function updateWorkspaceConnection(scope: ConnectionScope, input: W
     await prisma.$transaction(async (tx) => {
       const existing = await tx.connection.findUnique({ where: { id: scope.connectionId } });
       if (!existing) throw notFound('Connection');
-      const data = connectionData({ ...input.connection, label: input.connection.label || input.name }, existing.role, input.lastTest, existing);
+      const data = connectionData({ ...input.connection, label: input.connection.label || input.name }, input.lastTest, existing);
       await tx.connection.update({ where: { id: existing.id }, data: { ...data, name: input.name, maxConcurrentQueries: max } });
       const before = { ...pick(existing, AUDITED_CONNECTION_COLUMNS), name: existing.name, maxConcurrentQueries: existing.maxConcurrentQueries };
       const after = { ...pick(data, AUDITED_CONNECTION_COLUMNS), name: input.name, maxConcurrentQueries: max };

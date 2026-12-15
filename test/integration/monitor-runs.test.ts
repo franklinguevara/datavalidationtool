@@ -110,9 +110,7 @@ beforeAll(async () => {
   await prisma.buMembership.create({ data: { buId, userId: reader, role: 'READER' } });
   await prisma.projectAccess.create({ data: { projectId, userId: reader } });
 
-  // The Default monitor stands in for one migrate-to-monitors made (D-119): it follows the old project.
   defaultMonitorId = ws.monitorId!;
-  await prisma.monitor.update({ where: { id: defaultMonitorId }, data: { syncFromProject: true } });
   sourceConnId = ws.sourceConnectionId;
   targetConnId = ws.targetConnectionId;
 
@@ -238,7 +236,7 @@ describe('running a monitor (MR §2.2, §2.4)', () => {
     if (other.status === 'RUNNING') await executeRun(other.runId);
   });
 
-  it('a schedule tick runs the monitor; disabled monitors are ignored; a pre-monitor project tick runs the Default monitor', async () => {
+  it('a schedule tick runs the monitor; disabled monitors and pre-monitor project jobs are ignored', async () => {
     const id = await createMonitor({ name: 'Ticked' });
     await handleRunJob({ monitorId: id, trigger: 'SCHEDULED' });
     const queued = await prisma.run.findFirstOrThrow({ where: { monitorId: id } });
@@ -250,11 +248,9 @@ describe('running a monitor (MR §2.2, §2.4)', () => {
     await handleRunJob({ monitorId: off, trigger: 'SCHEDULED' });
     expect(await prisma.run.count({ where: { monitorId: off } })).toBe(0);
 
-    const before = await prisma.run.count({ where: { monitorId: defaultMonitorId } });
+    const before = await prisma.run.count({ where: { projectId } });
     await handleRunJob({ projectId, trigger: 'SCHEDULED' });
-    expect(await prisma.run.count({ where: { monitorId: defaultMonitorId } })).toBe(before + 1);
-    const tick = await prisma.run.findFirstOrThrow({ where: { monitorId: defaultMonitorId }, orderBy: { startedAt: 'desc' } });
-    await executeRun(tick.id);
+    expect(await prisma.run.count({ where: { projectId } })).toBe(before);
   });
 
   it('Run now on the project starts every enabled monitor', async () => {
@@ -360,14 +356,14 @@ describe('freshness (MR §2.5)', () => {
 });
 
 describe('editing and deleting', () => {
-  it('editing a migrated Default monitor detaches it from the old project', async () => {
+  it('editing a monitor saves its new schedule', async () => {
     const m = await prisma.monitor.findUniqueOrThrow({ where: { id: defaultMonitorId } });
     const res = await putMonitorRoute(
       call(maintainer, body({ name: 'Default', querySetId: m.querySetId, checkSelection: m.checkSelection, schedule: { type: 'DAILY', time: '06:00' } }), 'PUT'),
       ctx({ id: defaultMonitorId }),
     );
     expect(res.status, await res.clone().text()).toBe(200);
-    expect(await prisma.monitor.findUniqueOrThrow({ where: { id: defaultMonitorId } })).toMatchObject({ syncFromProject: false, scheduleType: 'DAILY' });
+    expect(await prisma.monitor.findUniqueOrThrow({ where: { id: defaultMonitorId } })).toMatchObject({ scheduleType: 'DAILY', cronExpressions: ['0 6 * * *'] });
   });
 
   it('deleting keeps the runs in the project; refused while running', async () => {

@@ -14,13 +14,8 @@ export const PGBOSS_SCHEMA = 'pgboss';
  * Jobs on the run queue:
  * - `{ runId }`: execute an existing RUNNING run (Run now, chained runs, freshness retries).
  * - `{ monitorId, trigger: 'SCHEDULED' }`: a monitor's schedule tick (MR §2.2).
- * - `{ projectId, trigger, runId? }`: jobs queued before monitors (schedules `project/{id}/{n}`); they run the
- *   project's Default monitor until boot reconciliation removes those schedules.
  */
-export type RunJobData =
-  | { runId: string }
-  | { monitorId: string; trigger: 'SCHEDULED' }
-  | { projectId: string; trigger: 'MANUAL' | 'SCHEDULED'; runId?: string };
+export type RunJobData = { runId: string } | { monitorId: string; trigger: 'SCHEDULED' };
 
 const g = globalThis as unknown as { __dvtBoss?: Promise<PgBoss> };
 

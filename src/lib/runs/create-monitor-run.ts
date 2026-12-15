@@ -2,15 +2,15 @@ import 'server-only';
 import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/db';
 import { env } from '@/lib/env';
-import { logger } from '@/lib/logger';
 import { actorFields, audit, SYSTEM_AUDIT, type AuditCtx } from '@/lib/repos/audit';
-import { migrateProject } from '@/lib/repos/monitor-migration';
 import { customWindowProblem, monitorWindow, type ScheduleType, type TimeWindow, type WindowConfig, type WindowMode } from '@/lib/windows';
 import type { FreshnessConfig } from '@/lib/validation/monitor';
 import { sha256 } from './evidence';
 import { snapshotCheck, snapshotConnection, type RunSnapshot, type SnapshotMonitor } from './snapshot';
-import { OVERLAP_REASON } from './create-run';
 import { blockingPairingProblem, pairStoredFiles } from '@/lib/projects/pairing';
+
+/** The status reason of a SKIPPED run (SPEC §7.2 overlap protection). */
+export const OVERLAP_REASON = 'previous run still in progress';
 
 export type MonitorRunTrigger = 'MANUAL' | 'SCHEDULED' | 'CHAINED';
 
@@ -86,19 +86,9 @@ function pickWindow(m: LoadedMonitor, o: MonitorRunOptions, at: Date): { window:
 /**
  * Creates a monitor run with per-monitor overlap protection (MR §2.2). A per-monitor advisory lock
  * serializes concurrent callers (several ECS tasks, a schedule tick racing Run now or a chain).
- * The migrated Default monitor first takes over any edits made through the project form (D-119).
  */
 export async function createMonitorRun(monitorId: string, o: MonitorRunOptions): Promise<MonitorRunResult> {
   const by = o.by ?? SYSTEM_AUDIT;
-  const head = await prisma.monitor.findUnique({ where: { id: monitorId }, select: { projectId: true, syncFromProject: true } });
-  if (!head) return { status: 'NOT_FOUND' };
-  if (head.syncFromProject) {
-    try {
-      await migrateProject(head.projectId, { dryRun: false });
-    } catch (err) {
-      logger.warn({ monitorId, err: err instanceof Error ? err.message : String(err) }, 'could not sync the Default monitor from the project; running it as stored');
-    }
-  }
   const e = env();
   const triggeredByUserId = actorFields(by.actor).actorUserId;
   return prisma.$transaction(async (tx) => {

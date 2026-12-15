@@ -15,7 +15,7 @@ import type { ProjectScope, QuerySetScope } from './scope';
  * and replaces the set's checks. Audit details carry file names, SHA-free counts and versions, never SQL.
  */
 
-const MONITORS = { select: { id: true, name: true, syncFromProject: true }, orderBy: { name: 'asc' as const } } as const;
+const MONITORS = { select: { id: true, name: true }, orderBy: { name: 'asc' as const } } as const;
 
 /** Raises 400 with line-numbered details when a file does not parse or the files do not pair. */
 function assertPairs(p: StoredPairing): void {
@@ -39,6 +39,8 @@ function checkRows(projectId: string, querySetId: string, checks: PairedCheck[])
     caseInsensitive: c.caseInsensitive,
     trim: c.trim,
     disabled: c.disabled,
+    sourceWindowTz: c.sourceWindowTz,
+    targetWindowTz: c.targetWindowTz,
     sortOrder: c.sortOrder,
   }));
 }
@@ -212,8 +214,6 @@ export async function updateQuerySet(scope: QuerySetScope, input: QuerySetUpdate
           version,
         },
       });
-      const synced = changed.length ? q.monitors.filter((m) => m.syncFromProject) : [];
-      if (synced.length) await tx.monitor.updateMany({ where: { id: { in: synced.map((m) => m.id) } }, data: { syncFromProject: false } });
       if (changed.length) {
         await audit(tx, {
           ...by,
@@ -228,7 +228,6 @@ export async function updateQuerySet(scope: QuerySetScope, input: QuerySetUpdate
             checks: checkCount,
             removedChecks,
             monitorsAffected: q.monitors.map((m) => m.name),
-            monitorsDetachedFromProjectForm: synced.map((m) => m.name),
           },
         });
       }

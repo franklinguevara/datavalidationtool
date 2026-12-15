@@ -75,10 +75,19 @@ describe('buildSuggestions — thresholds (§9.3, A4)', () => {
     expect(suggestions.map((s) => s.column).sort()).toEqual(['fax', 'phone']);
   });
 
-  it('patterns that cannot become a rule (unexplained, time shift) make no suggestion', () => {
+  it('unexplained differences make no suggestion', () => {
     const unexplained = fiveOverTwoRuns({ s: 'Miami', t: 'Tampa' } as Partial<DecisionEvidence>);
+    expect(buildSuggestions(unexplained, cfg).suggestions).toEqual([]);
+  });
+
+  it('a consistent time shift becomes a time_shift_hours rule that catches its examples', () => {
     const shifted = fiveOverTwoRuns({ s: '2026-12-01 23:00:00', t: '2026-12-02 04:00:00' } as Partial<DecisionEvidence>);
-    expect(buildSuggestions([...unexplained, ...shifted], cfg).suggestions).toEqual([]);
+    const [s] = buildSuggestions(shifted, cfg).suggestions;
+    expect(s).toMatchObject({ pattern: 'eq:time_shift:5' });
+    expect(s!.yaml).toContain('time_shift_hours: 5');
+    const parsed = parseRuleSnippet(s!.yaml);
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed.errors));
+    for (const d of shifted) expect(ruleCatches(parsed.rule, d.checkName, { type: d.defectType, column: d.column, sourceValue: d.sourceValue, targetValue: d.targetValue })).toBe(true);
   });
 });
 

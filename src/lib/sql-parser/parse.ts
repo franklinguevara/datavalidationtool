@@ -38,7 +38,19 @@ const KNOWN = new Set<DirectiveName>([
   'case_insensitive',
   'trim',
   'disabled',
+  'window_tz',
 ]);
+
+/** A valid IANA time zone name (pure: Intl only). */
+function isTimeZone(tz: string): boolean {
+  if (!tz) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const splitList = (v: string) =>
   v
@@ -173,6 +185,7 @@ export function parseChecksFile(content: string): ParseResult {
       caseInsensitive: false,
       trim: false,
       disabled: false,
+      windowTz: null,
       lineStart,
       setDirectives: [],
     };
@@ -223,6 +236,10 @@ export function parseChecksFile(content: string): ParseResult {
             check.tolerance = new Decimal(value).toFixed();
           }
           break;
+        case 'window_tz':
+          if (!isTimeZone(value)) err(ln, `@window_tz must be an IANA time zone such as UTC or America/Chicago (got "${value}")`);
+          else check.windowTz = value;
+          break;
       }
     }
 
@@ -248,6 +265,8 @@ export function parseChecksFile(content: string): ParseResult {
       }
       const sqlEnd = Math.max(...analyses.map((a) => a.lastCodeEnd));
       check.sql = body.slice(0, sqlEnd).trim();
+      const windowed = analyses.some((a) => a.tokens.some((t) => t.kind === 'placeholder' && (WINDOW_PLACEHOLDERS as readonly string[]).includes(t.value)));
+      if (check.windowTz && !windowed) warn(lineStart, '@window_tz has no effect: the check uses neither {{window_start}} nor {{window_end}}');
     }
 
     if (check.setDirectives.includes('tolerance') && check.keyColumns.length === 0) {

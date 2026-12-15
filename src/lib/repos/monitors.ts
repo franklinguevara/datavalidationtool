@@ -236,7 +236,7 @@ export async function updateMonitor(scope: MonitorScope, m: MonitorInput, by: Au
       throwIfInvalid(v.errors);
       warnings = v.warnings;
       const data = columns(m);
-      await tx.monitor.update({ where: { id: scope.monitorId }, data: { ...data, syncFromProject: false } });
+      await tx.monitor.update({ where: { id: scope.monitorId }, data });
       await tx.monitorLink.deleteMany({ where: { downstreamId: scope.monitorId } });
       if (m.upstream.length) await tx.monitorLink.createMany({ data: m.upstream.map((u) => ({ upstreamId: u.monitorId, downstreamId: scope.monitorId, condition: u.condition })) });
       await rememberEngines(tx, m.querySetId, m.sourceConnectionId, m.targetConnectionId);
@@ -244,7 +244,7 @@ export async function updateMonitor(scope: MonitorScope, m: MonitorInput, by: Au
       const target = { type: 'monitor', id: scope.monitorId, label: m.name };
       if (before.enabled !== m.enabled) await audit(tx, { ...by, action: m.enabled ? 'monitor.enabled' : 'monitor.disabled', buId: scope.buId, target });
       const rest = changed.filter((k) => k !== 'enabled');
-      if (rest.length || before.syncFromProject) await audit(tx, { ...by, action: 'monitor.updated', buId: scope.buId, target, details: { changed: rest, upstream: m.upstream.length } });
+      if (rest.length) await audit(tx, { ...by, action: 'monitor.updated', buId: scope.buId, target, details: { changed: rest, upstream: m.upstream.length } });
     });
   } catch (e) {
     if (isUniqueViolation(e)) throw new ServiceError(409, 'MONITOR_NAME_TAKEN', 'A monitor with this name already exists in the project');
@@ -340,7 +340,6 @@ const BOARD_CONNECTION = { select: { id: true, name: true, label: true, engine: 
 const MONITOR_FULL = {
   ...MONITOR_SUMMARY,
   projectId: true,
-  syncFromProject: true,
   freshnessConfig: true,
   sourceConnection: BOARD_CONNECTION,
   targetConnection: BOARD_CONNECTION,

@@ -12,7 +12,8 @@ import type { ConnectionDto } from './projects/dto';
 import { connectionInputSchema } from './validation/connection';
 
 const pg = (): ConnectionFormState => ({
-  ...emptyConnectionState('SOURCE'),
+  ...emptyConnectionState(),
+  label: 'Source database',
   host: 'db.local',
   database: 'app',
   username: 'reader',
@@ -62,7 +63,6 @@ describe('connection form state', () => {
   it('a DTO round-trips into a form without any secret values', () => {
     const dto = {
       id: 'c1',
-      role: 'TARGET',
       label: 'Target',
       engine: 'MYSQL',
       connectionType: 'SSH_TUNNEL',
@@ -84,9 +84,6 @@ describe('connection form state', () => {
       options: null,
       queryTimeoutSec: 120,
       ssh: { host: 'bastion', port: 2222, username: 'tunnel', authMethod: 'PRIVATE_KEY', hasPassword: false, hasPrivateKey: true, hasPassphrase: false },
-      sqlFileName: null,
-      usesSourceFile: true,
-      sqlUploadedAt: null,
       lastTestedAt: null,
       lastTestOk: null,
       lastTestMessage: null,

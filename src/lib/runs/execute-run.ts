@@ -14,7 +14,6 @@ import { currentTierCounts } from './tier-counts';
 import { detectPatterns } from '@/lib/rules/patterns';
 import { requestSuggestionRefresh } from '@/lib/jobs/suggestions';
 import { acquireSlot } from './connection-slots';
-import { snapshotWindow } from './window';
 import { parseRuleSet, type RuleSet } from '@/lib/rules';
 import { freshnessVerdict, nextFreshnessAttempt } from '@/lib/monitors/freshness';
 import { bindWindow, usesWindow, type Engine, type TimeWindow } from '@/lib/windows';
@@ -279,7 +278,7 @@ export async function executeRun(runId: string): Promise<void> {
   const log = logger.child({ runId });
   const run = await prisma.run.findUnique({
     where: { id: runId },
-    include: { project: { include: { connections: true } }, monitor: { include: { sourceConnection: true, targetConnection: true } } },
+    include: { project: { select: { name: true, timezone: true, buId: true } }, monitor: { include: { sourceConnection: true, targetConnection: true } } },
   });
   if (!run || run.status !== 'RUNNING') {
     log.warn({ status: run?.status }, 'run not found or not RUNNING; nothing to execute');
@@ -292,7 +291,7 @@ export async function executeRun(runId: string): Promise<void> {
     log.error({ err: msg(err) }, 'could not load acceptance rules; defects stay open');
     return [];
   });
-  const ruleSet = loadRuleSet(run.monitorId ? await monitorRuleSetYaml(snapshot) : run.project.ruleSetYaml, projectLog);
+  const ruleSet = loadRuleSet(run.monitorId ? await monitorRuleSetYaml(snapshot) : null, projectLog);
   const e = env();
   const timezone = run.monitor?.timezone ?? run.project.timezone;
   const label = run.monitor ? `${run.project.name} · ${run.monitor.name}` : run.project.name;
@@ -304,12 +303,13 @@ export async function executeRun(runId: string): Promise<void> {
   projectLog.info({ trigger: run.trigger, checks: checks.length }, 'run started');
 
   try {
-    const srcRec = run.monitor ? run.monitor.sourceConnection : run.project.connections.find((c) => c.role === 'SOURCE');
-    const tgtRec = run.monitor ? run.monitor.targetConnection : run.project.connections.find((c) => c.role === 'TARGET');
-    if (!srcRec || !tgtRec) {
-      statusReason = 'Project is missing its source or target connection';
+    // Every run is a monitor run since MR7 (D-134); a run without one cannot know its connections.
+    if (!run.monitor) {
+      statusReason = 'The run has no monitor to take its connections from';
       return;
     }
+    const srcRec = run.monitor.sourceConnection;
+    const tgtRec = run.monitor.targetConnection;
     if (checks.length === 0) return;
 
     const tag = `dvt:${run.projectId}:${run.id}`;
@@ -348,12 +348,8 @@ export async function executeRun(runId: string): Promise<void> {
     // Every query holds a slot on its connection (SPEC_MONITORS_AND_RULES §3, D-117).
     const gate = (side: 'SOURCE' | 'TARGET', checkName: string) =>
       acquireSlot(side === 'SOURCE' ? srcRec.id : tgtRec.id, { label, runId: run.id, checkName });
-    // Monitor runs bind the window stored on the run; older runs compute it from the project (D-108).
-    const window: TimeWindow | null = run.monitorId
-      ? run.windowStart && run.windowEnd
-        ? { start: run.windowStart, end: run.windowEnd }
-        : null
-      : snapshotWindow(snapshot, run.project, run.startedAt);
+    // Monitor runs bind the window stored on the run (MR §2.4).
+    const window: TimeWindow | null = run.windowStart && run.windowEnd ? { start: run.windowStart, end: run.windowEnd } : null;
 
     const freshness = snapshot.monitor?.freshness;
     if (freshness) {

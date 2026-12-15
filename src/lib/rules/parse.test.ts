@@ -67,6 +67,13 @@ describe('parseRuleSet: valid variations', () => {
     expect(ruleSet.rules[0]!.when).toEqual({});
   });
 
+  it('time_shift_hours as the last step, inline or in a normalizer (§6.5)', () => {
+    const inline = ok(withRules('  - name: a\n    when: { columns: [posted_at] }\n    equal_after: [trim, { time_shift_hours: -6 }]\n    tier: expected\n'));
+    expect(inline.ruleSet.rules[0]!.equalAfter).toEqual([{ op: 'trim' }, { op: 'time_shift_hours', arg: -6 }]);
+    const named = ok(`${head}normalizers:\n  utc_to_cst: [{ time_shift_hours: -6 }]\nrules:\n  - name: a\n    when: {}\n    equal_after: utc_to_cst\n    tier: expected\n`);
+    expect(named.ruleSet.rules[0]!.equalAfter).toEqual([{ op: 'time_shift_hours', arg: -6 }]);
+  });
+
   it('unmatched_tier extreme, enabled false, note, empty rules', () => {
     expect(ok(`${head}unmatched_tier: extreme\nrules: []\n`).ruleSet.unmatchedTier).toBe('EXTREME');
     expect(ok(`${head}rules:\n`).ruleSet.rules).toEqual([]);
@@ -168,7 +175,11 @@ describe('parseRuleSet: errors (§6.6)', () => {
   it('unknown transform, unsupported transforms, bad transform arguments', () => {
     expect(errorText(withRules('  - name: a\n    when: {}\n    equal_after: [trim, squash]\n    tier: expected\n'))).toMatch(/Unknown transform "squash"/);
     expect(errorText(withRules('  - name: a\n    when: {}\n    equal_after: [{ squash: 1 }]\n    tier: expected\n'))).toMatch(/Unknown transform "squash"/);
-    expect(errorText(withRules('  - name: a\n    when: {}\n    equal_after: [{ time_shift_hours: 2 }]\n    tier: expected\n'))).toMatch(/"time_shift_hours" is not supported yet/);
+    expect(errorText(withRules('  - name: a\n    when: {}\n    equal_after: [{ time_shift_hours: 15 }]\n    tier: expected\n'))).toMatch(/"time_shift_hours" needs a whole number of hours from -14 to 14, not 0/);
+    expect(errorText(withRules('  - name: a\n    when: {}\n    equal_after: [{ time_shift_hours: 0 }]\n    tier: expected\n'))).toMatch(/not 0/);
+    expect(errorText(withRules('  - name: a\n    when: {}\n    equal_after: [{ time_shift_hours: 1.5 }]\n    tier: expected\n'))).toMatch(/whole number of hours/);
+    expect(errorText(withRules('  - name: a\n    when: {}\n    equal_after: [{ time_shift_hours: 2 }, trim]\n    tier: expected\n'))).toMatch(/"time_shift_hours" must be the last step/);
+    expect(errorText(withRules('  - name: a\n    when: {}\n    equal_after: [time_shift_hours]\n    tier: expected\n'))).toMatch(/"time_shift_hours" needs a value/);
     expect(errorText(withRules('  - name: a\n    when: {}\n    equal_after: [replace]\n    tier: expected\n'))).toMatch(/"replace" needs \{ replace/);
     expect(errorText(withRules('  - name: a\n    when: {}\n    equal_after: [{ replace: { pattern: a } }]\n    tier: expected\n'))).toMatch(/"replace" needs \{ replace/);
     expect(errorText(withRules('  - name: a\n    when: {}\n    equal_after: [{ replace: { pattern: a, with: b, flags: g } }]\n    tier: expected\n'))).toMatch(/Unknown key "flags" in replace/);

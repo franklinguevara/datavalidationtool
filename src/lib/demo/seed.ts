@@ -151,7 +151,6 @@ function connectionColumns(c: DemoConnection) {
 const MANUAL_MONITOR = {
   enabled: true,
   checkSelection: 'ALL',
-  syncFromProject: false,
   scheduleType: 'MANUAL',
   scheduleConfig: { type: 'MANUAL' },
   cronExpressions: [],
@@ -169,7 +168,7 @@ export async function seedDemoProjects(): Promise<Record<string, string>> {
     const target = demo.target();
     const project = await prisma.project.upsert({
       where: { buId_name: { buId: DEFAULT_BU_ID, name: demo.name } },
-      create: { buId: DEFAULT_BU_ID, name: demo.name, description: demo.description, scheduleType: 'MANUAL', cronExpressions: [], timezone: 'UTC' },
+      create: { buId: DEFAULT_BU_ID, name: demo.name, description: demo.description, timezone: 'UTC' },
       update: { description: demo.description },
     });
     const sourceConnectionId = await upsertConnection(project.id, source.label, connectionColumns(source));
@@ -216,6 +215,26 @@ const ORACLE_LOAD_TARGET = `-- @check: customers_in_oracle
 SELECT id, first_name, last_name, email, city, state, postal_code FROM customers;
 `;
 
+/**
+ * The example rule set (examples/transaction-rules.yaml) as the project's `transaction-rules` rule set,
+ * created once: a rule set edited in the UI is never overwritten by a re-seed. Returns its id.
+ */
+export async function ensureExampleRuleSet(projectId: string): Promise<string> {
+  const existing = await prisma.ruleSet.findUnique({ where: { projectId_name: { projectId, name: 'transaction-rules' } }, select: { id: true } });
+  if (existing) return existing.id;
+  const rulesYaml = readFileSync(path.join(process.cwd(), 'examples', 'transaction-rules.yaml'), 'utf8');
+  const parsedRules = parseRuleSet(rulesYaml);
+  if (!parsedRules.ok) throw new Error(`examples/transaction-rules.yaml is invalid: ${JSON.stringify(parsedRules.errors)}`);
+  const created = await prisma.ruleSet.create({
+    data: {
+      projectId, name: 'transaction-rules', description: parsedRules.ruleSet.description ?? null, yaml: rulesYaml, parsed: parsedRules.ruleSet as unknown as Prisma.InputJsonValue,
+      versions: { create: { version: 1, yaml: rulesYaml, changeNote: 'Demo seed', authorUserId: null } },
+    },
+    select: { id: true },
+  });
+  return created.id;
+}
+
 /** Monitors are upserted by (project, name). */
 async function upsertMonitor(projectId: string, name: string, data: Omit<Prisma.MonitorUncheckedCreateInput, 'projectId' | 'name'>): Promise<string> {
   const row = await prisma.monitor.upsert({
@@ -248,6 +267,8 @@ async function upsertQuerySet(projectId: string, name: string, sourceFile: strin
         caseInsensitive: c.caseInsensitive,
         trim: c.trim,
         disabled: c.disabled,
+        sourceWindowTz: c.sourceWindowTz,
+        targetWindowTz: c.targetWindowTz,
         sortOrder: c.sortOrder,
       })),
     }),
@@ -273,7 +294,7 @@ async function upsertConnection(projectId: string, name: string, data: Omit<Pris
 export async function seedMonitorsDemo(): Promise<string> {
   const project = await prisma.project.upsert({
     where: { buId_name: { buId: DEFAULT_BU_ID, name: MONITORS_DEMO } },
-    create: { buId: DEFAULT_BU_ID, name: MONITORS_DEMO, description: 'A workspace with three monitors (SPEC_MONITORS_AND_RULES §1): hourly windowed, end of day, and a chained Oracle load check with a freshness check.', scheduleType: 'MANUAL', cronExpressions: [], timezone: 'America/Chicago' },
+    create: { buId: DEFAULT_BU_ID, name: MONITORS_DEMO, description: 'A workspace with three monitors (SPEC_MONITORS_AND_RULES §1): hourly windowed, end of day, and a chained Oracle load check with a freshness check.', timezone: 'America/Chicago' },
     update: {},
     select: { id: true },
   });
@@ -295,21 +316,10 @@ export async function seedMonitorsDemo(): Promise<string> {
   const windowed = await upsertQuerySet(projectId, 'orders_windowed', ORDERS_WINDOWED, ORDERS_WINDOWED_TARGET);
   const oracleLoad = await upsertQuerySet(projectId, 'oracle_load', ORACLE_LOAD_SOURCE, ORACLE_LOAD_TARGET);
 
-  // The example rule set (examples/transaction-rules.yaml) for the end-of-day monitor, kept if already there.
-  const rulesYaml = readFileSync(path.join(process.cwd(), 'examples', 'transaction-rules.yaml'), 'utf8');
-  const parsedRules = parseRuleSet(rulesYaml);
-  if (!parsedRules.ok) throw new Error('examples/transaction-rules.yaml is invalid');
-  const ruleSet =
-    (await prisma.ruleSet.findUnique({ where: { projectId_name: { projectId, name: 'transaction-rules' } }, select: { id: true } })) ??
-    (await prisma.ruleSet.create({
-      data: {
-        projectId, name: 'transaction-rules', description: parsedRules.ruleSet.description ?? null, yaml: rulesYaml, parsed: parsedRules.ruleSet as unknown as Prisma.InputJsonValue,
-        versions: { create: { version: 1, yaml: rulesYaml, changeNote: 'Demo seed', authorUserId: null } },
-      },
-      select: { id: true },
-    }));
+  // The example rule set for the end-of-day monitor, kept if already there.
+  const ruleSet = { id: await ensureExampleRuleSet(projectId) };
 
-  const base = { enabled: true, timezone: 'America/Chicago', checkSelection: 'ALL', syncFromProject: false } as const;
+  const base = { enabled: true, timezone: 'America/Chicago', checkSelection: 'ALL' } as const;
   const hourly = await upsertMonitor(projectId, 'Orders (hourly)', {
     ...base, description: 'Every hour, the orders created in the hour that just ended.', sourceConnectionId: source, targetConnectionId: target, querySetId: windowed,
     scheduleType: 'EVERY_N_HOURS', scheduleConfig: { type: 'EVERY_N_HOURS', everyHours: 1, minute: 0 }, cronExpressions: ['0 */1 * * *'],

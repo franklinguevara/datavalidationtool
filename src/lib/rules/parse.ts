@@ -11,7 +11,7 @@ import {
   PLACES_TRANSFORMS,
   replacePatternProblem,
   STRING_ARG_TRANSFORMS,
-  UNSUPPORTED_TRANSFORMS,
+  MAX_SHIFT_HOURS,
 } from './transforms';
 import { columnsOverlap, scopeCovers } from './scope';
 import type { NumericCondition, ParseResult, Rule, RuleIssue, RuleScope, RuleSet, Transform } from './types';
@@ -188,16 +188,12 @@ function parseTransform(ctx: Ctx, node: unknown, where: string, ruleName?: strin
   if (bare !== null) {
     const name = bare.trim();
     if (has(BARE_TRANSFORMS, name)) return { op: name as (typeof BARE_TRANSFORMS)[number] };
-    if (has(UNSUPPORTED_TRANSFORMS, name)) {
-      ctx.error(`Transform ${quote(name)} is not supported yet (${where}).`, node as Node, ruleName);
-      return null;
-    }
     if (name === 'replace') {
       ctx.error(`Transform "replace" needs { replace: { pattern: "regex", with: "text" } } (${where}).`, node as Node, ruleName);
       return null;
     }
-    if (has(STRING_ARG_TRANSFORMS, name) || has(PLACES_TRANSFORMS, name)) {
-      ctx.error(`Transform ${quote(name)} needs a value, e.g. { ${name}: ${has(PLACES_TRANSFORMS, name) ? '2' : '"x"'} } (${where}).`, node as Node, ruleName);
+    if (has(STRING_ARG_TRANSFORMS, name) || has(PLACES_TRANSFORMS, name) || name === 'time_shift_hours') {
+      ctx.error(`Transform ${quote(name)} needs a value, e.g. { ${name}: ${has(STRING_ARG_TRANSFORMS, name) ? '"x"' : '2'} } (${where}).`, node as Node, ruleName);
       return null;
     }
     ctx.error(`Unknown transform ${quote(name)} (${where}).`, node as Node, ruleName);
@@ -223,9 +219,13 @@ function parseTransform(ctx: Ctx, node: unknown, where: string, ruleName?: strin
       return { op: name as (typeof PLACES_TRANSFORMS)[number], arg: n };
     }
     if (name === 'replace') return parseReplace(ctx, p, where, ruleName);
-    if (has(UNSUPPORTED_TRANSFORMS, name)) {
-      ctx.error(`Transform ${quote(name)} is not supported yet (${where}).`, p, ruleName);
-      return null;
+    if (name === 'time_shift_hours') {
+      const n = isScalar(p.value) ? p.value.value : null;
+      if (typeof n !== 'number' || !Number.isInteger(n) || n === 0 || Math.abs(n) > MAX_SHIFT_HOURS) {
+        ctx.error(`Transform "time_shift_hours" needs a whole number of hours from -${MAX_SHIFT_HOURS} to ${MAX_SHIFT_HOURS}, not 0 (${where}).`, p, ruleName);
+        return null;
+      }
+      return { op: 'time_shift_hours', arg: n };
     }
     if (has(BARE_TRANSFORMS, name)) {
       ctx.error(`Transform ${quote(name)} takes no value: write it as a plain name (${where}).`, p, ruleName);
@@ -247,9 +247,12 @@ function parseChain(ctx: Ctx, node: unknown, where: string, ruleName?: string): 
   }
   const out: Transform[] = [];
   let ok = true;
-  for (const item of items) {
+  for (const [i, item] of items.entries()) {
     const t = parseTransform(ctx, item, where, ruleName);
-    if (t) out.push(t);
+    if (t?.op === 'time_shift_hours' && i !== items.length - 1) {
+      ctx.error(`Transform "time_shift_hours" must be the last step: it compares the two values (${where}).`, item as Node, ruleName);
+      ok = false;
+    } else if (t) out.push(t);
     else ok = false;
   }
   return ok ? out : null;

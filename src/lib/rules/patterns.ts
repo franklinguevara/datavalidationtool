@@ -6,7 +6,7 @@
  * it back into a rule with `patternRule`.
  */
 import { Decimal, parseTimestamp } from '../compare/normalize';
-import { applyTransforms, BARE_TRANSFORMS } from './transforms';
+import { applyTransforms, BARE_TRANSFORMS, MAX_SHIFT_HOURS } from './transforms';
 import type { Transform } from './types';
 
 export interface PatternInput {
@@ -42,7 +42,6 @@ const EMPTYING = new Set(['digits_only', 'alnum_only']);
 /** Upper bounds of the numeric difference buckets (§9.2); beyond the last → `gt100`. */
 export const NUMERIC_BUCKETS = ['0.01', '0.05', '0.1', '0.5', '1', '5', '10', '100'] as const;
 const MAX_ROUND = 6;
-const MAX_SHIFT_HOURS = 14;
 
 function toDecimal(v: string | null): Decimal | null {
   if (v === null) return null;
@@ -140,13 +139,15 @@ export type PatternRule =
 
 /**
  * `eq:*` → `equal_after`, `num:*` → a tolerance (value from the evidence), `struct:*` → a rule on the defect
- * type. `eq:time_shift:*` (the transform is not supported by the rules yet, §6.5) and `unexplained` → null.
+ * type, `eq:time_shift:n` → `{ time_shift_hours: n }`. `unexplained` → null.
  */
 export function patternRule(pattern: string): PatternRule | null {
   const chain = CHAINS.get(pattern);
   if (chain) return { kind: 'equal_after', chain };
   const round = /^eq:round:(\d)$/.exec(pattern);
   if (round) return { kind: 'equal_after', chain: [{ op: 'round', arg: Number(round[1]) }] };
+  const shift = /^eq:time_shift:(-?\d+)$/.exec(pattern);
+  if (shift) return { kind: 'equal_after', chain: [{ op: 'time_shift_hours', arg: Number(shift[1]) }] };
   const num = /^num:(abs|pct):/.exec(pattern);
   if (num) return { kind: 'numeric', measure: num[1] as 'abs' | 'pct' };
   const struct = /^struct:([A-Z_]+)$/.exec(pattern);

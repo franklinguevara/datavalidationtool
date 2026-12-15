@@ -22,13 +22,13 @@ const users: string[] = [];
 
 async function connection(limit: number): Promise<string> {
   const c = await prisma.connection.create({
-    data: { projectId, role: 'SOURCE', label: `c${limit}-${randomUUID().slice(0, 4)}`, engine: 'POSTGRES', database: 'x', username: 'x', maxConcurrentQueries: limit },
+    data: { projectId, name: `c${limit}-${randomUUID().slice(0, 6)}`, label: `c${limit}`, engine: 'POSTGRES', database: 'x', username: 'x', maxConcurrentQueries: limit },
   });
   return c.id;
 }
-/** A fresh project per connection so @@unique([projectId, role]) never collides. */
+/** A fresh project per connection, so slots never mix between cases. */
 async function freshConnection(limit: number): Promise<string> {
-  projectId = (await prisma.project.create({ data: { buId, name: `slots-${tag}-${randomUUID().slice(0, 6)}`, cronExpressions: [] } })).id;
+  projectId = (await prisma.project.create({ data: { buId, name: `slots-${tag}-${randomUUID().slice(0, 6)}` } })).id;
   return connection(limit);
 }
 

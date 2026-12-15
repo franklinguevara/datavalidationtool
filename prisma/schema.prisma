@@ -380,27 +380,19 @@ model Project {
   bu                 BusinessUnit      @relation(fields: [buId], references: [id], onDelete: Restrict)
   name               String // unique per BU (gap analysis C-1)
   description        String?
-  enabled            Boolean           @default(true)
-  scheduleType       ScheduleType      @default(MANUAL)
-  scheduleConfig     Json? // UI inputs, e.g. { times: ["06:00","18:00"] } or { everyHours: 4, minute: 0 }
-  cronExpressions    String[] // derived from scheduleConfig
+  /// Display default and the starting zone for new monitors (D-130).
   timezone           String            @default("UTC")
   connections        Connection[]
   checks             Check[]
   runs               Run[]
   readers            ProjectAccess[]
   acceptanceRules    AcceptanceRule[]
-  /// Monitors & rules (MR §1): the workspace's assets. The schedule, timezone, ruleSetYaml and the
-  /// connections' role/files above are the pre-monitor model, kept until MR3/MR5 move their callers (D-115).
+  /// Monitors & rules (MR §1): the workspace's assets.
   querySets          QuerySet[]
   ruleSets           RuleSet[]
   monitors           Monitor[]
   analystDecisions   AnalystDecision[]
   ruleSuggestions    RuleSuggestion[]
-  /// Rules demo: the project's one rule set (YAML, §6). Null = no rule set (every difference is Review, A2).
-  ruleSetYaml        String?
-  ruleSetUpdatedAt   DateTime?
-  ruleSetUpdatedById String?
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
 
@@ -412,7 +404,6 @@ model Connection {
   id                      String                @id @default(cuid())
   projectId               String
   project                 Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  role                    DbRole? // legacy (SOURCE/TARGET of the project form); null for connections added for monitors (D-121)
   label                   String
   engine                  DbEngine
   connectionType          ConnectionType        @default(DIRECT)
@@ -440,15 +431,12 @@ model Connection {
   sshPasswordEnc          String?
   sshPrivateKeyEnc        String?
   sshPassphraseEnc        String?
-  sqlFileName             String?
-  sqlFileContent          String? // raw uploaded file
-  sqlUploadedAt           DateTime?
   // Not in SPEC §10: backs "last test result" on the DB cards (SPEC §11.3). See docs/decisions.md.
   lastTestedAt            DateTime?
   lastTestOk              Boolean?
   lastTestMessage         String? // sanitized
-  /// Monitors & rules (MR §11): unique name in the project; null only before scripts/migrate-to-monitors.ts.
-  name                    String?
+  /// Monitors & rules (MR §11): unique name in the project.
+  name                    String
   /// MR §3: simultaneous queries DVT may run on this connection (1..DVT_MAX_CONNECTION_CONCURRENCY).
   maxConcurrentQueries    Int                   @default(3)
   sourceOfMonitors        Monitor[]             @relation("monitorSource")
@@ -458,7 +446,6 @@ model Connection {
   createdAt               DateTime              @default(now())
   updatedAt               DateTime              @updatedAt
 
-  @@unique([projectId, role])
   @@unique([projectId, name])
 }
 
@@ -476,10 +463,13 @@ model Check {
   caseInsensitive Boolean   @default(false)
   trim            Boolean   @default(false)
   disabled        Boolean   @default(false)
+  /// `-- @window_tz` of each side (MR §2.4): window values bound in this zone; null = the monitor's.
+  sourceWindowTz  String?
+  targetWindowTz  String?
   sortOrder       Int
-  /// Monitors & rules (MR §4.1): the query set the check belongs to. Null until the project is migrated.
-  querySetId      String?
-  querySet        QuerySet? @relation(fields: [querySetId], references: [id], onDelete: Cascade)
+  /// Monitors & rules (MR §4.1): the query set the check belongs to.
+  querySetId      String
+  querySet        QuerySet  @relation(fields: [querySetId], references: [id], onDelete: Cascade)
 
   @@unique([querySetId, name])
   @@index([projectId])
@@ -700,9 +690,6 @@ model Monitor {
   windowConfig       Json? // { rollingMinutes?, lagMinutes? }
   freshnessConfig    Json? // { sourceSql?, targetSql?, retryEveryMinutes, maxWaitMinutes }
   keepMatchedKeys    Boolean       @default(false)
-  /// The migrated "Default" monitor follows the project form (connections, checks, schedule) until it is
-  /// edited through the monitor API (D-119). Always false for monitors created through the API.
-  syncFromProject    Boolean       @default(false)
   upstream           MonitorLink[] @relation("downstream")
   downstream         MonitorLink[] @relation("upstream")
   runs               Run[]

@@ -1,14 +1,23 @@
 # DVT — Data Validation Tool
 
 Validates data after a migration: runs paired, read-only SQL checks against a **source** and a **target**
-database (PostgreSQL, MySQL/MariaDB, SQL Server, Snowflake), compares the results and reports every defect.
-See `SPEC.md` (Phase 1) and `SPEC_PHASE2.md` (Phase 2: Entra sign-in, business units, roles, audit log, report
-annotation and saved views) for the specification and `docs/decisions.md` for implementation decisions.
+database (PostgreSQL, MySQL/MariaDB, SQL Server, Snowflake, Oracle), compares the results and reports every
+difference with a tier. See `SPEC.md` (Phase 1), `SPEC_PHASE2.md` (Phase 2: Entra sign-in, business units, roles,
+audit log, report annotation and saved views) and `SPEC_MONITORS_AND_RULES.md` (monitors and rules) for the
+specification and `docs/decisions.md` for implementation decisions.
 
 **Phase 2 in short:** people sign in with Microsoft Entra ID; everything lives in **business units** with roles
 (Owner, Admin, Maintainer, Reader; `docs/roles-and-permissions.md`); every change is in the **audit log**; reports can
 be commented, accepted (with rules for future runs), signed off, deleted and restored; **saved views** follow results
 across runs and projects.
+
+**Monitors and rules in short:** a project is a **workspace** holding connections, query sets (checks files) and rule
+sets once. **Monitors** pick a source and target connection, a query set and a rule set, and run on their own schedule,
+after other monitors, or by hand, optionally over a **time window** (`{{window_start}}`/`{{window_end}}`, always bind
+parameters) and after a **freshness check**. Each connection allows at most 1–3 DVT queries at once, across every
+monitor and worker. A **rule set** (YAML) gives every difference a tier, **Expected**, **Review** or **Extreme**, and
+the run status follows the worst tier. Analysts set tiers with a reason; consistent decisions become **rule
+suggestions** that a person accepts into the rule set. Guides: `docs/monitors.md`, `docs/rules.md`.
 
 ## Quick start (local)
 
@@ -83,8 +92,8 @@ Good to know:
 | `npm run test:e2e` | Playwright end-to-end journeys (test auth bypass; needs `docker compose up -d`) |
 | `npm run lint` | ESLint + `tsc --noEmit` |
 | `npm run build` | Production build |
-| `npm run dvt:seed-demo` | Create/refresh demo projects pointing at the fixtures (PG→PG, PG→MySQL, PG via SSH→PG) |
-| `npm run dvt:run -- "<project name or id>"` | Run a project headless (no queue) and print the result |
+| `npm run dvt:seed-demo` | Create/refresh demo workspaces pointing at the fixtures (PG→PG, PG→MySQL, PG via SSH→PG, MySQL→PG, and a three-monitor workspace), each with the example rule set |
+| `npm run dvt:run -- "<project name or id>" ["<monitor>"]` | Run a monitor headless (no queue; the project's first monitor by default) and print the result |
 
 ## Fixture ports (host)
 
@@ -119,7 +128,9 @@ docker compose up dvt                          # app DB + DVT container on http:
 |-----|-----|
 | `docs/deploy-aws.md` | ECS Fargate, RDS, Secrets Manager, HTTPS ALB, egress to Microsoft |
 | `docs/entra-setup.md` | Entra app registration, permissions, admin consent, assignment, directory sync |
-| `docs/roles-and-permissions.md` | What each role can do, member rules (for BU Owners/Admins) |
+| `docs/monitors.md` | Designing monitors: schedules, time windows, chaining, freshness checks, connection slots |
+| `docs/rules.md` | Rule set YAML reference: scopes, transforms, numeric conditions, ordering, suggestions |
+| `docs/roles-and-permissions.md` | What each role can do, member rules, permission names (for BU Owners/Admins) |
 | `docs/break-glass.md` | The emergency account: setup, sign-in, password rotation, authenticator replacement |
 | `docs/data-handling.md` | What is stored, retention, secrets, personal data |
 | `docs/snowflake-setup.md` | Snowflake service user, read-only role, warehouse |

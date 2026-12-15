@@ -17,7 +17,7 @@ import { readTierCounts } from '@/lib/runs/tier-counts';
 import type { StoredMatchStats } from '@/lib/rules';
 import { FIXTURES, readFixture } from './helpers';
 import { as, createUser } from './personas';
-import { addRuleSet, buildWorkspace } from './workspace-builder';
+import { buildWorkspace } from './workspace-builder';
 
 /**
  * MR4 checkpoint (SPEC_MONITORS_AND_RULES §4.2, §5–7): rule sets with versions, statuses from tiers, match
@@ -222,17 +222,4 @@ describe('rule sets (MR §4.2, §6.6)', () => {
     expect(ev).toMatchObject({ actorUserId: maintainer, buId });
     expect(ev.details).toMatchObject({ ruleSetVersion: { before: 1, after: 3 }, classificationVersion: 2, status: { before: expected.runStatus, after: 'PASSED_WITH_EXCEPTIONS' } });
   }, 60_000);
-
-  it('editing the rule set of a migrated, project-synced Default monitor detaches it (D-119)', async () => {
-    // As migrate-to-monitors leaves it: the Default monitor follows the old project and uses its rule set.
-    const migratedRules = await addRuleSet(maintainer, projectId, RULES);
-    await prisma.monitor.updateMany({ where: { projectId, name: 'Default' }, data: { syncFromProject: true, ruleSetId: migratedRules } });
-    const def = await prisma.monitor.findFirstOrThrow({ where: { projectId, name: 'Default' }, include: { ruleSet: true } });
-    expect(def).toMatchObject({ syncFromProject: true, ruleSet: { name: 'transaction-rules' } });
-    const r = await json(await putRuleSetRoute(call(maintainer, { yaml: RULES.replace('demo rule set', 'edited') }, 'PUT'), ctx({ id: def.ruleSetId! })), 200);
-    expect(r.version).toBe(2);
-    expect((await prisma.monitor.findUniqueOrThrow({ where: { id: def.id } })).syncFromProject).toBe(false);
-    const ev = await prisma.auditEvent.findFirstOrThrow({ where: { action: 'ruleSet.updated', targetId: def.ruleSetId! } });
-    expect(ev.details).toMatchObject({ monitorsDetachedFromProjectForm: [def.id] });
-  });
 });

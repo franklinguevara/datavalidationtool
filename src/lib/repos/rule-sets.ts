@@ -161,10 +161,7 @@ export async function createRuleSet(scope: ProjectScope, input: RuleSetCreateInp
   }
 }
 
-/**
- * Renames, re-describes and/or saves a new YAML (a new version). A project-synced Default monitor using
- * this rule set is detached from the project form (D-119), or the next sync would overwrite the edit.
- */
+/** Renames, re-describes and/or saves a new YAML (a new version). */
 export async function updateRuleSet(scope: RuleSetScope, input: RuleSetUpdateInput, by: AuditCtx) {
   const parsed = input.yaml !== undefined ? parseOrThrow(input.yaml) : null;
   try {
@@ -203,14 +200,8 @@ export async function updateRuleSetTx(
       ...(yamlChanged ? { yaml: input.yaml!, parsed: parsed!.ruleSet as unknown as Prisma.InputJsonValue, version } : {}),
     },
   });
-  let detached: string[] = [];
   if (yamlChanged) {
     await tx.ruleSetVersion.create({ data: { ruleSetId: scope.ruleSetId, version, yaml: input.yaml!, changeNote: input.changeNote ?? null, authorUserId: actorId(by) } });
-    const synced = await tx.monitor.findMany({ where: { ruleSetId: scope.ruleSetId, syncFromProject: true }, select: { id: true } });
-    if (synced.length) {
-      await tx.monitor.updateMany({ where: { id: { in: synced.map((m) => m.id) } }, data: { syncFromProject: false } });
-      detached = synced.map((m) => m.id);
-    }
   }
   const usedBy = await tx.monitor.count({ where: { ruleSetId: scope.ruleSetId } });
   await audit(tx, {
@@ -224,7 +215,6 @@ export async function updateRuleSetTx(
       changeNote: input.changeNote ?? null,
       ...(parsed ? { rules: parsed.ruleSet.rules.length } : {}),
       monitorsAffected: usedBy,
-      ...(detached.length ? { monitorsDetachedFromProjectForm: detached } : {}),
     },
   });
   return { id: scope.ruleSetId, version, warnings: parsed ? await warningsFor(parsed.ruleSet, parsed.warnings, scope.ruleSetId) : [], changed };

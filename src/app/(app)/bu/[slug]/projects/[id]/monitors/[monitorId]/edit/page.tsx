@@ -32,7 +32,7 @@ export default async function EditMonitorPage({ params }: PageProps<'/bu/[slug]/
         ]}
       />
       <h1 className="text-2xl font-semibold">{t.monitors.editMonitor}</h1>
-      <MonitorWizard mode="edit" projectId={scope.projectId} projectPath={projectPath} monitorId={m.id} initial={monitorToInput(m)} syncFromProject={m.syncFromProject} {...data} />
+      <MonitorWizard mode="edit" projectId={scope.projectId} projectPath={projectPath} monitorId={m.id} initial={monitorToInput(m)} {...data} />
     </section>
   );
 }

@@ -70,12 +70,12 @@ export const NO_WINDOW_MESSAGE =
   'This check uses {{window_start}}/{{window_end}}, but this run has no window (give the monitor a window or run it with a custom window)';
 
 /** One side's SQL ready to run: placeholders become the engine's bind markers (never substituted text). */
-function prepareSide(sql: string, engine: Engine | undefined, o: CheckRunOptions): { sql: string; params?: unknown[] } | { error: string } {
+function prepareSide(sql: string, engine: Engine | undefined, o: CheckRunOptions, windowTz?: string | null): { sql: string; params?: unknown[] } | { error: string } {
   if (!usesWindow(sql)) return { sql };
   if (!o.window) return { error: NO_WINDOW_MESSAGE };
   if (!engine) return { error: 'This check uses a time window, but the connection engine is unknown' };
   try {
-    return bindWindow(sql, engine, o.window, o.timezone ?? 'UTC');
+    return bindWindow(sql, engine, o.window, windowTz || o.timezone || 'UTC');
   } catch (e) {
     return { error: message(e) };
   }
@@ -151,9 +151,9 @@ export async function runCheck(
     if (violation) return errorOutcome(check, side, `Blocked by the read-only guard: ${violation}`);
   }
 
-  const src = prepareSide(check.sourceSql, o.sourceEngine, o);
+  const src = prepareSide(check.sourceSql, o.sourceEngine, o, check.sourceWindowTz);
   if ('error' in src) return errorOutcome(check, 'SOURCE', src.error);
-  const tgt = prepareSide(check.targetSql, o.targetEngine, o);
+  const tgt = prepareSide(check.targetSql, o.targetEngine, o, check.targetWindowTz);
   if ('error' in tgt) return errorOutcome(check, 'TARGET', tgt.error);
 
   const timed = async (side: 'SOURCE' | 'TARGET', c: DbConnector, q: { sql: string; params?: unknown[] }, timeoutMs: number) => {

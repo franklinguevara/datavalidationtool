@@ -17,16 +17,17 @@ For BU Owners and Admins. SPEC_PHASE2 §1. The single source of truth in the cod
 | **System Admin** | Creates and archives BUs, appoints each BU's Owner, manages users, sees every BU and the global audit log, restores deleted reports, moves projects between BUs. |
 | **BU Owner** | Runs the BU: everything a BU Admin can do. Exactly one per BU; only a System Admin can change the Owner. |
 | **BU Admin** | Manages members (adds people, changes roles, assigns projects to Readers) and the BU's audit log, plus everything a Maintainer can do. Cannot change or remove the Owner. |
-| **Project Maintainer** | Works on every project in the BU: create, edit, delete projects; connections; checks; schedules; run now; accept defects; sign off; delete reports; saved views. |
-| **Report Reader** | Sees only the projects assigned to them: reports, exports (CSV, JSON, print), connection summaries, and can comment. Cannot see check SQL, run, accept, sign off or delete. |
+| **Project Maintainer** | Works on every project in the BU: create, edit, delete projects (workspaces); connections; query sets; rule sets; monitors and their schedules; run now; set tiers and accept defects; review rule suggestions; sign off; delete reports; saved views. |
+| **Report Reader** | Sees only the projects assigned to them: monitors, reports (with tiers and rule names), exports (CSV, JSON, print), connection summaries, and can comment. Cannot see query sets (SQL) or rule set YAML, run, set tiers, accept, sign off or delete. |
 
 ## What each role can do
 
 | Action | System Admin | Owner | Admin | Maintainer | Reader |
 |--------|:-:|:-:|:-:|:-:|:-:|
 | See the BU and its project list | ✅ | ✅ | ✅ | ✅ | assigned projects only |
-| See a project (overview, checks) | ✅ | ✅ | ✅ | ✅ | assigned, read-only, no SQL |
-| Create / edit / delete projects, connections, checks, schedules | ✅ | ✅ | ✅ | ✅ | — |
+| See a project (monitors board, connection summaries, runs) | ✅ | ✅ | ✅ | ✅ | assigned, read-only |
+| Create / edit / delete projects and connections | ✅ | ✅ | ✅ | ✅ | — |
+| Query sets: see the SQL, upload / replace / delete, compare versions | ✅ | ✅ | ✅ | ✅ | — |
 | Test a connection | ✅ | ✅ | ✅ | ✅ | — |
 | Run now | ✅ | ✅ | ✅ | ✅ | — |
 | See monitors (schedule, window, last run) | ✅ | ✅ | ✅ | ✅ | assigned, no SQL |
@@ -35,6 +36,8 @@ For BU Owners and Admins. SPEC_PHASE2 §1. The single source of truth in the cod
 | Apply current rules to a run (re-classify) | ✅ | ✅ | ✅ | ✅ | — |
 | Read reports and match statistics, export CSV/JSON, matched keys, print | ✅ | ✅ | ✅ | ✅ | assigned |
 | Comment on checks and defects | ✅ | ✅ | ✅ | ✅ | assigned |
+| Set a difference's tier (single, bulk, same pattern) | ✅ | ✅ | ✅ | ✅ | — |
+| Rule suggestions: see, accept into a rule set, dismiss, snooze | ✅ | ✅ | ✅ | ✅ | — |
 | Accept / un-accept defects, acceptance rules | ✅ | ✅ | ✅ | ✅ | — |
 | Sign off a run | ✅ | ✅ | ✅ | ✅ | — |
 | Revoke a sign-off | ✅ | ✅ | ✅ | own sign-off | — |
@@ -84,6 +87,36 @@ only**, and a run whose differences are all Expected shows **Passed with excepti
 original status). Ticking **Also accept in future
 runs** creates an *acceptance rule* (project page → Accepted differences); rules apply to runs that start later and can
 be disabled, given an expiry date, or deleted. Every acceptance is in the audit log.
+
+## Setting tiers and rule suggestions
+
+A Maintainer can **set the tier** of a difference (Expected, Review or Extreme) with a reason of at least 10
+characters: one difference, a selection, or every difference in the same check and column with the same detected
+pattern. The tier the rules gave is kept, so **Apply current rules** never overwrites a person's decision, and the
+report shows who set it. When several decisions agree (by default 5 decisions from at least 2 runs, a bulk action
+counting once per run), the **Rule suggestions** tab proposes a rule, with examples and how many current Review
+differences it would change. Suggestions never apply on their own: accepting one needs `ruleSet:update` and writes a
+new version of the chosen rule set; it then applies to runs that start later. Dismissed suggestions come back only when
+their evidence doubles. See `docs/rules.md`.
+
+## Permission names
+
+What the code checks (`src/lib/authz/permissions.ts`), for reading the audit log and API errors. "Maintainer+" means
+Maintainer, Admin and Owner (System Admins hold everything).
+
+| Permission | Who |
+|------------|-----|
+| `bu:read`, `view:read` | every member |
+| `project:read`, `connection:readSummary`, `monitor:read`, `report:read`, `report:export`, `defect:comment` | Maintainer+; Readers on assigned projects |
+| `project:create`, `project:update`, `project:delete`, `connection:create`, `connection:update`, `connection:delete`, `connection:test` | Maintainer+ |
+| `querySet:read`, `querySet:create`, `querySet:update`, `querySet:delete` | Maintainer+ |
+| `ruleSet:read`, `ruleSet:create`, `ruleSet:update`, `ruleSet:delete` | Maintainer+ |
+| `monitor:create`, `monitor:update`, `monitor:delete`, `monitor:run`, `report:run` | Maintainer+ |
+| `defect:setTier`, `defect:accept`, `suggestion:review`, `report:signOff`, `report:delete` | Maintainer+ |
+| `view:create`, `view:update`, `view:delete` | Maintainer+ |
+| `member:read`, `member:add`, `member:updateRole`, `member:remove`, `member:assignProjects`, `user:readDirectory`, `audit:read`, `audit:export` | Admin, Owner |
+| `bu:create`, `bu:update`, `bu:delete`, `bu:assignOwner`, `project:move`, `report:restore`, `user:manageGlobal` | System Admin |
+| `system:manageAdmins` | the break-glass account only |
 
 ## Audit
 
