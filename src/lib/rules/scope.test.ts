@@ -75,6 +75,29 @@ describe('scope matching (§6.2)', () => {
   });
 });
 
+describe('missing rows: columns + source_matches / target_matches test the row (D-142)', () => {
+  const lost = (row: Record<string, string | null>, type = 'MISSING_IN_TARGET'): ClassifiableDefect => ({ type, column: null, sourceValue: null, targetValue: null, key: { ascend_id: '7' }, row });
+  const recent = { defect_types: ['MISSING_IN_TARGET'], columns: ['sync_age'], source_matches: '^within_60m$' };
+  it('a source-side missing row matches on the named column of its row', () => {
+    expect(m(recent, 'c', lost({ ascend_id: '7', SYNC_AGE: 'within_60m' }))).toBe(true); // column names case-insensitive
+    expect(m(recent, 'c', lost({ ascend_id: '7', sync_age: 'overdue' }))).toBe(false);
+    expect(m(recent, 'c', lost({ ascend_id: '7', sync_age: null }))).toBe(false);
+    expect(m(recent, 'c', lost({ ascend_id: '7' }))).toBe(false); // column not in the row
+  });
+  it('wildcards: any named column may match', () => {
+    expect(m({ defect_types: ['MISSING_IN_TARGET'], columns: ['*_age'], source_matches: '^within' }, 'c', lost({ sync_age: 'within_60m' }))).toBe(true);
+  });
+  it('the row belongs to one side: MISSING_IN_TARGET rows answer source_matches, MISSING_IN_SOURCE rows target_matches', () => {
+    expect(m({ defect_types: ['MISSING_IN_TARGET'], columns: ['sync_age'], target_matches: '.*' }, 'c', lost({ sync_age: 'x' }))).toBe(false);
+    expect(m({ defect_types: ['MISSING_IN_SOURCE'], columns: ['state'], target_matches: '^retired$' }, 'c', lost({ state: 'retired' }, 'MISSING_IN_SOURCE'))).toBe(true);
+    expect(m({ defect_types: ['MISSING_IN_SOURCE'], columns: ['state'], source_matches: '.*' }, 'c', lost({ state: 'retired' }, 'MISSING_IN_SOURCE'))).toBe(false);
+  });
+  it('without columns, or without a row, a regex still never matches a missing row (unchanged)', () => {
+    expect(m({ defect_types: ['MISSING_IN_TARGET'], source_matches: '.*' }, 'c', lost({ sync_age: 'x' }))).toBe(false);
+    expect(m(recent, 'c', missing)).toBe(false);
+  });
+});
+
 describe('scope coverage (shadowing)', () => {
   it('missing key = wider', () => {
     expect(scopeCovers({}, { columns: ['a'] })).toBe(true);

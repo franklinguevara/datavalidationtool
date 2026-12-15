@@ -10,6 +10,7 @@ SPEC §9, SPEC_PHASE2 §10. What DVT stores, where, for how long, and who can se
 | Connection secrets (passwords, private keys, tokens) | App DB, encrypted with AES-256-GCM (`DVT_ENCRYPTION_KEY`) | No | Until replaced or the project is deleted |
 | Checks (SQL text) | App DB | No | Until replaced |
 | Runs, check results, **defects (sample values from the validated databases)** | App DB | **Possibly**, depending on the data validated | `DVT_RUN_RETENTION_DAYS` (default 90) |
+| Flow instances: order IDs, stage times, statuses, transitions, triage notes | App DB | **Possibly** (order and ticket IDs, triage notes) | `DVT_FLOW_RETENTION_DAYS` after the order closed (default 365); never while its triage item is open |
 | Comments, acceptance reasons, sign-off notes | App DB | Author name; free text | With the run / project |
 | Saved views (definitions only, never data) | App DB | Creator | Until deleted |
 | Users: name, email, job title, department, Entra object ID, last sign-in | App DB | **Yes** | Until deleted by a System Admin |

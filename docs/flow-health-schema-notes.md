@@ -166,6 +166,12 @@ Not mapped; waits for the product team (A2).
 - **Q-V7** Cancellation status/timestamp.
 - **Q-V8** Returns/corrections.
 
+### Reference data sync monitor (spec §10, `examples/reference-data-sync/`)
+- **Q-R1** Creation date/time column of customer accounts, ship-tos and equipment in Ascend, and its time zone.
+- **Q-R2** Ship-to ID column on `ARShipTo`.
+- **Q-R3** Equipment (tank, truck) table in Ascend: name, ID and creation columns.
+- **Q-R4** Which Ascend ID the translation table stores per entity (e.g. `StandardAcctID` or `StandardAcctNo` for accounts). See also Q-S7.
+
 ### Applies to all three
 - **Q-X1** Time zone of every timestamp column (UTC, local per region, or server time).
 - **Q-X2** Is the fastest way to answer most of these a schema export (DDL or `INFORMATION_SCHEMA` dump) of the relevant tables from each system? If you share one, I'll fill this document from it and mark each mapping ✅ verified.

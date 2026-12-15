@@ -105,6 +105,23 @@ Differences that are not value mismatches (`MISSING_IN_*`, `DUPLICATE_KEY`, `SCH
 `ROW_COUNT_MISMATCH`) only match rules that name them in `defect_types` or have no `columns`. `equal_after` and
 `numeric` never hold for them.
 
+**Missing rows by their values.** A missing row has no pair of values, but it keeps the row from the side that has
+it. With `columns`, `source_matches` tests a `MISSING_IN_TARGET` row's values in those columns (any may match), and
+`target_matches` a `MISSING_IN_SOURCE` row's. The other side's regex never matches. Use it for timing windows the
+query can compute:
+
+```yaml
+# The source query returns sync_age = 'within_60m' or 'overdue' (and the check has @ignore: sync_age).
+- name: Still inside the sync window
+  when: { defect_types: [MISSING_IN_TARGET], columns: [sync_age], source_matches: "^within_60m$" }
+  tier: expected
+- name: Not synced after 60 minutes
+  when: { defect_types: [MISSING_IN_TARGET] }
+  tier: extreme
+```
+
+`examples/reference-data-sync/` has a complete monitor built this way.
+
 ## 4. Evaluation: first match wins
 
 For every difference DVT walks the rules **top to bottom**. The first rule whose scope matches **and** whose condition

@@ -1,0 +1,21 @@
+# Rule set for the reference data sync monitor (SPEC_FLOW_HEALTH §10). First match wins (docs/rules.md §4).
+version: 1
+name: reference-data-sync
+unmatched_tier: review
+rules:
+  - name: Still inside the sync window
+    when: { defect_types: [MISSING_IN_TARGET], columns: [sync_age], source_matches: "^within_60m$" }
+    tier: expected
+    note: Created in Ascend less than 60 minutes before the window end; reference data syncs every 15–30 minutes (C9).
+  - name: Not in Vertrax after 60 minutes
+    when: { defect_types: [MISSING_IN_TARGET] }
+    tier: extreme
+    note: Orders for this customer, location or equipment cannot be created in Vertrax until it syncs.
+  - name: Translated but not in Ascend
+    when: { defect_types: [MISSING_IN_SOURCE] }
+    tier: review
+    note: A translation whose Ascend record is gone or was created after the window end. Check before go-live.
+  - name: Duplicate translation
+    when: { defect_types: [DUPLICATE_KEY] }
+    tier: extreme
+    note: One Ascend ID translated twice; orders could go to the wrong Vertrax record.

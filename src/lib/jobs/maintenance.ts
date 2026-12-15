@@ -87,3 +87,57 @@ export async function purgeAuditEvents(now = new Date()): Promise<number> {
     return count;
   });
 }
+
+const FLOW_PURGE_BATCH = 5_000;
+const PURGED_KEYS_LISTED = 200;
+
+/**
+ * Daily (FH §5): deletes flow instances that closed more than DVT_FLOW_RETENTION_DAYS ago, with their stage
+ * events, transitions and triage (cascade). Open instances and instances whose triage item is still open are
+ * never purged. Instances never disappear without a reason: each project gets one `flowInstance.purged` audit
+ * event (count per status and flow, the cutoff and the first keys) in the same transaction as the delete.
+ */
+export async function purgeExpiredFlowInstances(now = new Date()): Promise<number> {
+  const cutoff = new Date(now.getTime() - env().DVT_FLOW_RETENTION_DAYS * 86_400_000);
+  const expired = await prisma.flowInstance.findMany({
+    where: {
+      closedAt: { lt: cutoff },
+      OR: [{ triage: null }, { triage: { status: { in: ['RESOLVED', 'ACCEPTED'] } } }],
+    },
+    orderBy: { closedAt: 'asc' },
+    take: FLOW_PURGE_BATCH,
+    select: { id: true, flowName: true, flowKey: true, status: true, projectId: true, project: { select: { buId: true, name: true } } },
+  });
+  const byProject = new Map<string, typeof expired>();
+  for (const i of expired) byProject.set(i.projectId, [...(byProject.get(i.projectId) ?? []), i]);
+  let total = 0;
+  for (const [projectId, rows] of byProject) {
+    total += await prisma.$transaction(async (tx) => {
+      // Re-check inside the transaction: a run may have reopened one since the scan.
+      const { count } = await tx.flowInstance.deleteMany({
+        where: { id: { in: rows.map((r) => r.id) }, closedAt: { lt: cutoff }, OR: [{ triage: null }, { triage: { status: { in: ['RESOLVED', 'ACCEPTED'] } } }] },
+      });
+      if (!count) return 0;
+      const tally = (f: (r: (typeof rows)[number]) => string) => rows.reduce<Record<string, number>>((m, r) => ({ ...m, [f(r)]: (m[f(r)] ?? 0) + 1 }), {});
+      await audit(tx, {
+        ...SYSTEM_AUDIT,
+        action: 'flowInstance.purged',
+        buId: rows[0].project.buId,
+        target: { type: 'project', id: projectId, label: rows[0].project.name },
+        details: {
+          reason: 'flow retention',
+          count,
+          closedBefore: cutoff.toISOString(),
+          retentionDays: env().DVT_FLOW_RETENTION_DAYS,
+          byStatus: tally((r) => r.status),
+          byFlow: tally((r) => r.flowName),
+          flowKeys: rows.slice(0, PURGED_KEYS_LISTED).map((r) => `${r.flowName}:${r.flowKey}`),
+          moreKeys: Math.max(0, rows.length - PURGED_KEYS_LISTED),
+        },
+      });
+      return count;
+    });
+  }
+  if (total) logger.info({ count: total, cutoff }, 'expired flow instances purged');
+  return total;
+}

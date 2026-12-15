@@ -24,7 +24,10 @@ or **Parallel environment**, chosen when it is created. A parallel environment p
 processes, such as fuel orders, through the system of record (Ascend) and the parallel system (Vertrax). A **flow**
 (YAML) names the stages, their time limits and the key map that links each order's IDs across systems. A flow monitor
 gives every order a status (Healthy, Delayed, Diverged, Broken, Completed, Cancelled), shown on the **Flow board** and
-on each order's timeline. The Flow board and Flows tabs appear **only on parallel environment projects**.
+on each order's timeline. Broken and Diverged orders get **triage** items (owner, cause, a one-business-day due
+date), and **Readiness** turns go-live criteria into pass/fail evidence per region, exportable as CSV or PDF. The Flow
+board, Flows, Triage and Readiness tabs appear **only on parallel environment projects**. Guides: `docs/flows.md`,
+`docs/parallel-environment.md`.
 
 ## Quick start (local)
 
@@ -197,6 +200,9 @@ docker compose up dvt                          # app DB + DVT container on http:
 | `docs/entra-setup.md` | Entra app registration, permissions, admin consent, assignment, directory sync |
 | `docs/monitors.md` | Designing monitors: schedules, time windows, chaining, freshness checks, connection slots |
 | `docs/rules.md` | Rule set YAML reference: scopes, transforms, numeric conditions, ordering, suggestions |
+| `docs/flows.md` | Writing a flow: key map, stages, endings, health rules, setting up a flow monitor |
+| `docs/parallel-environment.md` | Running a parallel run: board, daily triage, readiness evidence, who can do what, troubleshooting |
+| `examples/reference-data-sync/` | Hourly reference data monitor (customers, locations, equipment) with its rule set; placeholders until the schema questions are answered |
 | `docs/roles-and-permissions.md` | What each role can do, member rules, permission names (for BU Owners/Admins) |
 | `docs/break-glass.md` | The emergency account: setup, sign-in, password rotation, authenticator replacement |
 | `docs/data-handling.md` | What is stored, retention, secrets, personal data |

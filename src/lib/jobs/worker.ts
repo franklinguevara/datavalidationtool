@@ -8,7 +8,7 @@ import { env } from '@/lib/env';
 import { ENTRA_SYNC_QUEUE, getBoss, MAINTENANCE_QUEUE, RUN_QUEUE, stopBoss, SUGGESTION_QUEUE } from './boss';
 import { handleSuggestionJob } from './suggestions';
 import { syncEntraUsers } from './entra-sync';
-import { deleteExpiredRuns, purgeAuditEvents, purgeDeletedRuns, recoverStaleRuns } from './maintenance';
+import { deleteExpiredRuns, purgeAuditEvents, purgeDeletedRuns, purgeExpiredFlowInstances, recoverStaleRuns } from './maintenance';
 import { reconcileSchedules } from './schedules';
 import { runScheduledMonitor } from './monitor-runs';
 
@@ -47,6 +47,7 @@ async function handleMaintenance(): Promise<void> {
     await recoverStaleRuns();
     await deleteExpiredRuns();
     await purgeDeletedRuns();
+    await purgeExpiredFlowInstances();
     await purgeAuditEvents();
   } catch (err) {
     logger.error({ err: err instanceof Error ? err.message : String(err) }, 'maintenance failed');

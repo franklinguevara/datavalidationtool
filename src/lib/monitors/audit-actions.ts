@@ -44,6 +44,7 @@ export const FLOW_AUDIT_ACTIONS = [
   'readiness.configUpdated', // D-141: criteria YAML changed (flow:edit)
   'businessCalendar.updated', // D-141: workdays, holidays, zone, Delayed triage switch
   'projectType.changed',
+  'flowInstance.purged', // actor `system`: flow retention (DVT_FLOW_RETENTION_DAYS), one per project with count and keys
 ] as const;
 
 export type FlowAuditAction = (typeof FLOW_AUDIT_ACTIONS)[number];

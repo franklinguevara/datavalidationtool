@@ -18,6 +18,8 @@ export interface StoredDifference {
   column: string | null;
   sourceValue: string | null;
   targetValue: string | null;
+  /** MISSING_IN_*: the stored row, for rules that test a missing row's values (D-142). */
+  row?: Record<string, string | null> | null;
   /** The tier as classified at run time (analyst acceptances are not part of it). */
   tier: RuleTier;
   ruleName: string | null;

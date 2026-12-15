@@ -37,7 +37,8 @@ docker push <ACCOUNT_ID>.dkr.ecr.<REGION>.amazonaws.com/dvt:$GIT_SHA
   automated backups (7 days or more).
 - Create a database `dvt` and a login `dvt_app` that owns it (DVT creates its own tables with `prisma migrate deploy`
   at startup, and pg-boss creates the `pgboss` schema).
-- Run history is kept for `DVT_RUN_RETENTION_DAYS` (default 90) and pruned daily at 03:15 UTC.
+- Run history is kept for `DVT_RUN_RETENTION_DAYS` (default 90) and pruned daily at 03:15 UTC. Closed flow
+  instances (orders) are kept for `DVT_FLOW_RETENTION_DAYS` (default 365: set it to the parallel run plus 90 days).
 
 ## 3. Secrets Manager
 
@@ -168,7 +169,7 @@ See SPEC §13.4, SPEC_PHASE2 §11 and `.env.example`. Set in the task definition
 `DVT_PUBLIC_URL`, `LOG_LEVEL`, and optionally `DVT_BREAKGLASS_ENABLED`, `DVT_SESSION_MAX_HOURS`,
 `DVT_SESSION_IDLE_MINUTES`, `DVT_ENTRA_SYNC_CRON`, `DVT_AUDIT_RETENTION_DAYS`, `DVT_DELETED_REPORT_RETENTION_DAYS` and
 the limits (`DVT_MAX_ROWS_PER_CHECK`, `DVT_MAX_DEFECTS_STORED_PER_CHECK`, `DVT_QUERY_TIMEOUT_SEC`,
-`DVT_RUN_STALE_MINUTES`, `DVT_RUN_RETENTION_DAYS`, `DVT_MAX_CONNECTION_CONCURRENCY`, `DVT_SLOT_WAIT_MINUTES`, `DVT_MAX_CHAIN_DEPTH`, `DVT_SUGGESTION_MIN_EVIDENCE`, `DVT_SUGGESTION_MIN_RUNS`). Inject from Secrets Manager: `DATABASE_URL`, `DVT_ENCRYPTION_KEY`,
+`DVT_RUN_STALE_MINUTES`, `DVT_RUN_RETENTION_DAYS`, `DVT_FLOW_RETENTION_DAYS`, `DVT_MAX_CONNECTION_CONCURRENCY`, `DVT_SLOT_WAIT_MINUTES`, `DVT_MAX_CHAIN_DEPTH`, `DVT_SUGGESTION_MIN_EVIDENCE`, `DVT_SUGGESTION_MIN_RUNS`). Inject from Secrets Manager: `DATABASE_URL`, `DVT_ENCRYPTION_KEY`,
 `BETTER_AUTH_SECRET`, `ENTRA_CLIENT_SECRET`, `DVT_BREAKGLASS_INITIAL_PASSWORD`.
 
 **Never set `DVT_TEST_AUTH`** outside automated tests: the container refuses to start with it.

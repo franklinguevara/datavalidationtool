@@ -275,6 +275,23 @@ describe('many, repeatable, applies_to and disabled stages', () => {
     expect(attributeMatches(undefined, true)).toBe(false);
   });
 
+  it('FH §13.8: enabling the inventory stage is a YAML change only (same rows, same clock)', () => {
+    const rows = [...happyRows(), row('source', 'moved', 6)]; // moved in Ascend, never in Vertrax
+    const input = { now: at(9), keyMap: [km()], rows };
+    const off = evaluateFlow({ flow: FLOW, ...input }).instances[0]!;
+    expect(ev(off, 'moved', 'source').state).toBe('NA');
+    expect(ev(off, 'moved', 'target').state).toBe('NA');
+    expect(off.problems.filter((p) => p.stageId === 'moved')).toEqual([]);
+    expect(off.status).toBe('COMPLETED');
+
+    const on = flowOf(YAML().replace('within: 2h, enabled: false }', 'within: 2h }'));
+    const r = evaluateFlow({ flow: on, ...input }).instances[0]!;
+    expect(ev(r, 'moved', 'source')).toMatchObject({ state: 'DONE' });
+    expect(ev(r, 'moved', 'target')).toMatchObject({ state: 'MISSING', overdue: true, dueAt: at(7) }); // delivered 5h + 2h
+    expect(r.problems).toEqual(expect.arrayContaining([expect.objectContaining({ stageId: 'moved', system: 'target', tier: 'EXTREME', rule: 'Stage missing in Vertrax' })]));
+    expect(r.status).toBe('BROKEN');
+  });
+
   it('a stage after a skipped stage measures from the nearest applicable predecessor', () => {
     const f = flowOf(
       YAML().replace('  - { id: moved, label: Moved, check: mv, time: at, after: delivered, within: 2h, enabled: false }', '  - { id: moved, label: Moved, check: mv, time: at, after: invoiced, within: 2h }'),

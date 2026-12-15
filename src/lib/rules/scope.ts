@@ -49,6 +49,7 @@ export function compileScope(when: RuleScope): CompiledScope {
  * All given keys must match. Non-value differences (anything but VALUE_MISMATCH) only match a scope that
  * names their type in `defect_types` or has no `columns`; when the type is named, `columns` is checked only
  * if the difference has a column (SCHEMA_MISMATCH), since missing rows and count mismatches have none.
+ * For missing rows, `columns` with `source_matches`/`target_matches` tests the row's values (D-142).
  */
 export function scopeMatches(s: CompiledScope, checkName: string, d: ClassifiableDefect): boolean {
   if (s.checks && !s.checks.some((r) => r.test(checkName))) return false;
@@ -63,8 +64,18 @@ export function scopeMatches(s: CompiledScope, checkName: string, d: Classifiabl
       return false;
     }
   }
-  if (s.source && (d.sourceValue === null || !s.source.test(d.sourceValue))) return false;
-  if (s.target && (d.targetValue === null || !s.target.test(d.targetValue))) return false;
+  if ((s.source || s.target) && (type === 'MISSING_IN_TARGET' || type === 'MISSING_IN_SOURCE')) {
+    // D-142: a missing row has no pair of values; with `columns`, the regex for the side that has the row tests
+    // that row's values in the named columns (any may match). The other side's regex never matches.
+    const own = type === 'MISSING_IN_TARGET' ? s.source : s.target;
+    const other = type === 'MISSING_IN_TARGET' ? s.target : s.source;
+    if (other || !own || !s.columns || !d.row) return false;
+    const values = Object.entries(d.row).filter(([c]) => s.columns!.some((r) => r.test(c)));
+    if (!values.some(([, v]) => v !== null && own.test(v))) return false;
+  } else {
+    if (s.source && (d.sourceValue === null || !s.source.test(d.sourceValue))) return false;
+    if (s.target && (d.targetValue === null || !s.target.test(d.targetValue))) return false;
+  }
   if (s.keys && (!d.key || !s.keys.has(keyText(d.key)))) return false;
   return true;
 }

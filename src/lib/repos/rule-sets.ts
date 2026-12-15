@@ -250,7 +250,7 @@ async function storedDifferences(db: Tx | typeof prisma, runId: string): Promise
   });
   const defects = await db.defect.findMany({
     where: { checkResult: { runId } },
-    select: { id: true, type: true, key: true, column: true, sourceValue: true, targetValue: true, tier: true, rawTier: true, ruleName: true, checkResult: { select: { checkName: true } } },
+    select: { id: true, type: true, key: true, column: true, sourceValue: true, targetValue: true, row: true, tier: true, rawTier: true, ruleName: true, checkResult: { select: { checkName: true } } },
   });
   return {
     stored: defects.map((d) => ({
@@ -262,6 +262,7 @@ async function storedDifferences(db: Tx | typeof prisma, runId: string): Promise
       column: d.column,
       sourceValue: d.sourceValue,
       targetValue: d.targetValue,
+      row: (d.row as Record<string, string | null> | null) ?? null,
       tier: ((d.rawTier ?? d.tier) && (d.rawTier ?? d.tier) !== 'MATCH' ? (d.rawTier ?? d.tier) : 'REVIEW') as RuleTier,
       ruleName: d.ruleName,
     })),

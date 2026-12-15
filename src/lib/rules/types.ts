@@ -72,6 +72,8 @@ export interface ClassifiableDefect {
   targetValue: string | null;
   /** Key column values (keyed comparisons); needed only by `when.keys`. */
   key?: Record<string, string | null> | null;
+  /** MISSING_IN_*: the row on the side that has it; lets `columns` + `source_matches`/`target_matches` test its values (D-142). */
+  row?: Record<string, string | null> | null;
 }
 
 export interface Classification {

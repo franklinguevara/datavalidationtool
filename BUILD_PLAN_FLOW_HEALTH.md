@@ -59,8 +59,21 @@ Rough total: 8–10 working days with a single Claude Code session, about 5 with
 **Checkpoint:** E2E: broken order → triage assigned → fixed → next run Healthy → readiness passes. ✅ `e2e/flows.spec.ts` (K17 breaks at 52h, is assigned and marked Fix in progress, the 54h run shows it Healthy, it is resolved and the Darwin region passes while the project is not ready; axe on Triage, order and Readiness; Report Reader read-only) and `test/integration/flows.test.ts` (due dates, holidays, reopen, accept → decisions, bulk by region, exports; D-141).
 
 ## FH6 — Hardening and docs
-- [ ] Recommended reference-data sync monitor (spec §10) as an example in `examples/` with its rule set.
-- [ ] `docs/flows.md`: writing a flow YAML, key maps, stage keys, health rules, worked fuel-order example; `docs/parallel-environment.md` for operators.
-- [ ] Full test suites, build, Docker image.
+- [x] Recommended reference-data sync monitor (spec §10) as an example in `examples/` with its rule set.
+- [x] `docs/flows.md`: writing a flow YAML, key maps, stage keys, health rules, worked fuel-order example; `docs/parallel-environment.md` for operators.
+- [x] Full test suites, build, Docker image.
 
-**Checkpoint:** all `SPEC_FLOW_HEALTH.md` §13 acceptance criteria demonstrated.
+**Checkpoint:** all `SPEC_FLOW_HEALTH.md` §13 acceptance criteria demonstrated. ✅ (D-142) Unit 1092, integration 462 (3 skipped), e2e 32, lint clean; `docker build` OK and the image boots with `/api/health` ok.
+
+| §13 | Demonstrated by |
+|-----|-----------------|
+| 1 Project types; board, flows, triage, readiness on parallel projects | `e2e/flows.spec.ts` (project type, tabs), `test/integration/flows.test.ts` (type change) |
+| 2 Orders tracked hour by hour via the key map until they end or time out | `flows.test.ts` fake-clock runs at 1–80 h vs `fixtures/flows/expected.json` |
+| 3 Missing, late, out-of-order, differently ended stages per system; values with the rule set | `src/lib/flows/engine.test.ts` (FH §12 scenarios), fixtures K2–K9 |
+| 4 Split deliveries, re-dispatch, cancellations, corrections | fixtures K4/K5, K6, K7, K8; engine tests |
+| 5 KPIs, per-stage funnel for both systems, work list, two-lane timeline | e2e board and order page tests (axe clean) |
+| 6 Triage with owner, cause, one-business-day due date; overdue visible | `calendar.test.ts`, flows.test.ts triage tests, FH5 e2e, board *Overdue triage* KPI |
+| 7 Readiness configurable, per region, exportable | `readiness.test.ts`, flows.test.ts readiness/exports, FH5 e2e (Darwin passes, PDF) |
+| 8 Enabling the inventory stage is a YAML change only | `engine.test.ts` "FH §13.8" |
+| 9 New routes in the authorization test; actions audited | `test/integration/authz-matrix.test.ts` (filesystem-discovered routes), audit assertions in flows.test.ts |
+| 10 All tests pass, including earlier suites | full runs above |

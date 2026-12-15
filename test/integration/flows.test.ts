@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { prisma } from '@/lib/db';
 import { stopBoss } from '@/lib/jobs/boss';
+import { purgeExpiredFlowInstances } from '@/lib/jobs/maintenance';
 import { evaluateFlow, type KeyMapRow, type StageRow } from '@/lib/flows/engine';
 import { parseFlow } from '@/lib/flows/parse';
 import type { FlowDefinition } from '@/lib/flows/types';
@@ -439,4 +440,29 @@ describe('volume (FH §11: ~3,000 open orders)', () => {
     console.log(`3,000 instances: two evaluations + persistence in ${ms} ms`);
     expect(ms).toBeLessThan(5 * 60_000);
   }, 300_000);
+});
+
+describe('flow retention (FH §5)', () => {
+  it('purges orders closed before DVT_FLOW_RETENTION_DAYS, keeps open ones and open triage, and records why', async () => {
+    const day = 86_400_000;
+    const now = new Date();
+    const old = new Date(now.getTime() - 400 * day);
+    const mk = (flowKey: string, data: Record<string, unknown>) =>
+      prisma.flowInstance.create({ data: { projectId: ws.projectId, monitorId, flowName: 'retention', flowVersion: 1, flowKey, startedAt: old, status: 'COMPLETED', tier: 'MATCH', ...data } });
+    const gone = await mk('R1', { closedAt: old, transitions: { create: { toStatus: 'COMPLETED', toTier: 'MATCH', reason: 'Completed' } } });
+    const goneResolved = await mk('R2', { closedAt: old, status: 'CANCELLED', triage: { create: { status: 'RESOLVED' } } });
+    const openTriage = await mk('R3', { closedAt: old, status: 'BROKEN', tier: 'EXTREME', triage: { create: { status: 'INVESTIGATING' } } });
+    const stillOpen = await mk('R4', { status: 'BROKEN', tier: 'EXTREME' });
+    const recent = await mk('R5', { closedAt: new Date(now.getTime() - 10 * day) });
+
+    expect(await purgeExpiredFlowInstances(now)).toBeGreaterThanOrEqual(2);
+    const left = await prisma.flowInstance.findMany({ where: { projectId: ws.projectId, flowName: 'retention' }, select: { id: true } });
+    expect(left.map((r) => r.id).sort()).toEqual([openTriage.id, stillOpen.id, recent.id].sort());
+    expect(await prisma.flowTransition.count({ where: { instanceId: { in: [gone.id, goneResolved.id] } } })).toBe(0);
+
+    const ev = await prisma.auditEvent.findFirstOrThrow({ where: { action: 'flowInstance.purged', targetId: ws.projectId }, orderBy: { occurredAt: 'desc' } });
+    expect(ev.details).toMatchObject({ reason: 'flow retention', count: 2, retentionDays: 365, byStatus: { COMPLETED: 1, CANCELLED: 1 }, byFlow: { retention: 2 }, moreKeys: 0 });
+    expect(((ev.details as { flowKeys: string[] }).flowKeys).sort()).toEqual(['retention:R1', 'retention:R2']);
+    expect(await purgeExpiredFlowInstances(now)).toBe(0); // nothing left to purge
+  });
 });
