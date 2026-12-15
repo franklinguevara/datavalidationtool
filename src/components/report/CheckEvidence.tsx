@@ -31,7 +31,9 @@ export function CheckSettings({ ev, className }: { ev: CheckEvidence; className?
       {items.map(([label, value]) => (
         <div key={label} className="flex gap-1.5">
           <dt className="text-muted-foreground">{label}</dt>
-          <dd className={cn(label === e.key || label === e.ignored ? 'font-mono' : '', 'font-medium')}>{value}</dd>
+          <dd className={cn(label === e.key || label === e.ignored ? 'font-mono' : '', 'font-medium')}>
+            {value}
+          </dd>
         </div>
       ))}
     </dl>
@@ -50,7 +52,10 @@ export function CheckSql({ ev }: { ev: CheckEvidence }) {
       ).map(([label, sql, hash]) => (
         <figure key={label} className="min-w-0 space-y-1">
           <figcaption className="text-xs font-semibold text-muted-foreground">{label}</figcaption>
-          <pre className="overflow-x-auto rounded-md border bg-surface-sunken p-3 font-mono text-xs whitespace-pre-wrap" style={{ overflowWrap: 'anywhere' }}>
+          <pre
+            className="overflow-x-auto rounded-md border bg-surface-sunken p-3 font-mono text-xs whitespace-pre-wrap"
+            style={{ overflowWrap: 'anywhere' }}
+          >
             {sql}
           </pre>
           <Fingerprint value={hash} />

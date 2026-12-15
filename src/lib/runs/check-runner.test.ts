@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { DbConnector, QueryResult } from '@/lib/connectors/types';
 import { NO_WINDOW_MESSAGE, readOnlyViolation, runCheck } from './check-runner';
-import { runStatusFrom } from './status';
 import { checkEvidence, sha256 } from './evidence';
-import { buildSnapshot, type SnapshotCheck } from './snapshot';
+import { snapshotCheck, snapshotConnection, type SnapshotCheck } from './snapshot';
 
 const result = (rows: unknown[][], o: Partial<QueryResult> = {}): QueryResult => ({
   columns: [
@@ -125,20 +124,10 @@ describe('runCheck', () => {
   });
 });
 
-describe('runStatusFrom', () => {
-  it('follows SPEC §8.1', () => {
-    expect(runStatusFrom({ passed: 3, failed: 0, errored: 0 })).toBe('PASSED');
-    expect(runStatusFrom({ passed: 1, failed: 1, errored: 0 })).toBe('FAILED');
-    expect(runStatusFrom({ passed: 1, failed: 1, errored: 1 })).toBe('ERROR');
-    expect(runStatusFrom({ passed: 0, failed: 0, errored: 0 })).toBe('ERROR');
-  });
-});
-
-describe('buildSnapshot', () => {
-  it('keeps enabled checks in order and no secrets', () => {
-    const conn = (role: string) => ({
-      role,
-      label: role,
+describe('snapshotConnection / snapshotCheck', () => {
+  it('records no secrets and only the SSH host of a tunnel', () => {
+    const c = snapshotConnection({
+      label: 'Source',
       engine: 'POSTGRES',
       connectionType: 'SSH_TUNNEL',
       host: 'h',
@@ -149,34 +138,16 @@ describe('buildSnapshot', () => {
       sfRole: null,
       sshHost: 'bastion',
       passwordEnc: 'v1:secret',
-    });
-    const mk = (name: string, sortOrder: number, disabled = false) => ({
-      ...check,
-      name,
-      sortOrder,
-      disabled,
-      tolerance: { toString: () => '0.01' },
-    });
-    const s = buildSnapshot(
-      {
-        name: 'p',
-        timezone: 'UTC',
-        connections: [conn('SOURCE'), conn('TARGET')],
-        checks: [mk('b', 2), mk('a', 1), mk('off', 0, true)],
-      },
-      { maxRowsPerCheck: 1, maxDefectsStoredPerCheck: 2 },
-    );
-    expect(s.checks.map((c) => c.name)).toEqual(['a', 'b']);
-    expect(s.checks[0].tolerance).toBe('0.01');
-    expect(s.source).toMatchObject({ label: 'SOURCE', sshHost: 'bastion' });
-    expect(JSON.stringify(s)).not.toContain('secret');
+    } as Parameters<typeof snapshotConnection>[0]);
+    expect(c).toMatchObject({ label: 'Source', sshHost: 'bastion', checksFile: null });
+    expect(JSON.stringify(c)).not.toContain('secret');
+    expect(snapshotCheck({ ...check, tolerance: { toString: () => '0.01' } }).tolerance).toBe('0.01');
   });
 
   it('records the evidence trail: user, checks file hash and SQL hashes (test report 1650, F9, F11)', () => {
     const file = '-- @check: a\nSELECT 1';
-    const conn = (role: string) => ({
-      role,
-      label: role,
+    const c = snapshotConnection({
+      label: 'Source',
       engine: 'MYSQL',
       connectionType: 'DIRECT',
       host: 'h',
@@ -187,21 +158,17 @@ describe('buildSnapshot', () => {
       sfWarehouse: null,
       sfRole: null,
       sshHost: null,
-      sqlFileName: `${role.toLowerCase()}.sql`,
+      sqlFileName: 'source.sql',
       sqlFileContent: file,
       sqlUploadedAt: new Date('2026-12-10T06:00:00Z'),
     });
-    const s = buildSnapshot(
-      { name: 'p', timezone: 'UTC', connections: [conn('SOURCE'), conn('TARGET')], checks: [{ ...check, sortOrder: 0, disabled: false, tolerance: { toString: () => '0' } }] },
-      { maxRowsPerCheck: 1, maxDefectsStoredPerCheck: 2 },
-    );
-    expect(s.source).toMatchObject({
+    expect(c).toMatchObject({
       username: 'validator',
       checksFile: { name: 'source.sql', sha256: sha256(file), uploadedAt: '2026-12-10T06:00:00.000Z' },
     });
-    expect(s.checks[0]).toMatchObject({ sourceSqlSha256: sha256(check.sourceSql), targetSqlSha256: sha256(check.targetSql) });
+    expect(snapshotCheck({ ...check, tolerance: { toString: () => '0' } })).toMatchObject({ sourceSqlSha256: sha256(check.sourceSql), targetSqlSha256: sha256(check.targetSql) });
     // The file itself is not copied into the snapshot.
-    expect(JSON.stringify(s)).not.toContain('SELECT 1');
+    expect(JSON.stringify(c)).not.toContain('SELECT 1');
   });
 });
 
@@ -262,6 +229,15 @@ describe('runCheck time window (SPEC_MONITORS_AND_RULES §2.4)', () => {
     expect(o.status).toBe('PASS');
     expect(seen[0]).toEqual({ sql: 'SELECT id, v FROM s WHERE at >= ? AND at < ?', params: ['2026-03-28 00:00:00', '2026-03-29 00:00:00'] });
     expect(tgt.calls).toEqual(['SELECT id, v FROM t']); // no placeholders: unchanged
+  });
+
+  it('binds each side in its @window_tz when given, otherwise in the monitor time zone', async () => {
+    const both: SnapshotCheck = { ...windowed, targetSql: 'SELECT id, v FROM t WHERE at >= {{window_start}} AND at < {{window_end}}', sourceWindowTz: 'UTC' };
+    const seen: Record<string, unknown[] | undefined> = {};
+    const spy = (side: string): DbConnector => ({ ...fake(async () => result([[1, 'a']])), query: async (_sql, q) => ((seen[side] = q.params), result([[1, 'a']])) });
+    await runCheck(both, spy('source'), spy('target'), { ...opts, window: w, timezone: 'America/Chicago', sourceEngine: 'MSSQL', targetEngine: 'MSSQL' });
+    expect(seen.source).toEqual(['2026-03-28 00:00:00', '2026-03-29 00:00:00']); // UTC
+    expect(seen.target).toEqual(['2026-03-27 19:00:00', '2026-03-28 19:00:00']); // America/Chicago (CDT)
   });
 
   it('is ERROR with a clear message when the project has no schedule', async () => {

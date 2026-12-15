@@ -5,6 +5,8 @@ import path from 'node:path';
 import { encrypt, encryptOptional } from '@/lib/crypto';
 import { prisma } from '@/lib/db';
 import { pairChecks, parseChecksFile } from '@/lib/sql-parser';
+import type { Prisma } from '@/generated/prisma/client';
+import { parseRuleSet } from '@/lib/rules';
 
 /**
  * Demo projects pointing at the docker-compose fixtures (`npm run dvt:seed-demo`).
@@ -126,10 +128,9 @@ export const DEMO_PROJECTS: {
   },
 ];
 
-function connectionData(c: DemoConnection, role: 'SOURCE' | 'TARGET') {
+/** Connection columns of a demo database (no role or queries file: connections belong to the workspace, MR §1). */
+function connectionColumns(c: DemoConnection) {
   return {
-    role,
-    label: c.label,
     engine: c.engine,
     connectionType: c.ssh ? ('SSH_TUNNEL' as const) : ('DIRECT' as const),
     host: c.host,
@@ -144,67 +145,198 @@ function connectionData(c: DemoConnection, role: 'SOURCE' | 'TARGET') {
     sshUsername: c.ssh?.username ?? null,
     sshAuthMethod: c.ssh ? ('PRIVATE_KEY' as const) : null,
     sshPrivateKeyEnc: encryptOptional(c.ssh ? fixture(c.ssh.keyFile) : null),
-    sqlFileName: path.basename(c.checksFile),
-    sqlFileContent: fixture(c.checksFile),
-    sqlUploadedAt: new Date(),
   };
 }
 
-/** Creates or refreshes the demo projects. Returns their ids by name. */
+const MANUAL_MONITOR = {
+  enabled: true,
+  checkSelection: 'ALL',
+  scheduleType: 'MANUAL',
+  scheduleConfig: { type: 'MANUAL' },
+  cronExpressions: [],
+  windowMode: 'NONE',
+} satisfies Partial<Prisma.MonitorUncheckedCreateInput>;
+
+/**
+ * Creates or refreshes the demo projects as workspaces (MR §12.2): two connections, a "Default" query
+ * set from the checks files and a manual "Default" monitor. Returns the project ids by name.
+ */
 export async function seedDemoProjects(): Promise<Record<string, string>> {
   const ids: Record<string, string> = {};
   for (const demo of DEMO_PROJECTS) {
     const source = demo.source();
     const target = demo.target();
-    const pair = pairChecks(
-      parseChecksFile(fixture(source.checksFile)),
-      parseChecksFile(fixture(target.checksFile)),
-    );
-    if (pair.errors.length) throw new Error(`Demo checks do not pair: ${JSON.stringify(pair.errors)}`);
-
     const project = await prisma.project.upsert({
       where: { buId_name: { buId: DEFAULT_BU_ID, name: demo.name } },
-      create: {
-        buId: DEFAULT_BU_ID,
-        name: demo.name,
-        description: demo.description,
-        scheduleType: 'MANUAL',
-        cronExpressions: [],
-        timezone: 'UTC',
-      },
+      create: { buId: DEFAULT_BU_ID, name: demo.name, description: demo.description, timezone: 'UTC' },
       update: { description: demo.description },
     });
-    for (const [role, c] of [
-      ['SOURCE', source],
-      ['TARGET', target],
-    ] as const) {
-      const data = connectionData(c, role);
-      await prisma.connection.upsert({
-        where: { projectId_role: { projectId: project.id, role } },
-        create: { ...data, projectId: project.id },
-        update: data,
-      });
-    }
-    await prisma.$transaction([
-      prisma.check.deleteMany({ where: { projectId: project.id } }),
-      prisma.check.createMany({
-        data: pair.checks.map((c) => ({
-          projectId: project.id,
-          name: c.name,
-          description: c.description,
-          sourceSql: c.sourceSql,
-          targetSql: c.targetSql,
-          keyColumns: c.keyColumns,
-          ignoreColumns: c.ignoreColumns,
-          tolerance: c.tolerance,
-          caseInsensitive: c.caseInsensitive,
-          trim: c.trim,
-          disabled: c.disabled,
-          sortOrder: c.sortOrder,
-        })),
-      }),
-    ]);
+    const sourceConnectionId = await upsertConnection(project.id, source.label, connectionColumns(source));
+    const targetConnectionId = await upsertConnection(project.id, target.label, connectionColumns(target));
+    const querySetId = await upsertQuerySet(project.id, 'Default', fixture(source.checksFile), fixture(target.checksFile), {
+      source: path.basename(source.checksFile),
+      target: path.basename(target.checksFile),
+    });
+    await upsertMonitor(project.id, 'Default', { ...MANUAL_MONITOR, timezone: 'UTC', sourceConnectionId, targetConnectionId, querySetId });
     ids[demo.name] = project.id;
   }
   return ids;
+}
+
+// ── Monitors demo (MR3 checkpoint) ──────────────────────────────────────────
+
+export const MONITORS_DEMO = 'Demo: monitors (hourly, end of day, chained Oracle)';
+
+const ORDERS_WINDOWED = `-- Orders created in the run window (SPEC_MONITORS_AND_RULES §2.4). The fixture orders are from
+-- January to March 2026: use Run now → Custom window (e.g. 2026-02-01 to 2026-03-01) to see differences.
+
+-- @check: orders_in_window
+-- @description: Orders created in the window must match
+-- @key: order_id
+SELECT order_id, customer_id, status, total_amount
+FROM orders
+WHERE created_at >= {{window_start}} AND created_at < {{window_end}};
+`;
+
+const ORDERS_WINDOWED_TARGET = `-- @check: orders_in_window
+SELECT order_id, client_id AS customer_id, status, amount_total AS total_amount
+FROM orders
+WHERE created_at >= {{window_start}} AND created_at < {{window_end}};
+`;
+
+const ORACLE_LOAD_SOURCE = `-- @check: customers_in_oracle
+-- @description: The customers loaded into Oracle match the new Postgres database. Expect one finding:
+-- both databases carry the duplicate id 10 injected by test report 1650.
+-- @key: id
+-- @trim
+SELECT id, first_name, last_name, email, city, state, postal_code FROM customers;
+`;
+const ORACLE_LOAD_TARGET = `-- @check: customers_in_oracle
+SELECT id, first_name, last_name, email, city, state, postal_code FROM customers;
+`;
+
+/**
+ * The example rule set (examples/transaction-rules.yaml) as the project's `transaction-rules` rule set,
+ * created once: a rule set edited in the UI is never overwritten by a re-seed. Returns its id.
+ */
+export async function ensureExampleRuleSet(projectId: string): Promise<string> {
+  const existing = await prisma.ruleSet.findUnique({ where: { projectId_name: { projectId, name: 'transaction-rules' } }, select: { id: true } });
+  if (existing) return existing.id;
+  const rulesYaml = readFileSync(path.join(process.cwd(), 'examples', 'transaction-rules.yaml'), 'utf8');
+  const parsedRules = parseRuleSet(rulesYaml);
+  if (!parsedRules.ok) throw new Error(`examples/transaction-rules.yaml is invalid: ${JSON.stringify(parsedRules.errors)}`);
+  const created = await prisma.ruleSet.create({
+    data: {
+      projectId, name: 'transaction-rules', description: parsedRules.ruleSet.description ?? null, yaml: rulesYaml, parsed: parsedRules.ruleSet as unknown as Prisma.InputJsonValue,
+      versions: { create: { version: 1, yaml: rulesYaml, changeNote: 'Demo seed', authorUserId: null } },
+    },
+    select: { id: true },
+  });
+  return created.id;
+}
+
+/** Monitors are upserted by (project, name). */
+async function upsertMonitor(projectId: string, name: string, data: Omit<Prisma.MonitorUncheckedCreateInput, 'projectId' | 'name'>): Promise<string> {
+  const row = await prisma.monitor.upsert({
+    where: { projectId_name: { projectId, name } },
+    create: { projectId, name, ...data },
+    update: data,
+    select: { id: true },
+  });
+  return row.id;
+}
+
+async function upsertQuerySet(projectId: string, name: string, sourceFile: string, targetFile: string | null, fileNames?: { source: string; target: string }): Promise<string> {
+  const pair = pairChecks(parseChecksFile(sourceFile), targetFile ? parseChecksFile(targetFile) : null);
+  if (pair.errors.length) throw new Error(`Demo query set ${name} does not pair: ${JSON.stringify(pair.errors)}`);
+  const files = { sourceFileName: fileNames?.source ?? `${name}.sql`, sourceFile, targetFileName: targetFile ? (fileNames?.target ?? `${name}-target.sql`) : null, targetFile };
+  const qs = await prisma.querySet.upsert({ where: { projectId_name: { projectId, name } }, create: { projectId, name, ...files }, update: files, select: { id: true } });
+  await prisma.$transaction([
+    prisma.check.deleteMany({ where: { querySetId: qs.id } }),
+    prisma.check.createMany({
+      data: pair.checks.map((c) => ({
+        projectId,
+        querySetId: qs.id,
+        name: c.name,
+        description: c.description,
+        sourceSql: c.sourceSql,
+        targetSql: c.targetSql,
+        keyColumns: c.keyColumns,
+        ignoreColumns: c.ignoreColumns,
+        tolerance: c.tolerance,
+        caseInsensitive: c.caseInsensitive,
+        trim: c.trim,
+        disabled: c.disabled,
+        sourceWindowTz: c.sourceWindowTz,
+        targetWindowTz: c.targetWindowTz,
+        sortOrder: c.sortOrder,
+      })),
+    }),
+  ]);
+  return qs.id;
+}
+
+async function upsertConnection(projectId: string, name: string, data: Omit<Prisma.ConnectionUncheckedCreateInput, 'projectId' | 'name' | 'label'>): Promise<string> {
+  const row = await prisma.connection.upsert({
+    where: { projectId_name: { projectId, name } },
+    create: { projectId, name, label: name, ...data },
+    update: data,
+    select: { id: true },
+  });
+  return row.id;
+}
+
+/**
+ * The MR3 demo: one project (workspace) with four connections, three query sets and three monitors —
+ * hourly with a previous-interval window, end of day, and an Oracle load check chained after the hourly one
+ * with a freshness check. Re-running refreshes it. Needs the Oracle fixture for the chained monitor.
+ */
+export async function seedMonitorsDemo(): Promise<string> {
+  const project = await prisma.project.upsert({
+    where: { buId_name: { buId: DEFAULT_BU_ID, name: MONITORS_DEMO } },
+    create: { buId: DEFAULT_BU_ID, name: MONITORS_DEMO, description: 'A workspace with three monitors (SPEC_MONITORS_AND_RULES §1): hourly windowed, end of day, and a chained Oracle load check with a freshness check.', timezone: 'America/Chicago' },
+    update: {},
+    select: { id: true },
+  });
+  const projectId = project.id;
+  const src = sourcePg();
+  const tgt = DEMO_PROJECTS[0]!.target();
+  const source = await upsertConnection(projectId, src.label, connectionColumns(src));
+  const target = await upsertConnection(projectId, tgt.label, connectionColumns(tgt));
+  const xe = await upsertConnection(projectId, 'New Postgres, test report 1650 (fixture)', {
+    engine: 'POSTGRES', connectionType: 'DIRECT', authMethod: 'PASSWORD', sslMode: 'DISABLE',
+    host: inCompose() ? 'fixture-target-pg' : 'localhost', port: inCompose() ? 5432 : 5435, database: 'dvt_xe_defects', username: 'dvt_reader', passwordEnc: encrypt('tgt-Reader-pw-91c2'),
+  });
+  const oracle = await upsertConnection(projectId, 'Oracle data warehouse (fixture)', {
+    engine: 'ORACLE', connectionType: 'DIRECT', authMethod: 'PASSWORD', sslMode: 'DISABLE',
+    host: inCompose() ? 'fixture-oracle' : 'localhost', port: inCompose() ? 1521 : 15210, database: 'FREEPDB1', username: 'dvt_reader', passwordEnc: encrypt('Reader-Ora-pw-2026'), options: { schema: 'DVT_OWNER' },
+  });
+
+  const transactions = await upsertQuerySet(projectId, 'Default', fixture(src.checksFile), fixture(tgt.checksFile));
+  const windowed = await upsertQuerySet(projectId, 'orders_windowed', ORDERS_WINDOWED, ORDERS_WINDOWED_TARGET);
+  const oracleLoad = await upsertQuerySet(projectId, 'oracle_load', ORACLE_LOAD_SOURCE, ORACLE_LOAD_TARGET);
+
+  // The example rule set for the end-of-day monitor, kept if already there.
+  const ruleSet = { id: await ensureExampleRuleSet(projectId) };
+
+  const base = { enabled: true, timezone: 'America/Chicago', checkSelection: 'ALL' } as const;
+  const hourly = await upsertMonitor(projectId, 'Orders (hourly)', {
+    ...base, description: 'Every hour, the orders created in the hour that just ended.', sourceConnectionId: source, targetConnectionId: target, querySetId: windowed,
+    scheduleType: 'EVERY_N_HOURS', scheduleConfig: { type: 'EVERY_N_HOURS', everyHours: 1, minute: 0 }, cronExpressions: ['0 */1 * * *'],
+    windowMode: 'PREVIOUS_INTERVAL', windowConfig: { lagMinutes: 0 },
+  });
+  await upsertMonitor(projectId, 'End of day', {
+    ...base, description: 'Every table, every day at 23:30 Chicago time.', sourceConnectionId: source, targetConnectionId: target, querySetId: transactions,
+    scheduleType: 'DAILY', scheduleConfig: { type: 'DAILY', time: '23:30' }, cronExpressions: ['30 23 * * *'], windowMode: 'NONE', ruleSetId: ruleSet.id,
+  });
+  const oracleMonitor = await upsertMonitor(projectId, 'Oracle load check', {
+    ...base, description: 'After each hourly run: once Oracle has the data, its customers must match the new Postgres database.', sourceConnectionId: xe, targetConnectionId: oracle, querySetId: oracleLoad,
+    scheduleType: 'MANUAL', scheduleConfig: { type: 'MANUAL' }, cronExpressions: [], windowMode: 'NONE',
+    freshnessConfig: { targetSql: 'SELECT CURRENT_TIMESTAMP AS last_loaded_at FROM DUAL', retryEveryMinutes: 5, maxWaitMinutes: 30 },
+  });
+  await prisma.$transaction([
+    prisma.monitorLink.deleteMany({ where: { downstreamId: oracleMonitor } }),
+    prisma.monitorLink.create({ data: { upstreamId: hourly, downstreamId: oracleMonitor, condition: 'ON_COMPLETION' } }),
+  ]);
+  return projectId;
 }

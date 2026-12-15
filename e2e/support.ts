@@ -75,17 +75,34 @@ export function checksFrom(file: string, names?: string[]): string {
   return blocks.filter((b) => !names || names.includes(/^-- @check:\s*(\S+)/.exec(b)![1])).join('\n');
 }
 
-/** A project on the docker-compose fixtures (source PG → target PG), created through the API. */
-export async function createProject(request: APIRequestContext, userId: string, buId: string, name: string, checks?: string[]): Promise<string> {
-  const r = await call<{ id: string }>(request, userId, 'POST', '/api/projects', {
+type Side = { connection: { label: string } & Record<string, unknown>; sqlFile: { fileName: string; content: string } };
+
+/**
+ * A workspace built through the API the way a person builds one (MR §12.2): an empty project, the
+ * two connections (named after their labels), a "Default" query set and a manual "Default" monitor.
+ */
+export async function buildWorkspace(request: APIRequestContext, userId: string, spec: { buId: string; name: string; source: Side; target: Side; rulesYaml?: string }): Promise<string> {
+  const { id } = await call<{ id: string }>(request, userId, 'POST', '/api/projects', { buId: spec.buId, name: spec.name, timezone: 'UTC' });
+  const conn = (side: Side) => call<{ id: string }>(request, userId, 'POST', `/api/projects/${id}/connections`, { name: side.connection.label, connection: side.connection });
+  const source = await conn(spec.source);
+  const target = await conn(spec.target);
+  const querySet = await call<{ id: string }>(request, userId, 'POST', `/api/projects/${id}/query-sets`, { name: 'Default', sourceFile: spec.source.sqlFile, targetFile: spec.target.sqlFile });
+  const ruleSet = spec.rulesYaml
+    ? await call<{ id: string }>(request, userId, 'POST', `/api/projects/${id}/rule-sets`, { name: /^name:\s*(.+)$/m.exec(spec.rulesYaml)?.[1]?.trim() ?? 'Rules', yaml: spec.rulesYaml })
+    : null;
+  await call(request, userId, 'POST', `/api/projects/${id}/monitors`, { name: 'Default', sourceConnectionId: source.id, targetConnectionId: target.id, querySetId: querySet.id, ruleSetId: ruleSet?.id ?? null, timezone: 'UTC' });
+  return id;
+}
+
+/** A workspace on the docker-compose fixtures: source PG → target PG with the fixture checks (or some of them). */
+export function createProject(request: APIRequestContext, userId: string, buId: string, name: string, checks?: string[], rulesYaml?: string): Promise<string> {
+  return buildWorkspace(request, userId, {
     buId,
     name,
-    timezone: 'UTC',
-    schedule: { type: 'MANUAL' },
+    rulesYaml,
     source: { connection: fixtureConn(5434, 'dvt_source', 'src-Reader-pw-7f3a', 'Source'), sqlFile: { fileName: 'source.sql', content: checksFrom('fixtures/checks/source_checks.sql', checks) } },
     target: { connection: fixtureConn(5435, 'dvt_target', 'tgt-Reader-pw-91c2', 'Target'), sqlFile: { fileName: 'target.sql', content: checksFrom('fixtures/checks/target_checks.sql', checks) } },
   });
-  return r.id;
 }
 
 type RunRow = { id: string; status: string };

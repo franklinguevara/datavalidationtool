@@ -56,19 +56,22 @@ enum ScheduleType {
 enum RunTrigger {
   MANUAL
   SCHEDULED
+  CHAINED // MR §2.3 (D-114)
 }
 
+/// MR §5, A3 (D-122): from tiers. FAILED = any Extreme, NEEDS_REVIEW = any Review, PASSED_WITH_EXCEPTIONS =
+/// only Expected, PASSED = only Match; ERROR = a check could not run or the run failed as a whole.
 enum RunStatus {
   RUNNING
   PASSED
+  PASSED_WITH_EXCEPTIONS
+  NEEDS_REVIEW
   FAILED
   ERROR
   SKIPPED
-  PASSED_WITH_EXCEPTIONS // effective status only (P2 §5.2)
+  NOT_READY // MR §2.5: freshness check never passed within maxWaitMinutes
 }
 
-// Rules demo (SPEC_MONITORS_AND_RULES §5, A3): additive only. Null on runs/defects recorded before
-// classification existed ("Not classified").
 /// Monitors & rules (MR §2.4).
 enum WindowMode {
   NONE
@@ -97,18 +100,13 @@ enum Tier {
   EXTREME
 }
 
-enum TierRunStatus {
-  PASSED
-  PASSED_WITH_EXCEPTIONS
-  NEEDS_REVIEW
-  FAILED
-}
-
+/// MR §5 (D-122): the check's worst tier (PASS = only Match), or ERROR when it could not run.
 enum CheckStatus {
   PASS
-  FAIL
+  EXPECTED
+  REVIEW
+  EXTREME
   ERROR
-  ACCEPTED // effective status only (P2 §5.2)
 }
 
 // ---------------------------------------------------------------------------
@@ -382,27 +380,19 @@ model Project {
   bu                 BusinessUnit      @relation(fields: [buId], references: [id], onDelete: Restrict)
   name               String // unique per BU (gap analysis C-1)
   description        String?
-  enabled            Boolean           @default(true)
-  scheduleType       ScheduleType      @default(MANUAL)
-  scheduleConfig     Json? // UI inputs, e.g. { times: ["06:00","18:00"] } or { everyHours: 4, minute: 0 }
-  cronExpressions    String[] // derived from scheduleConfig
+  /// Display default and the starting zone for new monitors (D-130).
   timezone           String            @default("UTC")
   connections        Connection[]
   checks             Check[]
   runs               Run[]
   readers            ProjectAccess[]
   acceptanceRules    AcceptanceRule[]
-  /// Monitors & rules (MR §1): the workspace's assets. The schedule, timezone, ruleSetYaml and the
-  /// connections' role/files above are the pre-monitor model, kept until MR3/MR5 move their callers (D-115).
+  /// Monitors & rules (MR §1): the workspace's assets.
   querySets          QuerySet[]
   ruleSets           RuleSet[]
   monitors           Monitor[]
   analystDecisions   AnalystDecision[]
   ruleSuggestions    RuleSuggestion[]
-  /// Rules demo: the project's one rule set (YAML, §6). Null = no rule set (every difference is Review, A2).
-  ruleSetYaml        String?
-  ruleSetUpdatedAt   DateTime?
-  ruleSetUpdatedById String?
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
 
@@ -414,7 +404,6 @@ model Connection {
   id                      String                @id @default(cuid())
   projectId               String
   project                 Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  role                    DbRole
   label                   String
   engine                  DbEngine
   connectionType          ConnectionType        @default(DIRECT)
@@ -442,15 +431,12 @@ model Connection {
   sshPasswordEnc          String?
   sshPrivateKeyEnc        String?
   sshPassphraseEnc        String?
-  sqlFileName             String?
-  sqlFileContent          String? // raw uploaded file
-  sqlUploadedAt           DateTime?
   // Not in SPEC §10: backs "last test result" on the DB cards (SPEC §11.3). See docs/decisions.md.
   lastTestedAt            DateTime?
   lastTestOk              Boolean?
   lastTestMessage         String? // sanitized
-  /// Monitors & rules (MR §11): unique name in the project; null only before scripts/migrate-to-monitors.ts.
-  name                    String?
+  /// Monitors & rules (MR §11): unique name in the project.
+  name                    String
   /// MR §3: simultaneous queries DVT may run on this connection (1..DVT_MAX_CONNECTION_CONCURRENCY).
   maxConcurrentQueries    Int                   @default(3)
   sourceOfMonitors        Monitor[]             @relation("monitorSource")
@@ -460,7 +446,6 @@ model Connection {
   createdAt               DateTime              @default(now())
   updatedAt               DateTime              @updatedAt
 
-  @@unique([projectId, role])
   @@unique([projectId, name])
 }
 
@@ -478,50 +463,55 @@ model Check {
   caseInsensitive Boolean   @default(false)
   trim            Boolean   @default(false)
   disabled        Boolean   @default(false)
+  /// `-- @window_tz` of each side (MR §2.4): window values bound in this zone; null = the monitor's.
+  sourceWindowTz  String?
+  targetWindowTz  String?
   sortOrder       Int
-  /// Monitors & rules (MR §4.1): the query set the check belongs to. Null until the project is migrated.
-  querySetId      String?
-  querySet        QuerySet? @relation(fields: [querySetId], references: [id], onDelete: Cascade)
+  /// Monitors & rules (MR §4.1): the query set the check belongs to.
+  querySetId      String
+  querySet        QuerySet  @relation(fields: [querySetId], references: [id], onDelete: Cascade)
 
-  @@unique([projectId, name])
   @@unique([querySetId, name])
+  @@index([projectId])
 }
 
 model Run {
-  id                String         @id @default(cuid())
-  projectId         String
-  project           Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  trigger           RunTrigger
-  status            RunStatus // effective status (P2 §5.2)
-  rawStatus         RunStatus // status computed by the run itself
-  triggeredByUserId String?
-  deletedAt         DateTime?
-  deletedByUserId   String?
-  signOff           RunSignOff?
-  statusReason      String?
-  startedAt         DateTime       @default(now())
-  finishedAt        DateTime?
-  durationMs        Int?
-  checksTotal       Int            @default(0)
-  checksPassed      Int            @default(0)
-  checksFailed      Int            @default(0)
-  checksErrored     Int            @default(0)
-  defectsTotal      Int            @default(0)
-  snapshot          Json // connection labels/engines/hosts (no secrets) + checks as executed
-  /// Rules demo (A3): status from current tiers. Null = run recorded before classification ("Not classified").
-  tierStatus        TierRunStatus?
+  id                    String        @id @default(cuid())
+  projectId             String
+  project               Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  trigger               RunTrigger
+  status                RunStatus // from the current tiers (after acceptances and analyst decisions)
+  rawStatus             RunStatus // as the run computed it
+  triggeredByUserId     String?
+  deletedAt             DateTime?
+  deletedByUserId       String?
+  signOff               RunSignOff?
+  statusReason          String?
+  startedAt             DateTime      @default(now())
+  finishedAt            DateTime?
+  durationMs            Int?
+  checksTotal           Int           @default(0)
+  checksPassed          Int           @default(0)
+  checksFailed          Int           @default(0)
+  checksErrored         Int           @default(0)
+  defectsTotal          Int           @default(0)
+  snapshot              Json // connection labels/engines/hosts (no secrets) + checks as executed
   /// Rule set name used to classify this run (null = none; every difference Review).
-  ruleSetName       String?
+  ruleSetName           String?
   /// Monitors & rules (MR §11). monitorId is null only before scripts/migrate-to-monitors.ts.
-  monitorId         String?
-  monitor           Monitor?       @relation(fields: [monitorId], references: [id], onDelete: NoAction)
-  windowStart       DateTime?
-  windowEnd         DateTime?
-  querySetVersion   Int?
-  ruleSetVersion    Int?
-  upstreamRunId     String?
-  freshnessAttempts Int            @default(0)
-  results           CheckResult[]
+  monitorId             String?
+  monitor               Monitor?      @relation(fields: [monitorId], references: [id], onDelete: NoAction)
+  windowStart           DateTime?
+  windowEnd             DateTime?
+  querySetVersion       Int?
+  ruleSetVersion        Int?
+  /// MR §6.7 (D-125): 1 = as the run classified; each "Apply current rules to this run" adds one.
+  classificationVersion Int           @default(1)
+  upstreamRunId         String?
+  freshnessAttempts     Int           @default(0)
+  /// MR §12.5: when the freshness check passed ("Target data ready at 10:04"); null = no check or never ready.
+  freshnessReadyAt      DateTime?
+  results               CheckResult[]
 
   @@index([projectId, startedAt])
   @@index([monitorId, startedAt])
@@ -529,37 +519,49 @@ model Run {
 }
 
 model CheckResult {
-  id               String          @id @default(cuid())
+  id               String            @id @default(cuid())
   runId            String
-  run              Run             @relation(fields: [runId], references: [id], onDelete: Cascade)
+  run              Run               @relation(fields: [runId], references: [id], onDelete: Cascade)
   checkName        String
-  status           CheckStatus // effective status (P2 §5.2)
-  rawStatus        CheckStatus
-  defectsAccepted  Int             @default(0)
+  status           CheckStatus // from the current tiers
+  rawStatus        CheckStatus // as the run computed it
+  defectsAccepted  Int               @default(0)
   errorSide        DbRole?
   errorMessage     String?
   sourceRowCount   Int?
   targetRowCount   Int?
   sourceDurationMs Int?
   targetDurationMs Int?
-  defectCount      Int             @default(0) // true total
-  defectsStored    Int             @default(0) // <= DVT_MAX_DEFECTS_STORED_PER_CHECK
+  defectCount      Int               @default(0) // true total
+  defectsStored    Int               @default(0) // <= DVT_MAX_DEFECTS_STORED_PER_CHECK
   defectSummary    Json? // counts by DefectType
   /// Result column names in query order (D-098): Defect.row is jsonb, which does not keep key order.
-  sourceColumns    String[]        @default([])
-  targetColumns    String[]        @default([])
+  sourceColumns    String[]          @default([])
+  targetColumns    String[]          @default([])
   /// Rules demo (§7.3): exact defect counts per tier over ALL defects (stored or capped), see
   /// src/lib/rules/tiers.ts StoredTierCounts: { expected, review, extreme, raw: {…} }. Null = not classified.
   tierCounts       Json?
-  /// Monitors & rules (MR §7.3) match statistics.
+  /// Monitors & rules (MR §7.3, D-123) match statistics: { rowsByTier, columns: [{ column, compared,
+  /// identical, expected, review, extreme }], matchedKeys?: { kept, truncated } } (src/lib/rules/match-stats.ts).
   columnStats      Json?
   rowsCompared     Int?
   rowsIdentical    Int?
-  matchedKeysRef   String?
+  matchedKeys      CheckMatchedKeys?
   defects          Defect[]
   comments         DefectComment[]
 
   @@index([runId])
+}
+
+/// MR §7.3 (D-123): the keys of identical rows of one check result, kept when the monitor has
+/// keepMatchedKeys (at most 100,000). Validated-data values like defects: deleted with the run.
+model CheckMatchedKeys {
+  checkResultId String      @id
+  checkResult   CheckResult @relation(fields: [checkResultId], references: [id], onDelete: Cascade)
+  /// Key column names in order, then one array of values per key (null = SQL NULL).
+  keyColumns    String[]
+  keys          Json
+  truncated     Boolean     @default(false)
 }
 
 model Defect {
@@ -586,6 +588,8 @@ model Defect {
   ruleSetVersion   Int?
   patterns         String[]        @default([])
   rowKey           String?
+  /// MR §8 (D-132): the tier the rules gave, kept when an analyst decision changed `tier`; null = no decision.
+  rawTier          Tier?
   comments         DefectComment[]
 
   @@index([checkResultId, type])
@@ -744,7 +748,8 @@ model AnalystDecision {
   id           String   @id @default(cuid())
   projectId    String
   project      Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  monitorId    String
+  /// Null for a run without a monitor (pre-monitor runs, or a deleted monitor).
+  monitorId    String?
   runId        String
   defectId     String
   checkName    String
@@ -782,8 +787,17 @@ model RuleSuggestion {
   targetRuleSetIds   String[]
   resolvedReason     String?
   snoozedUntil       DateTime?
+  /// §9.3: largest observed difference rounded up, and the observed differences (numeric patterns only).
+  tolerance          Json?
+  /// §9.4: evidence when dismissed; the group stays muted until its evidence doubles.
+  dismissedEvidence  Int?
+  resolvedById       String?
+  resolvedAt         DateTime?
+  acceptedRuleSetId  String?
+  acceptedVersion    Int?
   createdAt          DateTime         @default(now())
   updatedAt          DateTime         @updatedAt
 
   @@unique([projectId, checkName, column, pattern, proposedTier])
+  @@index([projectId, status])
 }

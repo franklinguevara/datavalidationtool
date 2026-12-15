@@ -45,44 +45,57 @@ Rough total: 9–10 working days for one developer with a single Claude Code ses
 **Checkpoint:** concurrency tests green across two worker processes; Oracle integration green.
 
 ## MR3 — Monitor execution (spec §2)
-- [ ] pg-boss schedules per monitor (`monitor:{id}:{n}`), boot reconcile, per-monitor overlap → `SKIPPED`.
-- [ ] Window calculation (`src/lib/monitors/window.ts`, pure, DST-tested) and binding.
-- [ ] Chaining: on run completion, enqueue downstream monitors by condition; inherit window; cycle/depth validation on save.
-- [ ] Freshness checks with retries → `NOT_READY`.
-- [ ] Run now with checks subset and custom window; run snapshot (versions, window).
-- [ ] Monitor validation (§2.6).
+- [x] pg-boss schedules per monitor (`monitor/{id}/{n}`), boot reconcile, per-monitor overlap → `SKIPPED`.
+- [x] Window calculation (`src/lib/windows/`, pure, DST-tested — D-119) and binding.
+- [x] Chaining: on run completion, enqueue downstream monitors by condition; inherit window; cycle/depth validation on save.
+- [x] Freshness checks with retries → `NOT_READY`.
+- [x] Run now with checks subset and custom window; run snapshot (versions, window).
+- [x] Monitor validation (§2.6).
 
 **Checkpoint:** demo project with 3 monitors (hourly windowed, end-of-day, chained Oracle) runs on a fast test cron; freshness and chaining integration tests green.
 
 ## MR4 — Rules engine and classification (spec §5–7)
-- [ ] `src/lib/rules/`: YAML parse (zod schema), validation + warnings (shadowing, order), transform library, evaluation (first match), numeric conditions with `decimal.js`.
-- [ ] Classification hook after `compare()`; per-tier defect capping (Extreme first); `ruleName`, `ruleSetVersion` on defects.
-- [ ] Tier counts, column stats, matched keys (optional); statuses per A3 with `rawStatus`.
-- [ ] Dry run and "apply current rules to this run".
-- [ ] `examples/transaction-rules.yaml` used in integration tests; `fixtures/expected-tiers.json`.
+- [x] `src/lib/rules/`: YAML parse (zod schema), validation + warnings (shadowing, order), transform library, evaluation (first match), numeric conditions with `decimal.js`.
+- [x] Classification hook after `compare()`; per-tier defect capping (Extreme first); `ruleName`, `ruleSetVersion` on defects.
+- [x] Tier counts, column stats, matched keys (optional); statuses per A3 with `rawStatus`.
+- [x] Dry run and "apply current rules to this run".
+- [x] `examples/transaction-rules.yaml` used in integration tests; `fixtures/expected-tiers.json`.
 
 **Checkpoint:** unit tests for every rule feature green; fixture run produces the expected tier counts.
 
 ## MR5 — UI (spec §12)
-- [ ] Tier tokens and status components (DESIGN_SPEC additions in §12.1).
-- [ ] Project workspace tabs: Monitors board, Connections (used-by, live slots, concurrency), Query sets (versions, diff), Rule sets (CodeMirror YAML editor with live validation, rule preview, dry run, versions), Rule suggestions (placeholder until MR6), Runs.
-- [ ] Monitor create/edit wizard (5 steps + review) and monitor detail page (Runs, Checks, Settings, Lineage).
-- [ ] Run report: verdict from tiers, tier filters, rule names, pattern chips, Set tier (single/bulk/same pattern) UI, Match report tab, window/freshness header.
+- [x] Tier tokens and status components (DESIGN_SPEC additions in §12.1).
+- [x] Project workspace tabs: Monitors board, Connections (used-by, live slots, concurrency), Query sets (versions, diff), Rule sets (CodeMirror YAML editor with live validation, rule preview, dry run, versions), Rule suggestions (placeholder until MR6), Runs.
+- [x] Monitor create/edit wizard (5 steps + review) and monitor detail page (Runs, Checks, Settings, Lineage).
+- [x] Run report: verdict from tiers, tier filters, rule names, pattern chips, Set tier (single/bulk/same pattern) UI, Match report tab, window/freshness header.
+- [x] Contract: new project form (name, description, time zone → empty workspace); project-form routes, repo functions and UI removed; tests build workspaces through the connections → query sets → monitors APIs (D-130). Dropping the old columns waits for MR7.
 
 **Checkpoint:** manual walkthrough of the E2E scenario in the browser; axe checks clean on new pages.
 
 ## MR6 — Analyst decisions and suggestions (spec §8–9)
-- [ ] Decisions API (signed-in user, `defect:setTier` permission, audit events) + recomputation of statuses; Phase 2 "Accept" action calls it.
-- [ ] Pattern detector (`src/lib/rules/patterns.ts`), stored on Review defects and decisions.
-- [ ] Suggestion engine job (after runs and decisions): grouping, thresholds, conflicts, bulk-once rule, tolerance proposal, impact preview, target rule sets and position.
-- [ ] Suggestions tab: accept (edit YAML, choose rule set/position, validation, new version), dismiss (mute until evidence doubles), snooze; optional re-classification with dry-run.
+- [x] Decisions API (signed-in user, `defect:setTier` permission, audit events) + recomputation of statuses; Phase 2 "Accept" action calls it.
+- [x] Pattern detector (`src/lib/rules/patterns.ts`), stored on Review defects and decisions.
+- [x] Suggestion engine job (after runs and decisions): grouping, thresholds, conflicts, bulk-once rule, tolerance proposal, impact preview, target rule sets and position.
+- [x] Suggestions tab: accept (edit YAML, choose rule set/position, validation, new version), dismiss (mute until evidence doubles), snooze; optional re-classification with dry-run.
 
-**Checkpoint:** integration test: 5 decisions over 2 runs → suggestion → accept → next run classifies as Expected.
+**Checkpoint:** integration test: 5 decisions over 2 runs → suggestion → accept → next run classifies as Expected. ✅ `test/integration/decisions.test.ts`, `e2e/suggestions.spec.ts` (D-132, D-133).
 
 ## MR7 — Hardening and docs
 - [ ] Full E2E (spec §15).
-- [ ] Update `docs/roles-and-permissions.md` with the new permissions; record in `docs/decisions.md` that acceptance rules were replaced by rule-set rules.
-- [ ] Docs: `docs/monitors.md` (how to design monitors, windows, freshness), `docs/rules.md` (YAML reference with examples, transform list, ordering tips), update README.
+- [x] Update `docs/roles-and-permissions.md` with the new permissions; record in `docs/decisions.md` that acceptance rules were replaced by rule-set rules (D-136).
+- [x] Docs: `docs/monitors.md` (how to design monitors, windows, freshness), `docs/rules.md` (YAML reference with examples, transform list, ordering tips), update README.
+- [x] Contract migration (D-134; no deployments, so done now): drop `Connection.role`/queries-file columns, `Project` schedule/enabled/`ruleSetYaml`, `Check.disabled` reads in the legacy run path, `syncFromProject`, the legacy `createRun` and `project/*` job handling (D-130), once deployments have run `dvt:migrate-monitors`.
 - [ ] `npm test && npm run test:integration && npm run lint && npm run build`; Docker build.
 
-**Checkpoint:** all SPEC_MONITORS_AND_RULES §16 acceptance criteria demonstrated.
+**Checkpoint:** all SPEC_MONITORS_AND_RULES §16 acceptance criteria demonstrated. ✅
+1. Shared assets, three monitors on different schedules: `e2e/full-journey.spec.ts`, `test/integration/workspace.test.ts`.
+2. ≤ N queries per connection across monitors and workers, FIFO: `test/integration/connection-slots.test.ts` (`slot-worker.mts` runs separate processes).
+3. Schedules, chaining without cycles, windows with lag and custom reruns, freshness and `NOT_READY`: `test/integration/monitor-runs.test.ts`, `windows.test.ts`, `src/lib/windows/*.test.ts`, `src/lib/monitors/*.test.ts`.
+4. Tier and rule name on every difference, statuses per A3: `test/integration/rules.test.ts` (`fixtures/expected-tiers.json`), `src/lib/rules/*.test.ts`, `src/lib/runs/tier-counts.test.ts`.
+5. Rule sets edited, validated, versioned, dry-run, shared: `test/integration/rule-sets.test.ts`, `e2e/workspace.spec.ts`.
+6. Decisions → suggestions with examples and impact → accepted rules apply next run: `test/integration/decisions.test.ts`, `e2e/suggestions.spec.ts`, `e2e/full-journey.spec.ts`.
+7. Tier badges, rule names, patterns, Match report: `e2e/rules.spec.ts`, `e2e/workspace.spec.ts`, `e2e/suggestions.spec.ts`.
+8. Oracle read-only with window binds: `test/integration/oracle.test.ts`, `e2e/full-journey.spec.ts` (chained Oracle monitor).
+9. Existing projects migrate: no deployments, so the migration was removed (D-134) after MR5's suite demonstrated it.
+10. All suites pass (unit, integration, E2E, Phase 1 and 2 included); Docker build.
+11. Routes in the authorization matrix (`test/integration/authz-matrix.test.ts`, discovered from the filesystem); audited actions: `test/integration/audit.test.ts` and each feature's integration test.

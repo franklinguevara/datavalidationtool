@@ -89,4 +89,23 @@ describe('transforms (§6.5)', () => {
     expect(equalAfter(null, '  ', [t('null_equals_empty'), t('trim')])).toBe(true);
     expect(equalAfter(null, 'x', [t('null_equals_empty')])).toBe(false);
   });
+
+  it('time_shift_hours: equal when the target is exactly n hours after the source (§6.5)', () => {
+    const shift = (n: number) => t('time_shift_hours', n);
+    expect(equalAfter('2026-12-01 10:00:00', '2026-12-01 15:00:00', [shift(5)])).toBe(true);
+    expect(equalAfter('2026-12-01T22:00:00Z', '2026-12-02T03:00:00Z', [shift(5)])).toBe(true);
+    expect(equalAfter('2026-12-01T10:00:00Z', '2026-12-01T04:00:00Z', [shift(-6)])).toBe(true);
+    // Direction and size matter.
+    expect(equalAfter('2026-12-01 15:00:00', '2026-12-01 10:00:00', [shift(5)])).toBe(false);
+    expect(equalAfter('2026-12-01 10:00:00', '2026-12-01 15:00:01', [shift(5)])).toBe(false);
+    // Offsets are honoured: the same instant written in two zones is a shift of 0, not 5.
+    expect(equalAfter('2026-12-01T10:00:00Z', '2026-12-01T05:00:00-05:00', [shift(5)])).toBe(false);
+    // Earlier steps apply to both sides first.
+    expect(equalAfter(' 2026-12-01 10:00:00 ', '2026-12-01 12:00:00', [t('trim'), shift(2)])).toBe(true);
+    // Not timestamps, or null: never equal.
+    expect(equalAfter('abc', 'abc', [shift(1)])).toBe(false);
+    expect(equalAfter(null, '2026-12-01 10:00:00', [shift(1)])).toBe(false);
+    // On a single value it changes nothing (it compares two values).
+    expect(applyTransform('2026-12-01 10:00:00', shift(3))).toBe('2026-12-01 10:00:00');
+  });
 });

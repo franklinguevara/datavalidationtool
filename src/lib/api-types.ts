@@ -13,7 +13,7 @@ export interface FileSummary {
   warnings: Issue[];
 }
 
-/** `parseSummary()` in the project service; also returned by `POST …/connections/:role/sql`. */
+/** `parseSummary()` in the project service; the parse part of `POST /api/sql/parse`. */
 export interface ParseSummary {
   source: FileSummary;
   target: FileSummary | null;

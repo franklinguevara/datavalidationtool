@@ -29,7 +29,7 @@ export function pairChecks(source: ParseResult, target: ParseResult | null): Pai
 
   if (target === null || target.empty) {
     return {
-      checks: source.checks.map((s, i) => ({ ...toPaired(s, s.sql, s.description), sortOrder: i })),
+      checks: source.checks.map((s, i) => ({ ...toPaired(s, s.sql, s.description, s.windowTz), sortOrder: i })),
       errors,
       warnings,
       reusedSourceForTarget: true,
@@ -61,7 +61,7 @@ export function pairChecks(source: ParseResult, target: ParseResult | null): Pai
         });
       }
     }
-    checks.push({ ...toPaired(s, t.sql, s.description ?? t.description), sortOrder: checks.length });
+    checks.push({ ...toPaired(s, t.sql, s.description ?? t.description, t.windowTz), sortOrder: checks.length });
   }
 
   for (const t of target.checks) {
@@ -78,7 +78,7 @@ export function pairChecks(source: ParseResult, target: ParseResult | null): Pai
   return { checks, errors, warnings, reusedSourceForTarget: false };
 }
 
-function toPaired(s: ParsedCheck, targetSql: string, description: string | null) {
+function toPaired(s: ParsedCheck, targetSql: string, description: string | null, targetWindowTz: string | null) {
   return {
     name: s.name,
     description,
@@ -90,5 +90,7 @@ function toPaired(s: ParsedCheck, targetSql: string, description: string | null)
     caseInsensitive: s.caseInsensitive,
     trim: s.trim,
     disabled: s.disabled,
+    sourceWindowTz: s.windowTz,
+    targetWindowTz,
   };
 }

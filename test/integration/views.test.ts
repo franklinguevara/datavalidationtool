@@ -27,6 +27,8 @@ const call = (userId: string, body?: unknown, method = body === undefined ? 'GET
 const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000);
 
 /** A finished run with one check result per entry of `checks`. */
+const TIER_STATUS = { PASS: 'PASS', FAIL: 'REVIEW', ERROR: 'ERROR', ACCEPTED: 'EXPECTED' } as const;
+
 async function run(
   projectId: string,
   opts: { status: 'PASSED' | 'FAILED' | 'ERROR' | 'PASSED_WITH_EXCEPTIONS'; rawStatus?: string; at: Date; trigger?: 'MANUAL' | 'SCHEDULED'; deleted?: boolean },
@@ -51,8 +53,9 @@ async function run(
       data: {
         runId: r.id,
         checkName: c.name,
-        status: c.status,
-        rawStatus: c.rawStatus ?? (c.status === 'ACCEPTED' ? 'FAIL' : c.status),
+        // Phase 1 shorthand → tier statuses (D-122): FAIL = open differences (Review), ACCEPTED = all accepted (Expected).
+        status: TIER_STATUS[c.status],
+        rawStatus: TIER_STATUS[c.rawStatus ?? (c.status === 'ACCEPTED' ? 'FAIL' : c.status)],
         defectSummary: c.summary ?? undefined,
         defectCount: Object.values(c.summary ?? {}).reduce((a, b) => a + b, 0),
         defectsStored: Object.values(c.summary ?? {}).reduce((a, b) => a + b, 0),

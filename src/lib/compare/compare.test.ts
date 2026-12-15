@@ -428,3 +428,70 @@ describe('compareResults — defect cap and truncation', () => {
     expect(r.defects[0].sourceValue).toHaveLength(1000);
   });
 });
+
+describe('compareResults — match statistics (MR §7.3)', () => {
+  const cols = ['id', 'name', 'amount'];
+  const src = [
+    [1, 'Ana', '10.00'],
+    [2, 'Bob', '20.00'],
+    [3, 'Cid', '30.00'],
+    [4, 'Dee', '40.00'],
+    [5, 'Eve', '50.00'],
+    [5, 'Eve', '50.00'],
+  ];
+  const tgt = [
+    [1, 'Ana', '10'],
+    [2, 'Bob', '21.00'],
+    [3, 'Cyd', '31.00'],
+    [5, 'Eve', '50.00'],
+    [6, 'Fay', '60.00'],
+  ];
+
+  it('keyed: pairs compared (not missing, not duplicated), identical rows and per-column counts', () => {
+    const r = compareResults(rs(cols, src), rs(cols, tgt), opts({ keyColumns: ['id'] }));
+    if (r.status === 'ERROR') throw new Error(r.errorMessage);
+    expect(r.stats).toEqual({
+      rowsCompared: 3, // ids 1, 2, 3 (4 and 6 are missing, 5 is duplicated)
+      rowsIdentical: 1,
+      rowsDifferent: 5, // 2, 3 (values), 4, 6 (missing), 5 (duplicated)
+      columns: [
+        { column: 'name', compared: 3, identical: 2 },
+        { column: 'amount', compared: 3, identical: 1 },
+      ],
+    });
+  });
+
+  it('keyed: keeps the keys of identical rows up to the limit, then says so', () => {
+    const rows = Array.from({ length: 5 }, (_, i) => [i, 'x', '1']);
+    const kept = compareResults(rs(cols, rows), rs(cols, rows), opts({ keyColumns: ['id'], matchedKeysLimit: 10 }));
+    if (kept.status === 'ERROR') throw new Error(kept.errorMessage);
+    expect(kept.stats).toMatchObject({ rowsIdentical: 5, matchedKeys: { keys: [{ id: '0' }, { id: '1' }, { id: '2' }, { id: '3' }, { id: '4' }], truncated: false } });
+    const capped = compareResults(rs(cols, rows), rs(cols, rows), opts({ keyColumns: ['id'], matchedKeysLimit: 3 }));
+    if (capped.status === 'ERROR') throw new Error(capped.errorMessage);
+    expect(capped.stats.matchedKeys).toEqual({ keys: [{ id: '0' }, { id: '1' }, { id: '2' }], truncated: true });
+    // Off by default.
+    const off = compareResults(rs(cols, rows), rs(cols, rows), opts({ keyColumns: ['id'] }));
+    if (off.status === 'ERROR') throw new Error(off.errorMessage);
+    expect(off.stats.matchedKeys).toBeUndefined();
+  });
+
+  it('single-row: one row compared, columns compared once', () => {
+    const r = compareResults(rs(['n', 'total'], [[3, '9.50']]), rs(['n', 'total'], [[3, '9.75']]), opts());
+    if (r.status === 'ERROR') throw new Error(r.errorMessage);
+    expect(r.stats).toEqual({
+      rowsCompared: 1,
+      rowsIdentical: 0,
+      rowsDifferent: 1,
+      columns: [
+        { column: 'n', compared: 1, identical: 1 },
+        { column: 'total', compared: 1, identical: 0 },
+      ],
+    });
+  });
+
+  it('keyless: rows compared = the larger side, identical = rows found on both sides; no per-column counts', () => {
+    const r = compareResults(rs(['a'], [[1], [1], [2], [3]]), rs(['a'], [[1], [2], [2]]), opts());
+    if (r.status === 'ERROR') throw new Error(r.errorMessage);
+    expect(r.stats).toEqual({ rowsCompared: 4, rowsIdentical: 2, rowsDifferent: 3, columns: [] }); // 1 and 3 extra in source, 2 extra in target
+  });
+});

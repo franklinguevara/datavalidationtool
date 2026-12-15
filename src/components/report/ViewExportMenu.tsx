@@ -2,7 +2,12 @@
 
 import { ChevronDown, Download, Printer } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { t } from '@/i18n/en';
 
 /** Saved view Export menu: CSV of the latest status and of the runs list, print view. */
@@ -15,7 +20,9 @@ export function ViewExportMenu({ viewId, printHref }: { viewId: string; printHre
         <ChevronDown aria-hidden className="text-muted-foreground" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
-        <DropdownMenuItem render={<a href={`/api/views/${viewId}/export.csv?widget=latestStatus`} download />}>
+        <DropdownMenuItem
+          render={<a href={`/api/views/${viewId}/export.csv?widget=latestStatus`} download />}
+        >
           <Download aria-hidden />
           {t.views.csvLatest}
         </DropdownMenuItem>

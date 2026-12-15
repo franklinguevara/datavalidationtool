@@ -1,5 +1,5 @@
 import 'server-only';
-import { effectiveCheckStatus, effectiveRunStatus, matchingRule } from './effective-status';
+import { matchingRule } from './effective-status';
 import { audit, SYSTEM_AUDIT } from '@/lib/repos/audit';
 import type { Prisma } from '@/generated/prisma/client';
 import { connectionFromRecord } from '@/lib/connections';
@@ -9,11 +9,16 @@ import { env } from '@/lib/env';
 import { logger } from '@/lib/logger';
 import { runCheck, type CheckOutcome, type Side } from './check-runner';
 import type { RunSnapshot, SnapshotCheck } from './snapshot';
-import { runStatusFrom } from './status';
-import { currentTierCounts, readTierCounts } from './tier-counts';
+import { checkCounters, checkStatusFromTiers, runStatusFromChecks, type TierCheckStatus } from './status';
+import { currentTierCounts } from './tier-counts';
+import { detectPatterns } from '@/lib/rules/patterns';
+import { requestSuggestionRefresh } from '@/lib/jobs/suggestions';
 import { acquireSlot } from './connection-slots';
-import { snapshotWindow } from './window';
-import { parseRuleSet, runTierStatus, type RuleSet } from '@/lib/rules';
+import { parseRuleSet, type RuleSet } from '@/lib/rules';
+import { freshnessVerdict, nextFreshnessAttempt } from '@/lib/monitors/freshness';
+import { bindWindow, usesWindow, type Engine, type TimeWindow } from '@/lib/windows';
+import { enqueueRun } from '@/lib/jobs/enqueue';
+import { startDownstream } from '@/lib/jobs/monitor-runs';
 
 const DEFECT_BATCH = 1000;
 
@@ -51,10 +56,10 @@ function loadRules(projectId: string) {
 
 /**
  * Persists one check result and its (capped) defects immediately, so the report fills in live.
- * Defects matching an active acceptance rule are stored ACCEPTED with the rule's reason; the check's
- * effective status follows (P2 §5.2).
+ * Defects matching an active acceptance rule are stored ACCEPTED with the rule's reason and count as
+ * Expected; the check's status is its worst current tier, its raw status the worst tier as classified (D-122).
  */
-async function persistOutcome(runId: string, o: CheckOutcome, rules: readonly Rule[] = []): Promise<void> {
+async function persistOutcome(runId: string, o: CheckOutcome, rules: readonly Rule[] = [], ruleSetVersion: number | null = null): Promise<void> {
   const now = new Date();
   const ruleFor = o.defects.map((d) => (rules.length ? matchingRule(rules, o.checkName, d, now) : null));
   const defectsAccepted = ruleFor.filter(Boolean).length;
@@ -63,13 +68,14 @@ async function persistOutcome(runId: string, o: CheckOutcome, rules: readonly Ru
     o.status !== 'ERROR' && o.tierCounts
       ? currentTierCounts(o.tierCounts, o.defects.map((d, i) => ({ tier: d.tier ?? null, status: ruleFor[i] ? 'ACCEPTED' : 'OPEN' })))
       : null;
-  const status = effectiveCheckStatus({ rawStatus: o.status, defectCount: o.defectCount, defectsStored: o.defects.length, defectsAccepted });
+  const status = checkStatusFromTiers(tierCounts);
+  const rawStatus = checkStatusFromTiers(tierCounts?.raw ?? null);
   const cr = await prisma.checkResult.create({
     data: {
       runId,
       checkName: o.checkName,
       status,
-      rawStatus: o.status,
+      rawStatus,
       defectsAccepted,
       errorSide: o.errorSide,
       errorMessage: o.errorMessage,
@@ -83,9 +89,23 @@ async function persistOutcome(runId: string, o: CheckOutcome, rules: readonly Ru
       sourceColumns: o.sourceColumns ?? [],
       targetColumns: o.targetColumns ?? [],
       tierCounts: (tierCounts ?? undefined) as Prisma.InputJsonValue | undefined,
+      rowsCompared: o.rowsCompared ?? null,
+      rowsIdentical: o.rowsIdentical ?? null,
+      columnStats: (o.matchStats ?? undefined) as Prisma.InputJsonValue | undefined,
     },
     select: { id: true },
   });
+  if (o.matchedKeys && o.matchStats?.matchedKeys) {
+    const keyColumns = Object.keys(o.matchedKeys[0] ?? {});
+    await prisma.checkMatchedKeys.create({
+      data: {
+        checkResultId: cr.id,
+        keyColumns,
+        keys: o.matchedKeys.map((k) => keyColumns.map((c) => k[c] ?? null)),
+        truncated: o.matchStats.matchedKeys.truncated,
+      },
+    });
+  }
   for (let i = 0; i < o.defects.length; i += DEFECT_BATCH) {
     await prisma.defect.createMany({
       data: o.defects.slice(i, i + DEFECT_BATCH).map((d, j) => ({
@@ -102,18 +122,72 @@ async function persistOutcome(runId: string, o: CheckOutcome, rules: readonly Ru
         row: (d.row ?? undefined) as Prisma.InputJsonValue | undefined,
         tier: d.tier ?? null,
         ruleName: d.ruleName ?? null,
+        ruleSetVersion, // the version that classified it (also for unmatched_tier); null = no rule set
+        patterns: d.tier === 'REVIEW' ? detectPatterns(d) : [], // §7.2, §9.2: why the values differ
       })),
     });
   }
   await prisma.run.update({
     where: { id: runId },
     data: {
-      checksPassed: { increment: o.status === 'PASS' ? 1 : 0 },
-      checksFailed: { increment: o.status === 'FAIL' ? 1 : 0 },
-      checksErrored: { increment: o.status === 'ERROR' ? 1 : 0 },
+      checksPassed: { increment: checkCounters([rawStatus]).passed },
+      checksFailed: { increment: checkCounters([rawStatus]).failed },
+      checksErrored: { increment: checkCounters([rawStatus]).errored },
       defectsTotal: { increment: o.defectCount },
     },
   });
+}
+
+/** MR §2.5: the freshness check never passed within maxWaitMinutes. No checks ran. */
+async function finalizeNotReady(runId: string, startedAt: Date, detail: string, attempts: number, project: { buId: string; name: string }, trigger: string): Promise<void> {
+  const finishedAt = new Date();
+  const statusReason = `Data not ready after ${attempts} ${attempts === 1 ? 'attempt' : 'attempts'}: ${detail}`;
+  await prisma.$transaction(async (tx) => {
+    await tx.run.update({
+      where: { id: runId },
+      data: { status: 'NOT_READY', rawStatus: 'NOT_READY', statusReason, finishedAt, durationMs: finishedAt.getTime() - startedAt.getTime(), freshnessAttempts: attempts },
+    });
+    await audit(tx, { ...SYSTEM_AUDIT, action: 'run.notReady', buId: project.buId, target: { type: 'run', id: runId, label: project.name }, details: { trigger, attempts } });
+    await audit(tx, { ...SYSTEM_AUDIT, action: 'run.completed', buId: project.buId, target: { type: 'run', id: runId, label: project.name }, details: { trigger, status: 'NOT_READY' } });
+  });
+}
+
+/**
+ * MR §2.5: runs the freshness queries (each holding a connection slot). 'ready' lets the checks run;
+ * otherwise the detail says why not, or the problem that makes the run an ERROR.
+ */
+async function checkFreshness(
+  f: NonNullable<NonNullable<RunSnapshot['monitor']>['freshness']>,
+  lane: Lane,
+  ctx: { window: TimeWindow | null; startedAt: Date; timezone: string; engines: { SOURCE: Engine; TARGET: Engine }; timeoutMs: { SOURCE: number; TARGET: number }; gate: (side: Side, checkName: string) => Promise<{ release(): Promise<void> | void }> },
+): Promise<{ state: 'ready' } | { state: 'waiting'; detail: string } | { state: 'error'; message: string }> {
+  const threshold = ctx.window?.end ?? ctx.startedAt;
+  const sides: [Side, string | null][] = [['SOURCE', f.sourceSql], ['TARGET', f.targetSql]];
+  for (const [side, sql] of sides) {
+    if (!sql) continue;
+    const label = side === 'SOURCE' ? 'source' : 'target';
+    let bound: { sql: string; params: unknown[] };
+    try {
+      if (!ctx.window && usesWindow(sql)) return { state: 'error', message: `Freshness check (${label}) uses {{window_start}}/{{window_end}}, but this run has no window` };
+      bound = ctx.window ? bindWindow(sql, ctx.engines[side], ctx.window, ctx.timezone) : { sql, params: [] };
+    } catch (err) {
+      return { state: 'error', message: `Freshness check (${label}): ${msg(err)}` };
+    }
+    const lease = await ctx.gate(side, 'Freshness check').catch((err: unknown) => err);
+    if (lease instanceof Error) return { state: 'error', message: `Freshness check (${label}): ${lease.message}` };
+    try {
+      const conn = side === 'SOURCE' ? lane.source.connector : lane.target.connector;
+      const result = await conn.query(bound.sql, { timeoutMs: ctx.timeoutMs[side], maxRows: 2, ...(bound.params.length ? { params: bound.params } : {}) });
+      const v = freshnessVerdict(result, threshold, ctx.timezone);
+      if (v.ready === 'invalid') return { state: 'error', message: `Freshness check (${label}): ${v.detail}` };
+      if (!v.ready) return { state: 'waiting', detail: `${label}: ${v.detail}` };
+    } catch (err) {
+      return { state: 'error', message: `Freshness check (${label}) failed: ${msg(err)}` };
+    } finally {
+      await (lease as { release(): Promise<void> | void }).release();
+    }
+  }
+  return { state: 'ready' };
 }
 
 async function finalize(
@@ -126,22 +200,15 @@ async function finalize(
 ): Promise<void> {
   const results = await prisma.checkResult.findMany({
     where: { runId },
-    select: { status: true, rawStatus: true, defectCount: true, tierCounts: true },
+    select: { status: true, rawStatus: true, defectCount: true },
   });
-  // Counters and the raw status come from what the checks found; the effective status applies acceptance rules.
-  const counts = {
-    passed: results.filter((r) => r.rawStatus === 'PASS').length,
-    failed: results.filter((r) => r.rawStatus === 'FAIL').length,
-    errored: results.filter((r) => r.rawStatus === 'ERROR').length,
-  };
+  // A3 (D-122): the raw status from the tiers as classified, the status from the current tiers
+  // (acceptance rules applied). A run that failed as a whole is ERROR.
+  const counts = checkCounters(results.map((r) => r.rawStatus as TierCheckStatus));
   const finishedAt = new Date();
-  const rawStatus = statusReason ? 'ERROR' : runStatusFrom(counts);
-  const status = effectiveRunStatus(rawStatus, results.map((r) => r.status));
+  const rawStatus = statusReason ? 'ERROR' : runStatusFromChecks(results.map((r) => r.rawStatus as TierCheckStatus));
+  const status = statusReason ? 'ERROR' : runStatusFromChecks(results.map((r) => r.status as TierCheckStatus));
   const defectsTotal = results.reduce((n, r) => n + r.defectCount, 0);
-  // A3 over the classified checks that ran (ERROR checks have no tiers). A run that failed as a whole,
-  // or where no check could be classified, stays "Not classified" (null) rather than a false PASSED.
-  const classified = results.filter((r) => r.rawStatus !== 'ERROR').map((r) => readTierCounts(r.tierCounts)).filter((c) => c !== null);
-  const tierStatus = statusReason || classified.length === 0 ? null : runTierStatus(classified);
   await prisma.$transaction(async (tx) => {
     await tx.run.update({
       where: { id: runId },
@@ -155,7 +222,6 @@ async function finalize(
         checksFailed: counts.failed,
         checksErrored: counts.errored,
         defectsTotal,
-        tierStatus,
         ruleSetName,
       },
     });
@@ -173,7 +239,6 @@ async function finalize(
         checksFailed: counts.failed,
         checksErrored: counts.errored,
         defectsTotal,
-        tierStatus,
       },
     });
   });
@@ -195,6 +260,16 @@ function loadRuleSet(yaml: string | null, log: { warn: (o: object, m: string) =>
   return null;
 }
 
+/** The rule set YAML at the version recorded when the run was created (MR §2.2), else the current one. */
+async function monitorRuleSetYaml(snapshot: RunSnapshot): Promise<string | null> {
+  const rs = snapshot.ruleSet;
+  if (!rs) return null;
+  const version = await prisma.ruleSetVersion.findUnique({ where: { ruleSetId_version: { ruleSetId: rs.id, version: rs.version } }, select: { yaml: true } });
+  if (version) return version.yaml;
+  const current = await prisma.ruleSet.findUnique({ where: { id: rs.id }, select: { yaml: true } });
+  return current?.yaml ?? null;
+}
+
 /**
  * Executes a RUNNING run (SPEC §8.1). Never throws: any failure ends as run status ERROR,
  * and connectors/tunnels are always closed.
@@ -203,7 +278,7 @@ export async function executeRun(runId: string): Promise<void> {
   const log = logger.child({ runId });
   const run = await prisma.run.findUnique({
     where: { id: runId },
-    include: { project: { include: { connections: true } } },
+    include: { project: { select: { name: true, timezone: true, buId: true } }, monitor: { include: { sourceConnection: true, targetConnection: true } } },
   });
   if (!run || run.status !== 'RUNNING') {
     log.warn({ status: run?.status }, 'run not found or not RUNNING; nothing to execute');
@@ -216,19 +291,25 @@ export async function executeRun(runId: string): Promise<void> {
     log.error({ err: msg(err) }, 'could not load acceptance rules; defects stay open');
     return [];
   });
-  const ruleSet = loadRuleSet(run.project.ruleSetYaml, projectLog);
+  const ruleSet = loadRuleSet(run.monitorId ? await monitorRuleSetYaml(snapshot) : null, projectLog);
   const e = env();
+  const timezone = run.monitor?.timezone ?? run.project.timezone;
+  const label = run.monitor ? `${run.project.name} · ${run.monitor.name}` : run.project.name;
   let lane: Lane | null = null;
   let statusReason: string | null = null;
+  /** Set when the run waits for its data (freshness retry queued): it stays RUNNING, nothing is finalized. */
+  let deferred = false;
+  let notReady: { detail: string; attempts: number } | null = null;
   projectLog.info({ trigger: run.trigger, checks: checks.length }, 'run started');
 
   try {
-    const srcRec = run.project.connections.find((c) => c.role === 'SOURCE');
-    const tgtRec = run.project.connections.find((c) => c.role === 'TARGET');
-    if (!srcRec || !tgtRec) {
-      statusReason = 'Project is missing its source or target connection';
+    // Every run is a monitor run since MR7 (D-134); a run without one cannot know its connections.
+    if (!run.monitor) {
+      statusReason = 'The run has no monitor to take its connections from';
       return;
     }
+    const srcRec = run.monitor.sourceConnection;
+    const tgtRec = run.monitor.targetConnection;
     if (checks.length === 0) return;
 
     const tag = `dvt:${run.projectId}:${run.id}`;
@@ -264,6 +345,40 @@ export async function executeRun(runId: string): Promise<void> {
       return;
     }
     lane = first.lane;
+    // Every query holds a slot on its connection (SPEC_MONITORS_AND_RULES §3, D-117).
+    const gate = (side: 'SOURCE' | 'TARGET', checkName: string) =>
+      acquireSlot(side === 'SOURCE' ? srcRec.id : tgtRec.id, { label, runId: run.id, checkName });
+    // Monitor runs bind the window stored on the run (MR §2.4).
+    const window: TimeWindow | null = run.windowStart && run.windowEnd ? { start: run.windowStart, end: run.windowEnd } : null;
+
+    const freshness = snapshot.monitor?.freshness;
+    if (freshness) {
+      const attempts = run.freshnessAttempts + 1;
+      const f = await checkFreshness(freshness, lane, {
+        window,
+        startedAt: run.startedAt,
+        timezone,
+        engines: { SOURCE: srcRec.engine as Engine, TARGET: tgtRec.engine as Engine },
+        timeoutMs: { SOURCE: srcRec.queryTimeoutSec * 1000, TARGET: tgtRec.queryTimeoutSec * 1000 },
+        gate,
+      });
+      if (f.state === 'error') {
+        statusReason = f.message;
+        return;
+      }
+      if (f.state === 'waiting') {
+        const next = nextFreshnessAttempt(run.startedAt, new Date(), freshness);
+        if (!next) {
+          notReady = { detail: f.detail, attempts };
+          return;
+        }
+        await prisma.run.update({ where: { id: run.id }, data: { freshnessAttempts: attempts, statusReason: `Waiting for data (attempt ${attempts}): ${f.detail}` } });
+        deferred = await enqueueRun(run.id, next);
+        projectLog.info({ attempts, next: next.toISOString(), detail: f.detail }, 'data not ready; freshness check retries later');
+        return;
+      }
+      await prisma.run.update({ where: { id: run.id }, data: { freshnessAttempts: attempts, freshnessReadyAt: new Date(), statusReason: null } });
+    }
 
     const opts = {
       sourceTimeoutMs: srcRec.queryTimeoutSec * 1000,
@@ -272,13 +387,12 @@ export async function executeRun(runId: string): Promise<void> {
       maxDefects: e.DVT_MAX_DEFECTS_STORED_PER_CHECK,
       ruleSet,
       // {{window_start}}/{{window_end}} bind per side's engine (SPEC_MONITORS_AND_RULES §2.4).
-      window: snapshotWindow(snapshot, run.project, run.startedAt),
-      timezone: run.project.timezone,
+      window,
+      timezone,
       sourceEngine: srcRec.engine,
       targetEngine: tgtRec.engine,
-      // Every query holds a slot on its connection (SPEC_MONITORS_AND_RULES §3, D-117).
-      gate: (side: 'SOURCE' | 'TARGET', checkName: string) =>
-        acquireSlot(side === 'SOURCE' ? srcRec.id : tgtRec.id, { label: run.project.name, runId: run.id, checkName }),
+      gate,
+      keepMatchedKeys: snapshot.monitor?.keepMatchedKeys ?? false,
     };
     // Checks run one after another; within a check, the source and target queries run in parallel.
     for (const check of checks) {
@@ -294,7 +408,7 @@ export async function executeRun(runId: string): Promise<void> {
         'check finished',
       );
       try {
-        await persistOutcome(run.id, outcome, rules);
+        await persistOutcome(run.id, outcome, rules, snapshot.ruleSet?.version ?? null);
       } catch (err) {
         projectLog.error({ checkName: check.name, err: msg(err) }, 'could not persist check result');
       }
@@ -304,10 +418,20 @@ export async function executeRun(runId: string): Promise<void> {
     projectLog.error({ err: msg(err) }, 'run failed');
   } finally {
     if (lane) await Promise.all([lane.source.release(), lane.target.release()]);
-    try {
-      await finalize(run.id, run.startedAt, statusReason, run.project, run.trigger, ruleSet ? ruleSet.name || null : null); // name defaults to "" in the engine
-    } catch (err) {
-      projectLog.error({ err: msg(err) }, 'could not finalize run');
+    // A run waiting for its data (freshness retry queued) stays RUNNING: nothing to finalize yet.
+    if (!deferred) {
+      try {
+        const auditTarget = { buId: run.project.buId, name: label };
+        if (notReady) await finalizeNotReady(run.id, run.startedAt, notReady.detail, notReady.attempts, auditTarget, run.trigger);
+        else await finalize(run.id, run.startedAt, statusReason, auditTarget, run.trigger, ruleSet ? ruleSet.name || null : null); // name defaults to "" in the engine
+      } catch (err) {
+        projectLog.error({ err: msg(err) }, 'could not finalize run');
+      }
+      if (run.monitorId) await startDownstream(run.id);
+      // MR §9.3: new Review differences change the suggestions' impact preview. Only projects with decisions.
+      if (!notReady && (await prisma.analystDecision.count({ where: { projectId: run.projectId } }).catch(() => 0)) > 0) {
+        await requestSuggestionRefresh(run.projectId);
+      }
     }
     const done = await prisma.run
       .findUnique({ where: { id: run.id }, select: { status: true, durationMs: true, defectsTotal: true } })

@@ -32,7 +32,6 @@ export default async function ProjectsPage({ params }: PageProps<'/bu/[slug]/pro
     projectIds: readerOnly ? (actor.readerProjectIds.get(scope.buId) ?? new Set<string>()) : null,
   });
   const canCreate = can(actor, 'project:create', scope);
-  const canToggle = can(actor, 'project:update', scope);
   const base = `/bu/${slug}/projects`;
   const buName = (await buDisplayName(scope.buId)) || slug;
 
@@ -76,14 +75,14 @@ export default async function ProjectsPage({ params }: PageProps<'/bu/[slug]/pro
         </EmptyState>
       ) : (
         <Suspense fallback={<TableSkeleton rows={Math.min(projects.length, 8)} columns={6} />}>
-          <ProjectsOverview projects={projects} base={base} canToggle={canToggle} />
+          <ProjectsOverview projects={projects} base={base} />
         </Suspense>
       )}
     </section>
   );
 }
 
-async function ProjectsOverview({ projects, base, canToggle }: { projects: Awaited<ReturnType<typeof listProjects>>; base: string; canToggle: boolean }) {
+async function ProjectsOverview({ projects, base }: { projects: Awaited<ReturnType<typeof listProjects>>; base: string }) {
   const now = new Date();
   const stats = await projectsHomeStats(
     projects.map((p) => p.id),
@@ -94,22 +93,20 @@ async function ProjectsOverview({ projects, base, canToggle }: { projects: Await
     name: p.name,
     description: p.description,
     href: `${base}/${p.id}`,
-    source: p.source ? { engine: p.source.engine, label: p.source.label } : null,
-    target: p.target ? { engine: p.target.engine, label: p.target.label } : null,
+    engines: p.engines,
+    monitors: { total: p.monitors, enabled: p.monitorsEnabled },
     lastRun: p.lastRun
       ? { status: p.lastRun.status, href: `${base}/${p.id}/runs/${p.lastRun.id}`, relative: formatRelative(p.lastRun.startedAt, now), absolute: formatDateTime(p.lastRun.startedAt, p.timezone), startedAt: p.lastRun.startedAt }
       : null,
     openDefects: stats.openDefects.get(p.id) ?? 0,
     recent: stats.recent.get(p.id) ?? [],
-    scheduleSummary: p.scheduleSummary,
-    schedule: !p.enabled ? 'PAUSED' : p.nextRun ? 'SCHEDULED' : 'MANUAL',
-    enabled: p.enabled,
+    schedule: p.monitors > 0 && p.monitorsEnabled === 0 ? 'PAUSED' : p.nextRun ? 'SCHEDULED' : 'MANUAL',
     nextRun: p.nextRun ? { relative: formatRelative(p.nextRun, now), absolute: formatDateTime(p.nextRun, p.timezone) } : null,
   }));
   const failing = rows.filter((r) => r.lastRun?.status === 'FAILED').length;
   const errored = rows.filter((r) => r.lastRun?.status === 'ERROR').length;
   const next = projects
-    .filter((p) => p.enabled && p.nextRun)
+    .filter((p) => p.nextRun)
     .sort((a, b) => String(a.nextRun).localeCompare(String(b.nextRun)))[0];
   const s = t.projects.summary;
   return (
@@ -134,7 +131,7 @@ async function ProjectsOverview({ projects, base, canToggle }: { projects: Await
           )}
         </li>
       </ul>
-      <ProjectsTable rows={rows} canToggle={canToggle} />
+      <ProjectsTable rows={rows} />
     </>
   );
 }

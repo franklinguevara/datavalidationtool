@@ -24,7 +24,7 @@ interface Props {
 const S = t.sqlFile;
 
 /** Checks file upload (DESIGN_SPEC §6.2): large drop zone, then a parsed preview with errors and warnings by line. */
-export function SqlFilePicker({ label = t.wizard.checksFile, value, onChange, current, onParsed, error }: Props) {
+export function SqlFilePicker({ label = S.checksFile, value, onChange, current, onParsed, error }: Props) {
   const inputId = useId();
   const [dragging, setDragging] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);

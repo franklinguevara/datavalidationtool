@@ -32,8 +32,10 @@ const C2 = t.views.col2;
 const STATUS_SERIES = [
   { key: 'PASSED', label: statusMeta('PASSED').label, className: 'bg-status-pass' },
   { key: 'PASSED_WITH_EXCEPTIONS', label: statusMeta('PASSED_WITH_EXCEPTIONS').label, className: 'bg-status-accepted' },
+  { key: 'NEEDS_REVIEW', label: statusMeta('NEEDS_REVIEW').label, className: 'bg-tier-review' },
   { key: 'FAILED', label: statusMeta('FAILED').label, className: 'bg-status-fail' },
   { key: 'ERROR', label: statusMeta('ERROR').label, className: 'bg-status-error' },
+  { key: 'NOT_READY', label: statusMeta('NOT_READY').label, className: 'bg-status-error/60' },
   { key: 'SKIPPED', label: statusMeta('SKIPPED').label, className: 'bg-status-skipped' },
   { key: 'RUNNING', label: statusMeta('RUNNING').label, className: 'bg-status-running' },
 ];

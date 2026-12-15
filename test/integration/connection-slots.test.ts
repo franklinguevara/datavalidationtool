@@ -4,14 +4,14 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { POST as createProjectRoute } from '@/app/api/projects/route';
 import { prisma } from '@/lib/db';
 import { stopBoss } from '@/lib/jobs/boss';
-import { createRun } from '@/lib/runs/create-run';
+import { createMonitorRun } from '@/lib/runs/create-monitor-run';
 import { executeRun } from '@/lib/runs/execute-run';
 import { acquireSlot, SlotTimeoutError, slotUsage, withSlot } from '@/lib/runs/connection-slots';
 import { FIXTURES, readFixture, root } from './helpers';
-import { as, createUser } from './personas';
+import { createUser } from './personas';
+import { buildWorkspace } from './workspace-builder';
 
 /** MR2 (SPEC_MONITORS_AND_RULES §3, D-117): at most N queries at once per connection, FIFO, crash-safe. */
 const tag = randomUUID().slice(0, 8);
@@ -22,13 +22,13 @@ const users: string[] = [];
 
 async function connection(limit: number): Promise<string> {
   const c = await prisma.connection.create({
-    data: { projectId, role: 'SOURCE', label: `c${limit}-${randomUUID().slice(0, 4)}`, engine: 'POSTGRES', database: 'x', username: 'x', maxConcurrentQueries: limit },
+    data: { projectId, name: `c${limit}-${randomUUID().slice(0, 6)}`, label: `c${limit}`, engine: 'POSTGRES', database: 'x', username: 'x', maxConcurrentQueries: limit },
   });
   return c.id;
 }
-/** A fresh project per connection so @@unique([projectId, role]) never collides. */
+/** A fresh project per connection, so slots never mix between cases. */
 async function freshConnection(limit: number): Promise<string> {
-  projectId = (await prisma.project.create({ data: { buId, name: `slots-${tag}-${randomUUID().slice(0, 6)}`, cronExpressions: [] } })).id;
+  projectId = (await prisma.project.create({ data: { buId, name: `slots-${tag}-${randomUUID().slice(0, 6)}` } })).id;
   return connection(limit);
 }
 
@@ -160,27 +160,19 @@ describe('connection slots', () => {
     const maintainer = await createUser(`Slots Maintainer ${tag}`);
     users.push(maintainer);
     await prisma.buMembership.create({ data: { buId, userId: maintainer, role: 'MAINTAINER' } });
-    const res = await createProjectRoute(
-      new Request('http://dvt.test/api', {
-        method: 'POST',
-        headers: as(maintainer, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          buId,
-          name: `slots-run-${tag}`,
-          timezone: 'UTC',
-          schedule: { type: 'MANUAL' },
-          source: { connection: { ...FIXTURES.sourcePg, label: 'Src' }, sqlFile: { fileName: 's.sql', content: readFixture('fixtures/checks/source_checks.sql') } },
-          target: { connection: { ...FIXTURES.targetPg, label: 'Tgt' }, sqlFile: { fileName: 't.sql', content: readFixture('fixtures/checks/target_checks.sql') } },
-        }),
-      }),
-    );
-    expect(res.status, await res.clone().text()).toBe(201);
-    const pid = (await res.json()).id as string;
-    await prisma.connection.updateMany({ where: { projectId: pid }, data: { maxConcurrentQueries: 1 } });
-    const src = await prisma.connection.findFirstOrThrow({ where: { projectId: pid, role: 'SOURCE' } });
+    const ws = await buildWorkspace(maintainer, {
+      buId,
+      name: `slots-run-${tag}`,
+      source: { connection: FIXTURES.sourcePg, label: 'Src', maxConcurrentQueries: 1 },
+      target: { connection: FIXTURES.targetPg, label: 'Tgt', maxConcurrentQueries: 1 },
+      sourceFile: { fileName: 's.sql', content: readFixture('fixtures/checks/source_checks.sql') },
+      targetFile: { fileName: 't.sql', content: readFixture('fixtures/checks/target_checks.sql') },
+    });
+    const pid = ws.projectId;
+    const src = { id: ws.sourceConnectionId };
 
     const blocker = await acquireSlot(src.id, { label: 'Another monitor' }, FAST);
-    const created = await createRun(pid, 'MANUAL', 'reject');
+    const created = await createMonitorRun(ws.monitorId!, { trigger: 'MANUAL', onBusy: 'reject' });
     if (created.status !== 'RUNNING') throw new Error(created.status);
     const running = executeRun(created.runId);
     await sleep(1_500);

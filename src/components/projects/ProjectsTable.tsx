@@ -1,11 +1,10 @@
 'use client';
 
-import { ArrowRight, ChevronDown, Search, X } from 'lucide-react';
+import { ChevronDown, Search, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { cn } from 'cn';
-import { EnabledToggle } from '@/components/EnabledToggle';
 import { EngineTag } from '@/components/EngineTag';
 import { byAttention, StatusBadge, statusMeta } from '@/components/status';
 import { Button } from '@/components/ui/button';
@@ -20,18 +19,18 @@ export interface ProjectRow {
   name: string;
   description: string | null;
   href: string;
-  source: { engine: string; label: string } | null;
-  target: { engine: string; label: string } | null;
+  /** Engines of the project's connections. */
+  engines: string[];
+  /** Monitors (MR §12.2): how many, and how many are enabled. */
+  monitors: { total: number; enabled: number };
   lastRun: { status: string; href: string; relative: string; absolute: string; startedAt: string } | null;
   openDefects: number;
   recent: { id: string; status: string }[];
-  scheduleSummary: string;
   schedule: 'MANUAL' | 'SCHEDULED' | 'PAUSED';
-  enabled: boolean;
   nextRun: { relative: string; absolute: string } | null;
 }
 
-const STATUS_OPTIONS = ['FAILED', 'ERROR', 'RUNNING', 'PASSED_WITH_EXCEPTIONS', 'PASSED', 'SKIPPED', 'NONE'];
+const STATUS_OPTIONS = ['FAILED', 'NEEDS_REVIEW', 'ERROR', 'RUNNING', 'PASSED_WITH_EXCEPTIONS', 'PASSED', 'SKIPPED', 'NOT_READY', 'NONE'];
 
 const list = (v: string | null) => (v ? v.split(',').filter(Boolean) : []);
 
@@ -39,7 +38,7 @@ const list = (v: string | null) => (v ? v.split(',').filter(Boolean) : []);
  * Projects home table (§6.1): needs-attention-first sort, search and removable filter chips
  * (status, engine, schedule) kept in the URL, cards instead of a table on small screens.
  */
-export function ProjectsTable({ rows, canToggle }: { rows: ProjectRow[]; canToggle: boolean }) {
+export function ProjectsTable({ rows }: { rows: ProjectRow[] }) {
   const router = useRouter();
   const pathname = usePathname();
   const sp = useSearchParams();
@@ -57,7 +56,7 @@ export function ProjectsTable({ rows, canToggle }: { rows: ProjectRow[]; canTogg
   };
   const toggleIn = (key: string, current: string[], value: string) => setParam(key, current.includes(value) ? current.filter((x) => x !== value) : [...current, value]);
 
-  const engines = useMemo(() => [...new Set(rows.flatMap((r) => [r.source?.engine, r.target?.engine]).filter((e): e is string => Boolean(e)))].sort(), [rows]);
+  const engines = useMemo(() => [...new Set(rows.flatMap((r) => r.engines))].sort(), [rows]);
 
   const shown = useMemo(() => {
     const query = q.trim().toLowerCase();
@@ -66,7 +65,7 @@ export function ProjectsTable({ rows, canToggle }: { rows: ProjectRow[]; canTogg
         (r) =>
           (!query || r.name.toLowerCase().includes(query) || (r.description ?? '').toLowerCase().includes(query)) &&
           (!status.length || status.includes(r.lastRun?.status ?? 'NONE')) &&
-          (!engine.length || engine.includes(r.source?.engine ?? '') || engine.includes(r.target?.engine ?? '')) &&
+          (!engine.length || r.engines.some((e) => engine.includes(e))) &&
           (!schedule.length || schedule.includes(r.schedule)),
       )
       .sort((a, b) => byAttention(a.lastRun?.status ?? 'NONE', b.lastRun?.status ?? 'NONE') || (b.lastRun?.startedAt ?? '').localeCompare(a.lastRun?.startedAt ?? '') || a.name.localeCompare(b.name));
@@ -139,9 +138,8 @@ export function ProjectsTable({ rows, canToggle }: { rows: ProjectRow[]; canTogg
                   <th scope="col" className="px-4 py-2.5 font-semibold">{c.lastRun}</th>
                   <th scope="col" className="px-4 py-2.5 text-right font-semibold">{c.openDefects}</th>
                   <th scope="col" className="hidden px-4 py-2.5 font-semibold xl:table-cell">{c.history}</th>
-                  <th scope="col" className="px-4 py-2.5 font-semibold">{c.schedule}</th>
+                  <th scope="col" className="px-4 py-2.5 font-semibold">{c.monitors}</th>
                   <th scope="col" className="px-4 py-2.5 font-semibold">{c.nextRun}</th>
-                  <th scope="col" className="px-4 py-2.5 font-semibold">{c.enabled}</th>
                 </tr>
               </thead>
               <tbody>
@@ -151,7 +149,7 @@ export function ProjectsTable({ rows, canToggle }: { rows: ProjectRow[]; canTogg
                       <Link href={r.href} className="font-semibold text-brand hover:underline">
                         {r.name}
                       </Link>
-                      <Databases source={r.source} target={r.target} />
+                      <Engines engines={r.engines} />
                     </th>
                     <td className="px-4 py-3">
                       {r.lastRun ? (
@@ -167,16 +165,13 @@ export function ProjectsTable({ rows, canToggle }: { rows: ProjectRow[]; canTogg
                     <td className="hidden px-4 py-3 xl:table-cell">
                       <Sparkline runs={r.recent} />
                     </td>
-                    <td className="px-4 py-3 whitespace-nowrap">{r.enabled ? r.scheduleSummary : <span className="text-muted-foreground">{t.projects.paused}</span>}</td>
+                    <td className="px-4 py-3 whitespace-nowrap">{monitorsText(r.monitors)}</td>
                     <td className="px-4 py-3 whitespace-nowrap">
-                      {r.enabled && r.nextRun ? (
+                      {r.nextRun ? (
                         <span title={r.nextRun.absolute}>{r.nextRun.relative}</span>
                       ) : (
                         <span className="text-muted-foreground">{t.common.none}</span>
                       )}
-                    </td>
-                    <td className="px-4 py-3">
-                      {canToggle ? <EnabledToggle projectId={r.id} enabled={r.enabled} label={t.projects.enable(r.name)} /> : <span>{r.enabled ? t.common.yes : t.projects.paused}</span>}
                     </td>
                   </tr>
                 ))}
@@ -193,7 +188,7 @@ export function ProjectsTable({ rows, canToggle }: { rows: ProjectRow[]; canTogg
                     <Link href={r.href} className="font-semibold text-brand hover:underline">
                       {r.name}
                     </Link>
-                    <Databases source={r.source} target={r.target} />
+                    <Engines engines={r.engines} />
                   </div>
                   {r.lastRun ? <StatusBadge status={r.lastRun.status} /> : null}
                 </div>
@@ -202,8 +197,8 @@ export function ProjectsTable({ rows, canToggle }: { rows: ProjectRow[]; canTogg
                   <dd>{r.lastRun ? <Link href={r.lastRun.href} className="text-brand hover:underline">{r.lastRun.relative}</Link> : t.projects.neverRun}</dd>
                   <dt className="text-muted-foreground">{c.openDefects}</dt>
                   <dd className="tabular-nums">{formatCount(r.openDefects)}</dd>
-                  <dt className="text-muted-foreground">{c.schedule}</dt>
-                  <dd>{r.enabled ? r.scheduleSummary : t.projects.paused}</dd>
+                  <dt className="text-muted-foreground">{c.monitors}</dt>
+                  <dd>{monitorsText(r.monitors)}</dd>
                 </dl>
                 <Sparkline runs={r.recent} />
               </li>
@@ -215,17 +210,18 @@ export function ProjectsTable({ rows, canToggle }: { rows: ProjectRow[]; canTogg
   );
 }
 
-function Databases({ source, target }: { source: ProjectRow['source']; target: ProjectRow['target'] }) {
+function Engines({ engines }: { engines: string[] }) {
+  if (!engines.length) return <span className="mt-1 block text-xs text-muted-foreground">{t.projects.noConnections}</span>;
   return (
-    <span className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-      {source ? <EngineTag engine={source.engine} /> : null}
-      <span className="truncate">{source?.label ?? t.common.none}</span>
-      <ArrowRight className="size-3.5 shrink-0" aria-label={t.projects.to} />
-      {target ? <EngineTag engine={target.engine} /> : null}
-      <span className="truncate">{target?.label ?? t.common.none}</span>
+    <span className="mt-1 flex flex-wrap items-center gap-1">
+      {engines.map((e) => (
+        <EngineTag key={e} engine={e} />
+      ))}
     </span>
   );
 }
+
+const monitorsText = (m: ProjectRow['monitors']) => (m.total === 0 ? t.projects.noMonitors : t.projects.monitorsCount(m.total, m.enabled));
 
 function FilterMenu({ label, options, selected, onToggle }: { label: string; options: { value: string; label: string }[]; selected: string[]; onToggle: (v: string) => void }) {
   return (

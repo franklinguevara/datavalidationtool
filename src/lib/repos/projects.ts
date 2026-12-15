@@ -7,19 +7,16 @@ import { prisma } from '@/lib/db';
 import { syncProjectSchedules } from '@/lib/jobs/schedules';
 import { logger } from '@/lib/logger';
 import { audit, diff, type AuditCtx } from './audit';
-import { describeSchedule, nextRunTimes, toCronExpressions, type ScheduleConfig } from '@/lib/schedule';
-import type { PairedCheck } from '@/lib/sql-parser';
+import { nextRunTimes } from '@/lib/schedule';
 import type { ConnectionInput } from '@/lib/validation/connection';
-import type { DefectTierFilter, ProjectCreateInput, ProjectPatchInput, SqlFileInput } from '@/lib/validation/project';
+import type { DefectTierFilter, ProjectCreateInput, ProjectPatchInput } from '@/lib/validation/project';
 import { effectiveTier, type RuleTier } from '@/lib/rules/tiers';
 import { readTierCounts } from '@/lib/runs/tier-counts';
 import type { ParseSummary } from '@/lib/api-types';
-import { toConnectionDto } from '@/lib/projects/dto';
 import { notFound, ServiceError } from '@/lib/projects/errors';
-import { pairStoredFiles, type StoredPairing } from '@/lib/projects/pairing';
+import type { StoredPairing } from '@/lib/projects/pairing';
 
-type Role = 'SOURCE' | 'TARGET';
-type LastTest = { ok: boolean; message: string } | null | undefined;
+export type LastTest = { ok: boolean; message: string } | null | undefined;
 
 const blank = (v: string | null | undefined) => v === undefined || v === null || v === '';
 
@@ -30,7 +27,7 @@ function secretField(applies: boolean, provided: string | null | undefined, exis
   return existing ?? null;
 }
 
-type ExistingSecrets = Partial<
+export type ExistingSecrets = Partial<
   Record<
     | 'passwordEnc'
     | 'privateKeyEnc'
@@ -45,12 +42,12 @@ type ExistingSecrets = Partial<
 >;
 
 /** Connection fields for Prisma (never stores plaintext secrets). */
-function connectionData(input: ConnectionInput, role: Role, lastTest: LastTest, existing: ExistingSecrets = {}) {
+export function connectionData(input: ConnectionInput, lastTest: LastTest, existing: ExistingSecrets = {}) {
   const knownSecrets = [...secretsOfInput(input), ...storedSecrets(existing)];
   const sf = input.engine === 'SNOWFLAKE';
   const ssh = !sf && input.connectionType === 'SSH_TUNNEL' ? input.ssh : null;
   return {
-    label: input.label?.trim() || (role === 'SOURCE' ? 'Source database' : 'Target database'),
+    label: input.label?.trim() || 'Database',
     engine: input.engine,
     connectionType: ssh ? ('SSH_TUNNEL' as const) : ('DIRECT' as const),
     host: sf ? null : (input.host ?? null),
@@ -110,33 +107,6 @@ function storedSecrets(existing: ExistingSecrets): string[] {
   });
 }
 
-function checkRows(projectId: string, checks: PairedCheck[], previouslyDisabled: Map<string, boolean> = new Map()) {
-  return checks.map((c) => ({
-    projectId,
-    name: c.name,
-    description: c.description,
-    sourceSql: c.sourceSql,
-    targetSql: c.targetSql,
-    keyColumns: c.keyColumns,
-    ignoreColumns: c.ignoreColumns,
-    tolerance: c.tolerance,
-    caseInsensitive: c.caseInsensitive,
-    trim: c.trim,
-    // A check toggled in the UI keeps its state across re-uploads (docs/decisions.md D-031).
-    disabled: previouslyDisabled.get(c.name) ?? c.disabled,
-    sortOrder: c.sortOrder,
-  }));
-}
-
-/** Raises 400 with line-numbered details when a file does not parse. */
-function assertParses(p: StoredPairing, sides: Role[] = ['SOURCE', 'TARGET']): void {
-  const details = [
-    ...(sides.includes('SOURCE') ? p.source.errors.map((e) => ({ side: 'SOURCE', ...e })) : []),
-    ...(sides.includes('TARGET') && p.target ? p.target.errors.map((e) => ({ side: 'TARGET', ...e })) : []),
-  ];
-  if (details.length) throw new ServiceError(400, 'SQL_PARSE_ERRORS', 'The queries file has errors', details);
-}
-
 const isUniqueViolation = (e: unknown) => (e as { code?: string })?.code === 'P2002';
 
 async function syncSchedulesSafely(projectId: string): Promise<void> {
@@ -148,17 +118,9 @@ async function syncSchedulesSafely(projectId: string): Promise<void> {
   }
 }
 
-function scheduleColumns(schedule: ScheduleConfig) {
-  return {
-    scheduleType: schedule.type,
-    scheduleConfig: schedule as unknown as Prisma.InputJsonValue,
-    cronExpressions: toCronExpressions(schedule),
-  };
-}
-
 // ── Commands ────────────────────────────────────────────────────────────────
 
-const SECRET_COLUMNS = [
+export const SECRET_COLUMNS = [
   'passwordEnc',
   'privateKeyEnc',
   'privateKeyPassphraseEnc',
@@ -169,78 +131,31 @@ const SECRET_COLUMNS = [
   'sshPassphraseEnc',
 ] as const;
 /** Connection columns that describe it in audit details (no test bookkeeping). */
-const AUDITED_CONNECTION_COLUMNS = [
+export const AUDITED_CONNECTION_COLUMNS = [
   'label', 'engine', 'connectionType', 'host', 'port', 'database', 'username', 'authMethod', 'sfAccount', 'sfWarehouse',
   'sfSchema', 'sfRole', 'sslMode', 'options', 'queryTimeoutSec', 'sshHost', 'sshPort', 'sshUsername', 'sshAuthMethod',
   ...SECRET_COLUMNS,
 ] as const;
-const pick = (o: Record<string, unknown>, keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, o[k]]));
-const roleLabel = (role: Role) => (role === 'SOURCE' ? 'source' : 'target');
+export const pick = (o: Record<string, unknown>, keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, o[k]]));
 
+/** A new, empty workspace (MR §1, §12.2): connections, query sets, rule sets and monitors come next. */
 export async function createProject(input: ProjectCreateInput, buId: string, by: AuditCtx): Promise<{ id: string }> {
-  const pairing = pairStoredFiles(input.source.sqlFile?.content, input.target.sqlFile?.content);
-  assertParses(pairing);
-  if (pairing.pairing.errors.length) {
-    throw new ServiceError(400, 'PAIRING_ERRORS', 'Source and target checks do not pair', pairing.pairing.errors);
-  }
-  const now = new Date();
   try {
-    const project = await prisma.$transaction(async (tx) => {
+    return await prisma.$transaction(async (tx) => {
       const p = await tx.project.create({
-        data: {
-          buId,
-          name: input.name,
-          description: input.description || null,
-          timezone: input.timezone,
-          ...scheduleColumns(input.schedule),
-        },
+        data: { buId, name: input.name, description: input.description || null, timezone: input.timezone },
         select: { id: true },
       });
-      const connections: Record<string, unknown> = {};
-      for (const [role, side] of [
-        ['SOURCE', input.source],
-        ['TARGET', input.target],
-      ] as const) {
-        const data = connectionData(side.connection, role, side.lastTest);
-        connections[roleLabel(role)] = { label: data.label, engine: data.engine, host: data.host, database: data.database };
-        await tx.connection.create({
-          data: {
-            projectId: p.id,
-            role,
-            ...data,
-            sqlFileName: side.sqlFile?.fileName ?? null,
-            sqlFileContent: side.sqlFile?.content ?? null,
-            sqlUploadedAt: side.sqlFile ? now : null,
-          },
-        });
-      }
-      await tx.check.createMany({ data: checkRows(p.id, pairing.pairing.checks) });
-      await audit(tx, {
-        ...by,
-        action: 'project.created',
-        buId,
-        target: { type: 'project', id: p.id, label: input.name },
-        details: {
-          timezone: input.timezone,
-          schedule: describeSchedule(input.schedule, input.timezone),
-          checks: pairing.pairing.checks.length,
-          connections,
-        } as Prisma.InputJsonValue,
-      });
+      await audit(tx, { ...by, action: 'project.created', buId, target: { type: 'project', id: p.id, label: input.name }, details: { timezone: input.timezone } });
       return p;
     });
-    await syncSchedulesSafely(project.id);
-    return project;
   } catch (e) {
     if (isUniqueViolation(e)) throw new ServiceError(409, 'NAME_TAKEN', `A project named "${input.name}" already exists`);
     throw e;
   }
 }
 
-/**
- * PATCH a project. Name, description and enabled changes are `project.updated`; schedule and
- * timezone changes are `schedule.updated`; each with a field-level diff, and only when something changed.
- */
+/** PATCH a project: name, description, display time zone; `project.updated` with a field-level diff when something changed. */
 export async function updateProject(id: string, input: ProjectPatchInput, by: AuditCtx): Promise<void> {
   try {
     await prisma.$transaction(async (tx) => {
@@ -251,28 +166,21 @@ export async function updateProject(id: string, input: ProjectPatchInput, by: Au
         data: {
           ...(input.name !== undefined ? { name: input.name } : {}),
           ...(input.description !== undefined ? { description: input.description || null } : {}),
-          ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
           ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
-          ...(input.schedule ? scheduleColumns(input.schedule) : {}),
         },
       });
-      const target = { type: 'project', id, label: after.name };
-      const general = diff(
-        { name: before.name, description: before.description, enabled: before.enabled },
-        { name: after.name, description: after.description, enabled: after.enabled },
+      const changes = diff(
+        { name: before.name, description: before.description, timezone: before.timezone },
+        { name: after.name, description: after.description, timezone: after.timezone },
       );
-      if (Object.keys(general).length) await audit(tx, { ...by, action: 'project.updated', buId: before.buId, target, details: general as Prisma.InputJsonValue });
-      const sched = diff(
-        { schedule: describeSchedule(before.scheduleConfig as unknown as ScheduleConfig, before.timezone), timezone: before.timezone },
-        { schedule: describeSchedule(after.scheduleConfig as unknown as ScheduleConfig, after.timezone), timezone: after.timezone },
-      );
-      if (Object.keys(sched).length) await audit(tx, { ...by, action: 'schedule.updated', buId: before.buId, target, details: sched as Prisma.InputJsonValue });
+      if (Object.keys(changes).length) {
+        await audit(tx, { ...by, action: 'project.updated', buId: before.buId, target: { type: 'project', id, label: after.name }, details: changes as Prisma.InputJsonValue });
+      }
     });
   } catch (e) {
     if (isUniqueViolation(e)) throw new ServiceError(409, 'NAME_TAKEN', `A project named "${input.name}" already exists`);
     throw e;
   }
-  await syncSchedulesSafely(id);
 }
 
 export async function deleteProject(id: string, by: AuditCtx): Promise<void> {
@@ -283,86 +191,6 @@ export async function deleteProject(id: string, by: AuditCtx): Promise<void> {
     await audit(tx, { ...by, action: 'project.deleted', buId: p.buId, target: { type: 'project', id, label: p.name }, details: { runs: p._count.runs } });
   });
   await syncSchedulesSafely(id); // no project → its schedules are removed
-}
-
-/** PUT /api/projects/:id/connections/:role — blank secrets keep the stored values. Secrets appear in the audit only as "changed". */
-export async function updateConnection(projectId: string, role: Role, input: ConnectionInput, lastTest: LastTest, by: AuditCtx): Promise<void> {
-  await prisma.$transaction(async (tx) => {
-    const existing = await tx.connection.findUnique({ where: { projectId_role: { projectId, role } }, include: { project: { select: { name: true, buId: true } } } });
-    if (!existing) throw notFound('Connection');
-    const data = connectionData(input, role, lastTest, existing);
-    await tx.connection.update({ where: { id: existing.id }, data });
-    const changes = diff(pick(existing, AUDITED_CONNECTION_COLUMNS), pick(data, AUDITED_CONNECTION_COLUMNS), SECRET_COLUMNS);
-    await audit(tx, {
-      ...by,
-      action: 'connection.updated',
-      buId: existing.project.buId,
-      target: { type: 'connection', id: existing.id, label: `${existing.project.name} / ${roleLabel(role)}` },
-      details: { role: roleLabel(role), changes } as Prisma.InputJsonValue,
-    });
-  });
-}
-
-/**
- * Upload (or, for the target, clear) a queries file → parse → re-pair → replace the checks.
- * A file that does not parse is rejected; pairing errors are saved and shown (the project cannot
- * run until they are fixed, SPEC §5.3), so files can be updated one side at a time.
- */
-export async function uploadSql(projectId: string, role: Role, file: SqlFileInput | null, by: AuditCtx) {
-  if (role === 'SOURCE' && !file) throw new ServiceError(400, 'VALIDATION_ERROR', 'The source queries file is required');
-  const conns = await prisma.connection.findMany({ where: { projectId }, include: { project: { select: { name: true, buId: true } } } });
-  const me = conns.find((c) => c.role === role);
-  const other = conns.find((c) => c.role !== role);
-  if (!me || !other) throw notFound('Connection');
-
-  const sourceContent = role === 'SOURCE' ? file!.content : other.sqlFileContent;
-  const targetContent = role === 'TARGET' ? (file?.content ?? null) : other.sqlFileContent;
-  const p = pairStoredFiles(sourceContent, targetContent);
-  assertParses(p, [role]);
-
-  await prisma.$transaction(async (tx) => {
-    await tx.connection.update({
-      where: { id: me.id },
-      data: { sqlFileName: file?.fileName ?? null, sqlFileContent: file?.content ?? null, sqlUploadedAt: new Date() },
-    });
-    // Runs are blocked until the files pair; keep the last good checks (and their toggles) meanwhile (D-031).
-    if (!p.pairing.errors.length) {
-      const previous = await tx.check.findMany({ where: { projectId }, select: { name: true, disabled: true } });
-      const previouslyDisabled = new Map(previous.map((c) => [c.name, c.disabled]));
-      await tx.check.deleteMany({ where: { projectId } });
-      await tx.check.createMany({ data: checkRows(projectId, p.pairing.checks, previouslyDisabled) });
-    }
-    await audit(tx, {
-      ...by,
-      action: 'checks.fileUploaded',
-      buId: me.project.buId,
-      target: { type: 'project', id: projectId, label: me.project.name },
-      details: {
-        role: roleLabel(role),
-        fileName: file?.fileName ?? null,
-        previousFileName: me.sqlFileName,
-        checks: p.pairing.errors.length ? null : p.pairing.checks.length,
-        pairingErrors: p.pairing.errors.length,
-      },
-    });
-  });
-  return parseSummary(p);
-}
-
-export async function setCheckDisabled(projectId: string, checkId: string, disabled: boolean, by: AuditCtx): Promise<void> {
-  await prisma.$transaction(async (tx) => {
-    const check = await tx.check.findFirst({ where: { id: checkId, projectId }, include: { project: { select: { name: true, buId: true } } } });
-    if (!check) throw notFound('Check');
-    if (check.disabled === disabled) return;
-    await tx.check.update({ where: { id: checkId }, data: { disabled } });
-    await audit(tx, {
-      ...by,
-      action: 'check.toggled',
-      buId: check.project.buId,
-      target: { type: 'check', id: checkId, label: `${check.project.name} / ${check.name}` },
-      details: { disabled: { before: !disabled, after: disabled } },
-    });
-  });
 }
 
 /**
@@ -405,20 +233,6 @@ export function parseSummary(p: StoredPairing): ParseSummary {
   };
 }
 
-function scheduleInfo(p: { enabled: boolean; scheduleConfig: unknown; scheduleType: string; cronExpressions: string[]; timezone: string }, count: number) {
-  const config = (p.scheduleConfig as ScheduleConfig | null) ?? { type: 'MANUAL' };
-  const summary = describeSchedule(config, p.timezone);
-  let next: string[] = [];
-  if (p.enabled && p.cronExpressions.length) {
-    try {
-      next = nextRunTimes(p.cronExpressions, p.timezone, count).map((d) => d.toISOString());
-    } catch {
-      next = [];
-    }
-  }
-  return { config, summary, nextRuns: next };
-}
-
 /**
  * Projects of one BU (P2 §4 rule 4). `projectIds` limits the list to a Report Reader's assignments;
  * null means every project of the BU. Callers resolve both from the actor, never from the client.
@@ -428,25 +242,37 @@ export async function listProjects(scope: { buId: string; projectIds: ReadonlySe
     where: { buId: scope.buId, ...(scope.projectIds ? { id: { in: [...scope.projectIds] } } : {}) },
     orderBy: { name: 'asc' },
     include: {
-      connections: { select: { role: true, label: true, engine: true } },
+      monitors: { select: { enabled: true, scheduleType: true, cronExpressions: true, timezone: true } },
+      connections: { select: { engine: true } },
       runs: { where: { deletedAt: null }, orderBy: { startedAt: 'desc' }, take: 1, select: { id: true, status: true, startedAt: true } },
     },
   });
-  return projects.map((p) => {
-    const s = scheduleInfo(p, 1);
-    return {
-      id: p.id,
-      name: p.name,
-      description: p.description,
-      enabled: p.enabled,
-      timezone: p.timezone,
-      source: p.connections.find((c) => c.role === 'SOURCE') ?? null,
-      target: p.connections.find((c) => c.role === 'TARGET') ?? null,
-      scheduleSummary: s.summary,
-      nextRun: s.nextRuns[0] ?? null,
-      lastRun: p.runs[0] ? { ...p.runs[0], startedAt: p.runs[0].startedAt.toISOString() } : null,
-    };
-  });
+  return projects.map((p) => ({
+    id: p.id,
+    name: p.name,
+    description: p.description,
+    timezone: p.timezone,
+    monitors: p.monitors.length,
+    monitorsEnabled: p.monitors.filter((m) => m.enabled).length,
+    engines: [...new Set(p.connections.map((c) => c.engine))],
+    nextRun: nextMonitorRun(p.monitors),
+    lastRun: p.runs[0] ? { ...p.runs[0], startedAt: p.runs[0].startedAt.toISOString() } : null,
+  }));
+}
+
+/** The soonest scheduled run across a project's enabled monitors (ISO), or null. */
+function nextMonitorRun(monitors: { enabled: boolean; scheduleType: string; cronExpressions: string[]; timezone: string }[]): string | null {
+  let best: Date | null = null;
+  for (const m of monitors) {
+    if (!m.enabled || m.scheduleType === 'MANUAL' || !m.cronExpressions.length) continue;
+    try {
+      const [n] = nextRunTimes(m.cronExpressions, m.timezone, 1);
+      if (n && (!best || n < best)) best = n;
+    } catch {
+      // an unreadable cron never blocks the list
+    }
+  }
+  return best?.toISOString() ?? null;
 }
 export type ProjectListItem = Awaited<ReturnType<typeof listProjects>>[number];
 
@@ -480,72 +306,27 @@ export async function projectsHomeStats(projectIds: string[], now: Date = new Da
   return { recent, openDefects, runsLast24h };
 }
 
+/** The workspace header facts (MR §12.2). Callers pass an authorized project ID. */
 export async function getProjectDetail(id: string) {
   const p = await prisma.project.findUnique({
     where: { id },
-    include: { connections: true, checks: { orderBy: { sortOrder: 'asc' } }, bu: { select: { id: true, slug: true, name: true } } },
+    select: { id: true, name: true, description: true, timezone: true, createdAt: true, bu: { select: { id: true, slug: true, name: true } }, _count: { select: { monitors: true, connections: true } } },
   });
   if (!p) return null;
-  const source = p.connections.find((c) => c.role === 'SOURCE');
-  const target = p.connections.find((c) => c.role === 'TARGET');
-  const pairing = pairStoredFiles(source?.sqlFileContent, target?.sqlFileContent);
-
-  const lastRun = await prisma.run.findFirst({
-    where: { projectId: id, status: { not: 'SKIPPED' }, deletedAt: null },
-    orderBy: { startedAt: 'desc' },
-    include: { results: { select: { checkName: true, status: true } } },
-  });
-  const lastStatus = new Map(lastRun?.results.map((r) => [r.checkName, r.status]) ?? []);
   const running = await prisma.run.findFirst({ where: { projectId: id, status: 'RUNNING', deletedAt: null }, select: { id: true } });
-  const s = scheduleInfo(p, 5);
-
   return {
     id: p.id,
     bu: p.bu,
     name: p.name,
     description: p.description,
-    enabled: p.enabled,
     timezone: p.timezone,
-    schedule: s.config,
-    scheduleSummary: s.summary,
-    nextRuns: s.nextRuns,
-    connections: {
-      SOURCE: source ? toConnectionDto(source) : null,
-      TARGET: target ? toConnectionDto(target) : null,
-    },
-    checks: p.checks.map((c) => ({
-      id: c.id,
-      name: c.name,
-      description: c.description,
-      sourceSql: c.sourceSql,
-      targetSql: c.targetSql,
-      keyColumns: c.keyColumns,
-      ignoreColumns: c.ignoreColumns,
-      tolerance: c.tolerance.toString(),
-      caseInsensitive: c.caseInsensitive,
-      trim: c.trim,
-      disabled: c.disabled,
-      lastStatus: lastStatus.get(c.name) ?? null,
-    })),
-    parse: parseSummary(pairing),
+    createdAt: p.createdAt.toISOString(),
+    monitors: p._count.monitors,
+    connections: p._count.connections,
     runningRunId: running?.id ?? null,
   };
 }
 export type ProjectDetail = NonNullable<Awaited<ReturnType<typeof getProjectDetail>>>;
-
-/**
- * Read-only project overview for Report Readers (P2 §1.3 note, C8): checks without SQL and the
- * connection summary (label, engine, host, database) only.
- */
-export function readerProjectView(p: ProjectDetail) {
-  const summary = (c: ProjectDetail['connections']['SOURCE']) =>
-    c ? { label: c.label, engine: c.engine, host: c.host, database: c.database } : null;
-  return {
-    ...p,
-    connections: { SOURCE: summary(p.connections.SOURCE), TARGET: summary(p.connections.TARGET) },
-    checks: p.checks.map((c) => ({ ...c, sourceSql: null, targetSql: null })),
-  };
-}
 
 export const RUNS_PAGE_SIZE = 20;
 
@@ -572,7 +353,6 @@ export async function listRuns(projectId: string, page = 1) {
         checksErrored: true,
         defectsTotal: true,
         rawStatus: true,
-        tierStatus: true,
         ruleSetName: true,
         signOff: { select: { revokedAt: true } },
       },
@@ -592,7 +372,8 @@ export async function listRuns(projectId: string, page = 1) {
 }
 export type RunListItem = Awaited<ReturnType<typeof listRuns>>['runs'][number];
 
-const STATUS_ORDER = { ERROR: 0, FAIL: 1, ACCEPTED: 2, PASS: 3 } as const;
+/** Report order: worst first (D-122). */
+const STATUS_ORDER = { ERROR: 0, EXTREME: 1, REVIEW: 2, EXPECTED: 3, PASS: 4 } as const;
 
 /** A run report; soft-deleted runs are not returned (P2 §5.3). */
 export async function getRun(runId: string) {
@@ -625,8 +406,6 @@ export async function getRun(runId: string) {
     checksFailed: run.checksFailed,
     checksErrored: run.checksErrored,
     defectsTotal: run.defectsTotal,
-    /** SPEC_MONITORS_AND_RULES A3; null = not classified (runs before the rules demo, or a failed run). */
-    tierStatus: run.tierStatus,
     /** The rule set's `name` when the run used one. */
     ruleSetName: run.ruleSetName,
     snapshot: run.snapshot as unknown as import('@/lib/runs/snapshot').RunSnapshot,
@@ -704,21 +483,38 @@ export async function listDefects(
         acceptanceReason: true,
         acceptedByRuleId: true,
         tier: true,
+        rawTier: true,
         ruleName: true,
+        patterns: true,
         _count: { select: { comments: { where: { deletedAt: null } } } },
       },
     }),
   ]);
+  // MR §8: who set the tier of the differences an analyst decided (their latest decision).
+  const decidedIds = defects.filter((d) => d.rawTier !== null).map((d) => d.id);
+  const decisions = decidedIds.length
+    ? await prisma.analystDecision.findMany({ where: { defectId: { in: decidedIds } }, orderBy: { createdAt: 'desc' }, select: { defectId: true, authorUserId: true } })
+    : [];
+  const decider = new Map<string, string>();
+  for (const x of decisions) if (!decider.has(x.defectId)) decider.set(x.defectId, x.authorUserId);
   const acceptors = new Map(
-    (await prisma.user.findMany({ where: { id: { in: [...new Set(defects.map((d) => d.acceptedById).filter((x): x is string => Boolean(x)))] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]),
+    (
+      await prisma.user.findMany({
+        where: { id: { in: [...new Set([...defects.map((d) => d.acceptedById), ...decider.values()].filter((x): x is string => Boolean(x)))] } },
+        select: { id: true, name: true },
+      })
+    ).map((u) => [u.id, u.name]),
   );
   return {
     page,
     pageSize,
     total,
-    defects: defects.map(({ _count, acceptedById, acceptedAt, tier, ...d }) => ({
+    defects: defects.map(({ _count, acceptedById, acceptedAt, tier, rawTier, ...d }) => ({
       ...d,
       tier: storedTier(tier),
+      /** The rules' tier when an analyst decision changed `tier` (D-132); null otherwise. */
+      rawTier: storedTier(rawTier),
+      decidedBy: rawTier !== null ? (acceptors.get(decider.get(d.id) ?? '') ?? 'Deleted user') : null,
       /** ACCEPTED counts as EXPECTED; null = not classified. */
       effectiveTier: effectiveTier({ tier: storedTier(tier), status: d.status }),
       acceptedBy: d.acceptedByRuleId ? 'Acceptance rule' : acceptedById ? (acceptors.get(acceptedById) ?? 'Deleted user') : null,
@@ -726,11 +522,6 @@ export async function listDefects(
       comments: _count.comments,
     })),
   };
-}
-
-/** Saved connection row (with encrypted secrets) for "Test connection" with blank-keeps-stored secrets. */
-export function storedConnection(projectId: string, role: 'SOURCE' | 'TARGET') {
-  return prisma.connection.findUnique({ where: { projectId_role: { projectId, role } } });
 }
 
 /**
@@ -742,14 +533,19 @@ export async function projectOverviewFacts(projectId: string) {
     prisma.run.findFirst({
       where: { projectId, deletedAt: null },
       orderBy: { startedAt: 'desc' },
-      select: { id: true, status: true, tierStatus: true, checksTotal: true, checksPassed: true, checksFailed: true, checksErrored: true },
+      select: { id: true, status: true, checksTotal: true, checksPassed: true, checksFailed: true, checksErrored: true },
     }),
     prisma.run.count({ where: { projectId, deletedAt: null } }),
   ]);
   return {
     latest: latest
-      ? { id: latest.id, status: latest.status as string, tierStatus: latest.tierStatus, total: latest.checksTotal ?? 0, done: (latest.checksPassed ?? 0) + (latest.checksFailed ?? 0) + (latest.checksErrored ?? 0) }
+      ? { id: latest.id, status: latest.status as string, total: latest.checksTotal ?? 0, done: (latest.checksPassed ?? 0) + (latest.checksFailed ?? 0) + (latest.checksErrored ?? 0) }
       : null,
     runCount,
   };
+}
+
+/** The project's display time zone (callers pass an authorized project ID). */
+export async function projectTimezone(projectId: string): Promise<string> {
+  return (await prisma.project.findUnique({ where: { id: projectId }, select: { timezone: true } }))?.timezone ?? 'UTC';
 }

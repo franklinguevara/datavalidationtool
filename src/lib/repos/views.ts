@@ -238,16 +238,17 @@ export async function viewData(def: ViewDefinition, projects: readonly { id: str
   }
   const defectsOverTime = [...defectsIdx.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([d, counts]) => ({ day: d, counts }));
 
-  // 4. Top failing checks: runs in which the check failed or errored (accepted checks count only when accepted defects are included).
+  // 4. Top failing checks: runs in which the check had open differences (Review or Extreme) or errored; with
+  // accepted defects included, the raw status (before acceptances) counts.
   const failing = new Map<string, { projectId: string; project: string; checkName: string; failedRuns: number; erroredRuns: number; lastFailedAt: string }>();
   for (const r of runs) {
     for (const c of r.results) {
       if (!checkOk(c.checkName)) continue;
       const s = f.includeAccepted ? c.rawStatus : c.status;
-      if (s !== 'FAIL' && s !== 'ERROR') continue;
+      if (s !== 'REVIEW' && s !== 'EXTREME' && s !== 'ERROR') continue;
       const key = `${r.projectId}|${c.checkName}`;
       const e = failing.get(key) ?? { projectId: r.projectId, project: projectName.get(r.projectId) ?? '', checkName: c.checkName, failedRuns: 0, erroredRuns: 0, lastFailedAt: r.startedAt.toISOString() };
-      if (s === 'FAIL') e.failedRuns++;
+      if (s !== 'ERROR') e.failedRuns++;
       else e.erroredRuns++;
       failing.set(key, e);
     }

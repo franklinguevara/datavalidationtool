@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { t } from '@/i18n/en';
 import { api, ApiError } from '@/lib/client-api';
-import { withEngine, type ConnectionFormState, type Engine, type Role, type SavedSecrets, toConnectionPayload } from '@/lib/connection-form';
+import { withEngine, type ConnectionFormState, type Engine, type SavedSecrets, toConnectionPayload } from '@/lib/connection-form';
 import { ENGINE_LABELS } from '@/lib/format';
 import { MAX_CA_CERT_BYTES, MAX_PRIVATE_KEY_BYTES } from '@/lib/validation/connection';
 
@@ -26,15 +26,14 @@ export const storedTest = (r: LastTest) => (r ? { ok: r.ok, message: r.message }
 type TestResponse = { ok: true; serverVersion: string; latencyMs: number } | { ok: false; error: string; detail?: string };
 
 interface Props {
-  role: Role;
   value: ConnectionFormState;
   onChange: (next: ConnectionFormState) => void;
   /** Field errors; each shows after the field loses focus, or all of them when `showErrors`. */
   errors: Record<string, string>;
   showErrors: boolean;
   saved: SavedSecrets;
-  /** Edit mode: tests use stored secrets for blank fields. */
-  projectId?: string;
+  /** Edit mode for a saved connection (MR §12.2): tests use its stored secrets. */
+  connectionId?: string;
   /** BU an unsaved connection is tested for (P2 §4: checked against the actor). */
   buId?: string;
   lastTest: LastTest;
@@ -49,7 +48,7 @@ const ENGINES = ['POSTGRES', 'MYSQL', 'MSSQL', 'SNOWFLAKE', 'ORACLE'] as const;
  * §6.2): engine cards, fields that adapt instantly, inline validation on blur, Test connection with
  * a result panel.
  */
-export function ConnectionForm({ role, value: s, onChange, errors, showErrors, saved, projectId, buId, lastTest, onTested }: Props) {
+export function ConnectionForm({ value: s, onChange, errors, showErrors, saved, connectionId, buId, lastTest, onTested }: Props) {
   const id = useId();
   const [testing, setTesting] = useState(false);
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
@@ -85,7 +84,7 @@ export function ConnectionForm({ role, value: s, onChange, errors, showErrors, s
     setChangedSinceTest(false);
     try {
       const r = await api<TestResponse>('/api/connections/test', {
-        body: { connection: toConnectionPayload(s), ...(projectId ? { projectId, role } : { buId }) },
+        body: { connection: toConnectionPayload(s), ...(connectionId ? { connectionId } : { buId }) },
       });
       onTested(
         r.ok

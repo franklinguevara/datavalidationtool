@@ -3,7 +3,7 @@ import { DEFAULT_BU_ID } from '@/lib/bu';
 import { as, systemAdminId } from './personas';
 import { GET as listProjectsRoute } from '@/app/api/projects/route';
 import { GET as getProjectRoute } from '@/app/api/projects/[id]/route';
-import { PUT as putConnectionRoute } from '@/app/api/projects/[id]/connections/[role]/route';
+import { PUT as putConnectionRoute } from '@/app/api/connections/[id]/route';
 import { GET as listRunsRoute } from '@/app/api/projects/[id]/runs/route';
 import { POST as testConnectionRoute } from '@/app/api/connections/test/route';
 import { GET as getRunRoute } from '@/app/api/runs/[runId]/route';
@@ -14,7 +14,7 @@ import { prisma } from '@/lib/db';
 import { seedDemoProjects } from '@/lib/demo/seed';
 import { stopBoss } from '@/lib/jobs/boss';
 import { onLogLine } from '@/lib/logger';
-import { createRun } from '@/lib/runs/create-run';
+import { createMonitorRun } from '@/lib/runs/create-monitor-run';
 import { executeRun } from '@/lib/runs/execute-run';
 import { FIXTURES, readFixture } from './helpers';
 
@@ -62,7 +62,8 @@ beforeAll(async () => {
   ];
 
   for (const [name, id] of Object.entries(ids)) {
-    const created = await createRun(id, 'MANUAL', 'reject');
+    const monitor = await prisma.monitor.findUniqueOrThrow({ where: { projectId_name: { projectId: id, name: 'Default' } }, select: { id: true } });
+    const created = await createMonitorRun(monitor.id, { trigger: 'MANUAL', onBusy: 'reject' });
     if (created.status === 'RUNNING') await executeRun(created.runId);
 
     await capture(`GET /api/projects/${name}`, await getProjectRoute(get(), ctx({ id })));
@@ -82,11 +83,11 @@ beforeAll(async () => {
   const wrongPw = { ...FIXTURES.targetPg, password: LEAK_PW };
   await capture('test wrong password', await testConnectionRoute(jsonReq({ buId: DEFAULT_BU_ID, connection: wrongPw })));
   await capture('test unreachable', await testConnectionRoute(jsonReq({ buId: DEFAULT_BU_ID, connection: { ...wrongPw, host: 'no-such-host.invalid.' } })));
-  const firstId = Object.values(ids)[0];
-  await capture('test saved', await testConnectionRoute(jsonReq({ projectId: firstId, role: 'SOURCE', connection: { ...FIXTURES.sourcePg, password: null } })));
+  const first = conns.find((c) => c.projectId === Object.values(ids)[0] && c.engine === 'POSTGRES')!;
+  await capture('test saved', await testConnectionRoute(jsonReq({ connectionId: first.id, connection: { ...FIXTURES.sourcePg, password: null } })));
   await capture(
     'PUT invalid connection',
-    await putConnectionRoute(jsonReq({ connection: { ...wrongPw, port: 'not-a-port' } }, 'PUT'), ctx({ id: firstId, role: 'target' })),
+    await putConnectionRoute(jsonReq({ name: 'x', connection: { ...wrongPw, port: 'not-a-port' } }, 'PUT'), ctx({ id: first.id })),
   );
 }, 120_000);
 

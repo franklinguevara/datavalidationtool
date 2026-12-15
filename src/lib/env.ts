@@ -65,6 +65,10 @@ export const envSchema = z.object({
   // SPEC_MONITORS_AND_RULES §3, §14: simultaneous queries per connection (upper bound) and the wait for a slot.
   DVT_MAX_CONNECTION_CONCURRENCY: z.coerce.number().int().min(1).max(3).default(3),
   DVT_SLOT_WAIT_MINUTES: int(60),
+  DVT_MAX_CHAIN_DEPTH: z.coerce.number().int().min(1).max(20).default(5),
+  // §9.3, A4: consistent analyst decisions (a bulk action counts once per run) and distinct runs for a rule suggestion.
+  DVT_SUGGESTION_MIN_EVIDENCE: int(5),
+  DVT_SUGGESTION_MIN_RUNS: int(2),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -1,6 +1,6 @@
 import { compareResults, type Defect, type DefectSummary } from '@/lib/compare';
 import type { DbConnector, QueryResult } from '@/lib/connectors/types';
-import { capPerTier, classify, countTiers, type Classification, type RuleSet, type TierCounts } from '@/lib/rules';
+import { capPerTier, classify, countTiers, tierMatchStats, type Classification, type RuleSet, type StoredMatchStats, type TierCounts } from '@/lib/rules';
 import { parseChecksFile } from '@/lib/sql-parser';
 import { bindWindow, usesWindow, type Engine, type TimeWindow } from '@/lib/windows';
 import type { SnapshotCheck } from './snapshot';
@@ -25,7 +25,16 @@ export interface CheckOutcome {
   /** Result column names in query order, when the query ran (D-098). */
   sourceColumns?: string[];
   targetColumns?: string[];
+  /** Match statistics (MR §7.3) when the comparison ran. */
+  rowsCompared?: number;
+  rowsIdentical?: number;
+  matchStats?: StoredMatchStats;
+  /** Keys of identical rows when the monitor keeps them (at most MATCHED_KEYS_MAX). */
+  matchedKeys?: Record<string, string | null>[];
 }
+
+/** MR §7.3: at most this many matched keys are kept per check; beyond that, counts only with a note. */
+export const MATCHED_KEYS_MAX = 100_000;
 
 export interface CheckRunOptions {
   sourceTimeoutMs: number;
@@ -53,18 +62,20 @@ export interface CheckRunOptions {
    * that side fail like a query error. Undefined = no slots (unit tests).
    */
   gate?: (side: 'SOURCE' | 'TARGET', checkName: string) => Promise<{ release(): Promise<void> }>;
+  /** MR §7.3: keep the keys of identical rows (keyed checks). */
+  keepMatchedKeys?: boolean;
 }
 
 export const NO_WINDOW_MESSAGE =
-  'This check uses {{window_start}}/{{window_end}}, but the project has no schedule to take a window from';
+  'This check uses {{window_start}}/{{window_end}}, but this run has no window (give the monitor a window or run it with a custom window)';
 
 /** One side's SQL ready to run: placeholders become the engine's bind markers (never substituted text). */
-function prepareSide(sql: string, engine: Engine | undefined, o: CheckRunOptions): { sql: string; params?: unknown[] } | { error: string } {
+function prepareSide(sql: string, engine: Engine | undefined, o: CheckRunOptions, windowTz?: string | null): { sql: string; params?: unknown[] } | { error: string } {
   if (!usesWindow(sql)) return { sql };
   if (!o.window) return { error: NO_WINDOW_MESSAGE };
   if (!engine) return { error: 'This check uses a time window, but the connection engine is unknown' };
   try {
-    return bindWindow(sql, engine, o.window, o.timezone ?? 'UTC');
+    return bindWindow(sql, engine, o.window, windowTz || o.timezone || 'UTC');
   } catch (e) {
     return { error: message(e) };
   }
@@ -80,13 +91,18 @@ function classifyAndCap(
   defectCount: number,
   ruleSet: RuleSet | null,
   maxDefects: number,
-): { defects: (Defect & Classification)[]; tierCounts: TierCounts } {
+  stats: Parameters<typeof tierMatchStats>[0],
+): { defects: (Defect & Classification)[]; tierCounts: TierCounts; matchStats: StoredMatchStats } {
   if (!ruleSet) {
     // A2: every difference is REVIEW; the comparison already capped and counted them.
-    return { defects: all.map((d) => ({ ...d, tier: 'REVIEW', ruleName: null })), tierCounts: { expected: 0, review: defectCount, extreme: 0 } };
+    return {
+      defects: all.map((d) => ({ ...d, tier: 'REVIEW', ruleName: null })),
+      tierCounts: { expected: 0, review: defectCount, extreme: 0 },
+      matchStats: tierMatchStats(stats, null),
+    };
   }
   const classified = classify(ruleSet, checkName, all);
-  return { defects: capPerTier(classified, maxDefects), tierCounts: countTiers(classified.map((d) => d.tier)) };
+  return { defects: capPerTier(classified, maxDefects), tierCounts: countTiers(classified.map((d) => d.tier)), matchStats: tierMatchStats(stats, classified) };
 }
 
 const errorOutcome = (
@@ -135,9 +151,9 @@ export async function runCheck(
     if (violation) return errorOutcome(check, side, `Blocked by the read-only guard: ${violation}`);
   }
 
-  const src = prepareSide(check.sourceSql, o.sourceEngine, o);
+  const src = prepareSide(check.sourceSql, o.sourceEngine, o, check.sourceWindowTz);
   if ('error' in src) return errorOutcome(check, 'SOURCE', src.error);
-  const tgt = prepareSide(check.targetSql, o.targetEngine, o);
+  const tgt = prepareSide(check.targetSql, o.targetEngine, o, check.targetWindowTz);
   if ('error' in tgt) return errorOutcome(check, 'TARGET', tgt.error);
 
   const timed = async (side: 'SOURCE' | 'TARGET', c: DbConnector, q: { sql: string; params?: unknown[] }, timeoutMs: number) => {
@@ -197,12 +213,17 @@ export async function runCheck(
     // With a rule set every difference is needed to classify and count exactly; rows are already
     // bounded by DVT_MAX_ROWS_PER_CHECK, and the per-tier cap applies after classification.
     const all = Boolean(o.ruleSet);
-    const r = compareResults(s.result, t.result, { ...check, maxDefects: all ? Number.MAX_SAFE_INTEGER : o.maxDefects });
+    const r = compareResults(s.result, t.result, {
+      ...check,
+      maxDefects: all ? Number.MAX_SAFE_INTEGER : o.maxDefects,
+      matchedKeysLimit: o.keepMatchedKeys ? MATCHED_KEYS_MAX : 0,
+    });
     if (r.status === 'ERROR') return errorOutcome(check, null, r.errorMessage, durations);
+    const match = { rowsCompared: r.stats.rowsCompared, rowsIdentical: r.stats.rowsIdentical, matchedKeys: r.stats.matchedKeys?.keys };
     if (o.ruleSet !== undefined) {
       let c: ReturnType<typeof classifyAndCap>;
       try {
-        c = classifyAndCap(check.name, r.defects, r.defectCount, o.ruleSet, o.maxDefects);
+        c = classifyAndCap(check.name, r.defects, r.defectCount, o.ruleSet, o.maxDefects, r.stats);
       } catch (e) {
         return errorOutcome(check, null, `Classification failed: ${message(e)}`, durations);
       }
@@ -216,6 +237,8 @@ export async function runCheck(
         defects: c.defects,
         defectSummary: r.defectSummary,
         tierCounts: c.tierCounts,
+        ...match,
+        matchStats: c.matchStats,
       };
     }
     return {
@@ -227,6 +250,7 @@ export async function runCheck(
       defectCount: r.defectCount,
       defects: r.defects,
       defectSummary: r.defectSummary,
+      ...match,
     };
   } catch (e) {
     return errorOutcome(check, null, `Comparison failed: ${message(e)}`, durations);

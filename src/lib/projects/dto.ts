@@ -1,10 +1,11 @@
-import type { DbRole } from '@/generated/prisma/client';
-
 /** A connection as sent to the browser: no secrets, only `has*` flags (SPEC §9.2). */
 export interface ConnectionDto {
   id: string;
-  role: DbRole;
+  /** Unique in the project (workspace identity). */
+  name: string;
   label: string;
+  /** MR §3: at most this many DVT queries at once (1–3). */
+  maxConcurrentQueries: number;
   engine: 'POSTGRES' | 'MYSQL' | 'MSSQL' | 'SNOWFLAKE' | 'ORACLE';
   connectionType: 'DIRECT' | 'SSH_TUNNEL';
   host: string | null;
@@ -33,10 +34,6 @@ export interface ConnectionDto {
     hasPrivateKey: boolean;
     hasPassphrase: boolean;
   } | null;
-  sqlFileName: string | null;
-  /** True when the target reuses the source queries file. */
-  usesSourceFile: boolean;
-  sqlUploadedAt: string | null;
   lastTestedAt: string | null;
   lastTestOk: boolean | null;
   lastTestMessage: string | null;
@@ -44,7 +41,8 @@ export interface ConnectionDto {
 
 interface ConnectionRow {
   id: string;
-  role: DbRole;
+  name: string;
+  maxConcurrentQueries?: number;
   label: string;
   engine: ConnectionDto['engine'];
   connectionType: ConnectionDto['connectionType'];
@@ -72,9 +70,6 @@ interface ConnectionRow {
   sshPasswordEnc: string | null;
   sshPrivateKeyEnc: string | null;
   sshPassphraseEnc: string | null;
-  sqlFileName: string | null;
-  sqlFileContent: string | null;
-  sqlUploadedAt: Date | null;
   lastTestedAt: Date | null;
   lastTestOk: boolean | null;
   lastTestMessage: string | null;
@@ -84,8 +79,9 @@ export function toConnectionDto(c: ConnectionRow): ConnectionDto {
   const options = c.options && typeof c.options === 'object' && !Array.isArray(c.options) ? (c.options as Record<string, unknown>) : null;
   return {
     id: c.id,
-    role: c.role,
+    name: c.name,
     label: c.label,
+    maxConcurrentQueries: c.maxConcurrentQueries ?? 3,
     engine: c.engine,
     connectionType: c.connectionType,
     host: c.host,
@@ -117,9 +113,6 @@ export function toConnectionDto(c: ConnectionRow): ConnectionDto {
             hasPassphrase: Boolean(c.sshPassphraseEnc),
           }
         : null,
-    sqlFileName: c.sqlFileName,
-    usesSourceFile: c.role === 'TARGET' && !c.sqlFileContent?.trim(),
-    sqlUploadedAt: c.sqlUploadedAt?.toISOString() ?? null,
     lastTestedAt: c.lastTestedAt?.toISOString() ?? null,
     lastTestOk: c.lastTestOk,
     lastTestMessage: c.lastTestMessage,

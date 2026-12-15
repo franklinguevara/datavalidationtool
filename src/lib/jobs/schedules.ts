@@ -5,64 +5,70 @@ import { logger } from '@/lib/logger';
 import { getBoss, RUN_QUEUE, type RunJobData } from './boss';
 
 /**
- * pg-boss 12 schedules are keyed by (queue name, key). DVT uses the `run-project` queue and the
- * key `project/{projectId}/{index}` (SPEC §7.2 names it `project:{projectId}:{index}`, but pg-boss keys
- * cannot contain `:`; see docs/decisions.md).
+ * pg-boss 12 schedules are keyed by (queue name, key). Monitors use the `run-project` queue and the key
+ * `monitor/{monitorId}/{index}` (MR §2.2 names it `monitor:{id}:{n}`, but pg-boss keys cannot contain `:`,
+ * D-114). Any other key on the queue is an orphan and is removed.
  */
-export const scheduleKey = (projectId: string, index: number) => `project/${projectId}/${index}`;
-const projectPrefix = (projectId: string) => `project/${projectId}/`;
-const projectIdOfKey = (key: string) => /^project\/(.+)\/\d+$/.exec(key)?.[1] ?? null;
+export const monitorScheduleKey = (monitorId: string, index: number) => `monitor/${monitorId}/${index}`;
+const monitorPrefix = (monitorId: string) => `monitor/${monitorId}/`;
+const monitorIdOfKey = (key: string) => /^monitor\/(.+)\/\d+$/.exec(key)?.[1] ?? null;
 
-/** Desired schedules: one per cron expression of an enabled project. */
-async function desiredFor(projectId: string): Promise<{ cron: string; tz: string }[]> {
-  const p = await prisma.project.findUnique({
-    where: { id: projectId },
-    select: { enabled: true, scheduleType: true, cronExpressions: true, timezone: true },
-  });
-  if (!p || !p.enabled || p.scheduleType === 'MANUAL') return [];
-  return p.cronExpressions.map((cron) => ({ cron, tz: p.timezone }));
+/** Desired schedules of one monitor: one per cron expression while it is enabled and not manual. */
+function desired(m: { enabled: boolean; scheduleType: string; cronExpressions: string[]; timezone: string } | null): { cron: string; tz: string }[] {
+  if (!m || !m.enabled || m.scheduleType === 'MANUAL') return [];
+  return m.cronExpressions.map((cron) => ({ cron, tz: m.timezone }));
 }
 
-async function apply(
-  boss: PgBoss,
-  projectId: string,
-  desired: { cron: string; tz: string }[],
-): Promise<void> {
-  const existing = (await boss.getSchedules(RUN_QUEUE)).filter((s) =>
-    s.key.startsWith(projectPrefix(projectId)),
-  );
-  const wantedKeys = new Set(desired.map((_, i) => scheduleKey(projectId, i)));
-  for (const s of existing) {
-    if (!wantedKeys.has(s.key)) await boss.unschedule(RUN_QUEUE, s.key);
-  }
-  for (const [i, d] of desired.entries()) {
-    const data: RunJobData = { projectId, trigger: 'SCHEDULED' };
-    // schedule() upserts by (name, key).
-    await boss.schedule(RUN_QUEUE, d.cron, data, { tz: d.tz, key: scheduleKey(projectId, i) });
+async function apply(boss: PgBoss, monitorId: string, want: { cron: string; tz: string }[], existingKeys?: string[]): Promise<void> {
+  const keys = existingKeys ?? (await boss.getSchedules(RUN_QUEUE)).map((s) => s.key);
+  const wanted = new Set(want.map((_, i) => monitorScheduleKey(monitorId, i)));
+  for (const k of keys) if (k.startsWith(monitorPrefix(monitorId)) && !wanted.has(k)) await boss.unschedule(RUN_QUEUE, k);
+  for (const [i, d] of want.entries()) {
+    const data: RunJobData = { monitorId, trigger: 'SCHEDULED' };
+    await boss.schedule(RUN_QUEUE, d.cron, data, { tz: d.tz, key: monitorScheduleKey(monitorId, i) }); // upsert by (name, key)
   }
 }
 
-/** Call after a project is created, updated, enabled/disabled or deleted (SPEC §7.2). */
+/** Call after a monitor is created, updated, enabled/disabled or deleted (MR §2.2). */
+export async function syncMonitorSchedules(monitorId: string): Promise<void> {
+  const boss = await getBoss();
+  const m = await prisma.monitor.findUnique({ where: { id: monitorId }, select: { enabled: true, scheduleType: true, cronExpressions: true, timezone: true } });
+  await apply(boss, monitorId, desired(m));
+  logger.debug({ monitorId }, 'monitor schedules synced');
+}
+
+/** Call after a project is deleted (SPEC §7.2): schedules of monitors that no longer exist go; remaining monitors keep theirs. */
 export async function syncProjectSchedules(projectId: string): Promise<void> {
   const boss = await getBoss();
-  await apply(boss, projectId, await desiredFor(projectId));
-  logger.debug({ projectId }, 'schedules synced');
+  const exists = await prisma.project.findUnique({ where: { id: projectId }, select: { id: true } });
+  const keys = (await boss.getSchedules(RUN_QUEUE)).map((s) => s.key);
+  const monitors = await prisma.monitor.findMany({ where: { projectId }, select: { id: true, enabled: true, scheduleType: true, cronExpressions: true, timezone: true } });
+  for (const m of monitors) await apply(boss, m.id, desired(m), keys);
+  if (!exists) await removeOrphans(boss, keys);
+  logger.debug({ projectId, monitors: monitors.length }, 'schedules synced');
 }
 
-/** Boot: every enabled project's schedules exist; orphans (deleted/disabled projects) are removed. */
-export async function reconcileSchedules(): Promise<{ synced: number; removed: number }> {
-  const boss = await getBoss();
-  const projects = await prisma.project.findMany({ select: { id: true } });
-  const ids = new Set(projects.map((p) => p.id));
+async function removeOrphans(boss: PgBoss, keys: string[]): Promise<number> {
+  const ids = new Set((await prisma.monitor.findMany({ select: { id: true } })).map((m) => m.id));
   let removed = 0;
-  for (const s of await boss.getSchedules(RUN_QUEUE)) {
-    const pid = projectIdOfKey(s.key);
-    if (!pid || !ids.has(pid)) {
-      await boss.unschedule(RUN_QUEUE, s.key);
+  for (const k of keys) {
+    const mid = monitorIdOfKey(k);
+    if (!mid || !ids.has(mid)) {
+      await boss.unschedule(RUN_QUEUE, k);
       removed++;
     }
   }
-  for (const p of projects) await apply(boss, p.id, await desiredFor(p.id));
-  logger.info({ projects: projects.length, removedOrphans: removed }, 'schedules reconciled');
-  return { synced: projects.length, removed };
+  return removed;
+}
+
+/** Boot: every enabled monitor's schedules exist, and orphans (deleted monitors, unknown keys) are removed. */
+export async function reconcileSchedules(): Promise<{ synced: number; removed: number }> {
+  const boss = await getBoss();
+  const keys = (await boss.getSchedules(RUN_QUEUE)).map((s) => s.key);
+  const removed = await removeOrphans(boss, keys);
+  const monitors = await prisma.monitor.findMany({ select: { id: true, enabled: true, scheduleType: true, cronExpressions: true, timezone: true } });
+  const left = keys.filter((k) => monitorIdOfKey(k));
+  for (const m of monitors) await apply(boss, m.id, desired(m), left);
+  logger.info({ monitors: monitors.length, removedOrphans: removed }, 'schedules reconciled');
+  return { synced: monitors.length, removed };
 }

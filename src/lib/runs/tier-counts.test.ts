@@ -39,4 +39,14 @@ describe('currentTierCounts with grouped entries', () => {
     const raw = { expected: 0, review: 10, extreme: 0 };
     expect(currentTierCounts(raw, [{ tier: 'REVIEW', status: 'ACCEPTED', n: 4 }, { tier: 'REVIEW', status: 'OPEN', n: 6 }])).toEqual({ expected: 4, review: 6, extreme: 0, raw });
   });
+
+  it('analyst decisions (MR §8): moves a defect from its raw tier to the decided tier', () => {
+    const raw = { expected: 2, review: 5, extreme: 3 };
+    const c = currentTierCounts(raw, [
+      { tier: 'EXTREME', rawTier: 'REVIEW', status: 'OPEN' },
+      { tier: 'EXPECTED', rawTier: 'EXTREME', status: 'ACCEPTED', n: 2 },
+      { tier: 'REVIEW', rawTier: null, status: 'OPEN' },
+    ]);
+    expect(c).toEqual({ expected: 4, review: 4, extreme: 2, raw });
+  });
 });

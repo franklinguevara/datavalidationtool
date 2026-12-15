@@ -37,6 +37,12 @@ interface Fixtures {
   check: Record<Target, string>;
   run: Record<Target, string>;
   checkResult: Record<Target, string>;
+  /** A value difference on the fixture check result (MR §8 decisions). */
+  defect: Record<Target, string>;
+  /** A monitor in each project (MR §13). */
+  monitor: Record<Target, string>;
+  /** A rule set in each project (MR §4.2). */
+  ruleSet: Record<Target, string>;
   /** A BU-visible saved view in each BU. */
   view: Record<Target, string>;
   users: Record<Persona, string | null>;
@@ -82,6 +88,16 @@ interface Helpers {
   comment: () => Promise<string>;
   /** A new BU-visible saved view in the target BU. */
   view: () => Promise<string>;
+  /** A new monitor in the target project. */
+  monitor: () => Promise<string>;
+  /** A new rule set no monitor uses, in the target project. */
+  ruleSet: () => Promise<string>;
+  /** A new workspace connection no monitor uses, in the target project. */
+  connection: () => Promise<string>;
+  /** A new query set no monitor uses, in the target project. */
+  querySet: () => Promise<string>;
+  /** A new OPEN rule suggestion in the target project. */
+  suggestion: () => Promise<string>;
 }
 
 interface Case {
@@ -141,9 +157,6 @@ const CASES: Case[] = [
         buId: fx.bu[t].id,
         name: `authz-create-${randomUUID()}`,
         timezone: 'UTC',
-        schedule: { type: 'MANUAL' },
-        source: { connection: unreachable, sqlFile: { fileName: 's.sql', content: SOURCE_SQL } },
-        target: { connection: unreachable, sqlFile: null },
       },
     }),
   },
@@ -156,9 +169,6 @@ const CASES: Case[] = [
   { method: 'GET', route: 'projects/[id]', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
   { method: 'PATCH', route: 'projects/[id]', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: {} }) },
   { method: 'DELETE', route: 'projects/[id]', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { id: await h.project() } }) },
-  { method: 'PUT', route: 'projects/[id]/connections/[role]', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t], role: 'source' }, body: {} }) },
-  { method: 'POST', route: 'projects/[id]/connections/[role]/sql', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t], role: 'target' }, body: {} }) },
-  { method: 'PATCH', route: 'projects/[id]/checks/[checkId]', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t], checkId: fx.check[t] }, body: {} }) },
   { method: 'POST', route: 'projects/[id]/runs', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { id: await h.project() } }) },
   { method: 'GET', route: 'projects/[id]/runs', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
   { method: 'GET', route: 'runs/[runId]', kind: 'projectRead', build: async (fx, t) => ({ params: { runId: fx.run[t] } }) },
@@ -193,8 +203,48 @@ const CASES: Case[] = [
   { method: 'PATCH', route: 'projects/[id]/acceptance-rules/[ruleId]', kind: 'projectWrite', build: async (fx, t, h) => ({ params: { id: fx.project[t], ruleId: await h.rule() }, body: { enabled: false } }) },
   { method: 'DELETE', route: 'projects/[id]/acceptance-rules/[ruleId]', kind: 'projectWrite', build: async (fx, t, h) => ({ params: { id: fx.project[t], ruleId: await h.rule() } }) },
   // Rules demo: the YAML is Maintainer and above (ruleSet:read) — same grants as projectWrite.
-  { method: 'GET', route: 'projects/[id]/rule-set', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
-  { method: 'PUT', route: 'projects/[id]/rule-set', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: { yaml: '' } }) },
+  // MR3: monitors (monitor:read like project:read; create/update/delete/run without Readers).
+  { method: 'GET', route: 'projects/[id]/monitors', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
+  { method: 'POST', route: 'projects/[id]/monitors', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: await MONITOR_BODY(fx.monitor[t]) }) },
+  { method: 'GET', route: 'monitors/[id]', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.monitor[t] } }) },
+  { method: 'PUT', route: 'monitors/[id]', kind: 'projectWrite', build: async (_fx, _t, h) => { const id = await h.monitor(); return { params: { id }, body: await MONITOR_BODY(id) }; } },
+  { method: 'DELETE', route: 'monitors/[id]', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { id: await h.monitor() } }) },
+  { method: 'GET', route: 'monitors/[id]/runs', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.monitor[t] } }) },
+  // An allowed Run now creates a run (no worker here) and later personas get 409: both are past authorization.
+  { method: 'POST', route: 'monitors/[id]/runs', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.monitor[t] }, body: {} }) },
+  { method: 'GET', route: 'monitors/[id]/next-runs', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.monitor[t] } }) },
+  // MR4: rule sets (YAML: ruleSet:* = Maintainer and above, like projectWrite), re-classification, match report.
+  { method: 'GET', route: 'projects/[id]/rule-sets', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
+  { method: 'POST', route: 'projects/[id]/rule-sets', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: { name: `matrix new ${randomUUID().slice(0, 8)}`, yaml: RULES_YAML } }) },
+  { method: 'GET', route: 'rule-sets/[id]', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.ruleSet[t] } }) },
+  { method: 'PUT', route: 'rule-sets/[id]', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.ruleSet[t] }, body: { description: `matrix ${randomUUID()}` } }) },
+  { method: 'DELETE', route: 'rule-sets/[id]', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { id: await h.ruleSet() } }) },
+  { method: 'GET', route: 'rule-sets/[id]/versions', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.ruleSet[t] } }) },
+  { method: 'POST', route: 'rule-sets/[id]/dry-run', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.ruleSet[t] }, body: { yaml: RULES_YAML, runId: fx.run[t] } }) },
+  { method: 'POST', route: 'rule-sets/validate', kind: 'utility', build: async () => ({ body: { yaml: RULES_YAML } }) },
+  // MR5: workspace connections (summary like project:read, no secrets; writes without Readers) and query sets (no Readers).
+  { method: 'GET', route: 'projects/[id]/connections', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
+  { method: 'POST', route: 'projects/[id]/connections', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: CONNECTION_BODY() }) },
+  { method: 'GET', route: 'connections/[id]', kind: 'projectRead', build: async (_fx, _t, h) => ({ params: { id: await h.connection() } }) },
+  { method: 'PUT', route: 'connections/[id]', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { id: await h.connection() }, body: CONNECTION_BODY() }) },
+  { method: 'DELETE', route: 'connections/[id]', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { id: await h.connection() } }) },
+  { method: 'GET', route: 'connections/[id]/slots', kind: 'projectRead', build: async (_fx, _t, h) => ({ params: { id: await h.connection() } }) },
+  { method: 'GET', route: 'projects/[id]/query-sets', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
+  { method: 'POST', route: 'projects/[id]/query-sets', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: QUERY_SET_BODY() }) },
+  { method: 'GET', route: 'query-sets/[id]', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { id: await h.querySet() } }) },
+  { method: 'PUT', route: 'query-sets/[id]', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { id: await h.querySet() }, body: { description: 'matrix' } }) },
+  { method: 'DELETE', route: 'query-sets/[id]', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { id: await h.querySet() } }) },
+  { method: 'GET', route: 'query-sets/[id]/versions', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { id: await h.querySet() } }) },
+  // The fixture run has no monitor: an allowed call ends in 422 NO_MONITOR (past authorization).
+  // MR6: analyst decisions (defect:setTier) and rule suggestions (suggestion:review) — Maintainer and above.
+  { method: 'POST', route: 'runs/[runId]/decisions', kind: 'projectWrite', build: async (fx, t) => ({ params: { runId: fx.run[t] }, body: { samePatternOf: fx.defect[t], toTier: 'EXPECTED', reason: 'matrix reason text' } }) },
+  { method: 'GET', route: 'projects/[id]/suggestions', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] } }) },
+  { method: 'POST', route: 'suggestions/[id]/accept', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { id: await h.suggestion() }, body: { ruleSetId: await h.ruleSet() } }) },
+  { method: 'POST', route: 'suggestions/[id]/dismiss', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { id: await h.suggestion() }, body: { reason: 'matrix reason text' } }) },
+  { method: 'POST', route: 'suggestions/[id]/snooze', kind: 'projectWrite', build: async (_fx, _t, h) => ({ params: { id: await h.suggestion() }, body: {} }) },
+  { method: 'POST', route: 'runs/[runId]/reclassify', kind: 'projectWrite', build: async (fx, t) => ({ params: { runId: fx.run[t] }, body: { dryRun: true } }) },
+  { method: 'GET', route: 'runs/[runId]/match-report', kind: 'projectRead', build: async (fx, t) => ({ params: { runId: fx.run[t] } }) },
+  { method: 'GET', route: 'runs/[runId]/matched-keys.csv', kind: 'projectRead', build: async (fx, t) => ({ params: { runId: fx.run[t] }, url: `/api/runs/${fx.run[t]}/matched-keys.csv?check=${fx.checkResult[t]}` }) },
   { method: 'GET', route: 'check-results/[id]/comments', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.checkResult[t] } }) },
   { method: 'POST', route: 'check-results/[id]/comments', kind: 'projectRead', build: async (fx, t) => ({ params: { id: fx.checkResult[t] }, body: { body: 'matrix comment' } }) },
   { method: 'PATCH', route: 'comments/[id]', kind: 'projectRead', build: async (_fx, _t, h) => ({ params: { id: await h.comment() }, body: { body: 'edited' } }) },
@@ -279,15 +329,80 @@ const tag = randomUUID().slice(0, 8);
 const fx = {} as Fixtures;
 const createdProjects: string[] = [];
 
-async function makeProject(buId: string, name: string): Promise<{ projectId: string; checkId: string; runId: string; checkResultId: string }> {
+/** Two connections, a query set and a monitor in the project (no secrets: never run for real here). */
+async function makeMonitor(projectId: string): Promise<string> {
+  const suffix = randomUUID().slice(0, 6);
+  const conn = (n: string) => prisma.connection.create({ data: { projectId, name: `${n} ${suffix}`, label: n, engine: 'POSTGRES', host: '127.0.0.1', port: 1, database: 'none', username: 'none' } });
+  const [src, tgt] = await Promise.all([conn('Matrix source'), conn('Matrix target')]);
+  const file = '-- @check: matrix_ping\nSELECT 1 AS n;\n';
+  const qs = await prisma.querySet.create({ data: { projectId, name: `matrix ${suffix}`, sourceFileName: 'm.sql', sourceFile: file } });
+  const m = await prisma.monitor.create({
+    data: { projectId, name: `Matrix monitor ${suffix}`, sourceConnectionId: src.id, targetConnectionId: tgt.id, querySetId: qs.id, checkSelection: 'ALL', cronExpressions: [] },
+  });
+  return m.id;
+}
+
+const RULES_YAML = 'version: 1\nname: matrix\nrules:\n  - name: Everything\n    when: {}\n    tier: review\n';
+async function makeRuleSet(projectId: string): Promise<string> {
+  const name = `matrix ${randomUUID().slice(0, 8)}`;
+  const rs = await prisma.ruleSet.create({
+    data: { projectId, name, yaml: RULES_YAML, parsed: {}, versions: { create: { version: 1, yaml: RULES_YAML } } },
+  });
+  return rs.id;
+}
+
+const CONNECTION_BODY = () => ({
+  name: `Matrix conn ${randomUUID().slice(0, 8)}`,
+  maxConcurrentQueries: 1,
+  connection: { label: 'Matrix', engine: 'POSTGRES', host: '127.0.0.1', port: 1, database: 'none', username: 'none', password: 'matrix-secret' },
+});
+const QUERY_SET_BODY = () => ({ name: `matrix qs ${randomUUID().slice(0, 8)}`, sourceFile: { fileName: 'm.sql', content: '-- @check: matrix_ping\nSELECT 1 AS n;\n' } });
+const makeConnection = async (projectId: string) =>
+  (await prisma.connection.create({ data: { projectId, name: `matrix c ${randomUUID().slice(0, 8)}`, label: 'Matrix', engine: 'POSTGRES', host: '127.0.0.1', port: 1, database: 'none', username: 'none' } })).id;
+const makeQuerySet = async (projectId: string) =>
+  (await prisma.querySet.create({ data: { projectId, name: `matrix q ${randomUUID().slice(0, 8)}`, sourceFileName: 'm.sql', sourceFile: '-- @check: matrix_ping\nSELECT 1 AS n;\n' } })).id;
+
+const MONITOR_BODY = (fxMonitor: string) =>
+  prisma.monitor.findUniqueOrThrow({ where: { id: fxMonitor } }).then((m) => ({
+    name: `Matrix copy ${randomUUID().slice(0, 6)}`,
+    sourceConnectionId: m.sourceConnectionId,
+    targetConnectionId: m.targetConnectionId,
+    querySetId: m.querySetId,
+    timezone: 'UTC',
+  }));
+
+const makeSuggestion = async (projectId: string) => {
+  const name = `matrix suggestion ${randomUUID().slice(0, 8)}`;
+  const s = await prisma.ruleSuggestion.create({
+    data: {
+      projectId,
+      checkName: 'row_count',
+      column: name,
+      pattern: 'eq:trim',
+      proposedTier: 'EXPECTED',
+      proposedYaml: `- name: "${name}"\n  when: { checks: [row_count] }\n  equal_after: [trim]\n  tier: expected\n`,
+      evidenceCount: 5,
+      runCount: 2,
+      exampleDecisionIds: [],
+      impactPreview: {},
+      targetRuleSetIds: [],
+    },
+  });
+  return s.id;
+};
+
+async function makeProject(buId: string, name: string): Promise<{ projectId: string; checkId: string; runId: string; checkResultId: string; defectId: string }> {
   const project = await prisma.project.create({ data: { buId, name: `${name}-${tag}-${randomUUID().slice(0, 6)}` } });
   createdProjects.push(project.id);
-  const check = await prisma.check.create({ data: { projectId: project.id, name: 'row_count', sourceSql: 'SELECT 1 AS n', targetSql: 'SELECT 1 AS n', sortOrder: 0 } });
+  const qs = await prisma.querySet.create({ data: { projectId: project.id, name: 'Default', sourceFileName: 'm.sql', sourceFile: '-- @check: row_count\nSELECT 1 AS n;\n' } });
+  const check = await prisma.check.create({ data: { projectId: project.id, querySetId: qs.id, name: 'row_count', sourceSql: 'SELECT 1 AS n', targetSql: 'SELECT 1 AS n', sortOrder: 0 } });
   const run = await prisma.run.create({
-    data: { projectId: project.id, trigger: 'MANUAL', status: 'FAILED', rawStatus: 'FAILED', snapshot: {}, startedAt: new Date(), finishedAt: new Date() },
+    data: { projectId: project.id, trigger: 'MANUAL', status: 'NEEDS_REVIEW', rawStatus: 'NEEDS_REVIEW', snapshot: {}, startedAt: new Date(), finishedAt: new Date() },
   });
-  const cr = await prisma.checkResult.create({ data: { runId: run.id, checkName: 'row_count', status: 'FAIL', rawStatus: 'FAIL' } });
-  return { projectId: project.id, checkId: check.id, runId: run.id, checkResultId: cr.id };
+  const cr = await prisma.checkResult.create({ data: { runId: run.id, checkName: 'row_count', status: 'REVIEW', rawStatus: 'REVIEW' } });
+  await prisma.checkMatchedKeys.create({ data: { checkResultId: cr.id, keyColumns: ['id'], keys: [['1'], ['2']] } });
+  const defect = await prisma.defect.create({ data: { checkResultId: cr.id, type: 'VALUE_MISMATCH', column: 'n', sourceValue: 'a ', targetValue: 'a', tier: 'REVIEW' } });
+  return { projectId: project.id, checkId: check.id, runId: run.id, checkResultId: cr.id, defectId: defect.id };
 }
 
 beforeAll(async () => {
@@ -299,6 +414,9 @@ beforeAll(async () => {
     fx.check = { ...fx.check, [t]: p.checkId } as Fixtures['check'];
     fx.run = { ...fx.run, [t]: p.runId } as Fixtures['run'];
     fx.checkResult = { ...fx.checkResult, [t]: p.checkResultId } as Fixtures['checkResult'];
+    fx.defect = { ...fx.defect, [t]: p.defectId } as Fixtures['defect'];
+    fx.monitor = { ...fx.monitor, [t]: await makeMonitor(p.projectId) } as Fixtures['monitor'];
+    fx.ruleSet = { ...fx.ruleSet, [t]: await makeRuleSet(p.projectId) } as Fixtures['ruleSet'];
   }
   const users: Partial<Record<Persona, string | null>> = { SYSADMIN: await systemAdminId(), ANON: null };
   const member = async (p: Persona, buId: string, role: 'OWNER' | 'ADMIN' | 'MAINTAINER' | 'READER', status: 'ACTIVE' | 'DISABLED' = 'ACTIVE') => {
@@ -359,9 +477,9 @@ describe('authorization matrix (P2 §4, §10)', () => {
         const want: Record<string, Expect> = {};
         const newRun = async () => {
           const run = await prisma.run.create({
-            data: { projectId: fx.project[t], trigger: 'MANUAL', status: 'FAILED', rawStatus: 'FAILED', snapshot: {}, startedAt: new Date(), finishedAt: new Date() },
+            data: { projectId: fx.project[t], trigger: 'MANUAL', status: 'NEEDS_REVIEW', rawStatus: 'NEEDS_REVIEW', snapshot: {}, startedAt: new Date(), finishedAt: new Date() },
           });
-          await prisma.checkResult.create({ data: { runId: run.id, checkName: 'row_count', status: 'FAIL', rawStatus: 'FAIL' } });
+          await prisma.checkResult.create({ data: { runId: run.id, checkName: 'row_count', status: 'REVIEW', rawStatus: 'REVIEW' } });
           return run.id;
         };
         for (const p of PERSONAS) {
@@ -390,6 +508,11 @@ describe('authorization matrix (P2 §4, §10)', () => {
               (await prisma.savedView.create({ data: { buId: fx.bu[t].id, name: `matrix fresh ${randomUUID()}`, definition: VIEW_DEF, createdById: fx.users.SYSADMIN! } })).id,
             comment: async () =>
               (await prisma.defectComment.create({ data: { checkResultId: fx.checkResult[t], authorId: fx.users[p] ?? fx.users.SYSADMIN!, body: 'mine' } })).id,
+            monitor: () => makeMonitor(fx.project[t]),
+            ruleSet: () => makeRuleSet(fx.project[t]),
+            connection: () => makeConnection(fx.project[t]),
+            querySet: () => makeQuerySet(fx.project[t]),
+            suggestion: () => makeSuggestion(fx.project[t]),
           };
           const r = await c.build(fx, t, h);
           const url = `http://dvt.test${r.url ?? `/api/${c.route}`}`;
@@ -411,19 +534,24 @@ describe('authorization matrix (P2 §4, §10)', () => {
     const owner = fx.users.OWNER;
     const { PATCH } = await import('@/app/api/projects/[id]/route');
     const res = await PATCH(
-      new Request('http://dvt.test/api', { method: 'PATCH', headers: as(owner, { 'Content-Type': 'application/json' }), body: JSON.stringify({ buId: fx.bu.A.id, enabled: false }) }),
+      new Request('http://dvt.test/api', { method: 'PATCH', headers: as(owner, { 'Content-Type': 'application/json' }), body: JSON.stringify({ buId: fx.bu.A.id, description: 'hijacked' }) }),
       { params: Promise.resolve({ id: fx.project.B }) },
     );
     expect(res.status).toBe(404);
-    // A check of project B addressed through project A: no write to B's check.
-    const { PATCH: patchCheck } = await import('@/app/api/projects/[id]/checks/[checkId]/route');
-    const before = await prisma.check.findUniqueOrThrow({ where: { id: fx.check.B } });
-    const r2 = await patchCheck(
-      new Request('http://dvt.test/api', { method: 'PATCH', headers: as(owner, { 'Content-Type': 'application/json' }), body: JSON.stringify({ disabled: !before.disabled }) }),
-      { params: Promise.resolve({ id: fx.project.A, checkId: fx.check.B }) },
+    expect((await prisma.project.findUniqueOrThrow({ where: { id: fx.project.B } })).description).not.toBe('hijacked');
+    // A monitor in project A that names project B's connections and query set: rejected, nothing created.
+    const foreign = await prisma.monitor.findUniqueOrThrow({ where: { id: fx.monitor.B } });
+    const { POST: createMonitor } = await import('@/app/api/projects/[id]/monitors/route');
+    const r2 = await createMonitor(
+      new Request('http://dvt.test/api', {
+        method: 'POST',
+        headers: as(owner, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ name: `IDOR ${tag}`, sourceConnectionId: foreign.sourceConnectionId, targetConnectionId: foreign.targetConnectionId, querySetId: foreign.querySetId, timezone: 'UTC' }),
+      }),
+      { params: Promise.resolve({ id: fx.project.A }) },
     );
-    expect(r2.status).toBe(404);
-    expect((await prisma.check.findUniqueOrThrow({ where: { id: fx.check.B } })).disabled).toBe(before.disabled);
+    expect(r2.status).toBe(400);
+    expect(await prisma.monitor.count({ where: { name: `IDOR ${tag}` } })).toBe(0);
     // A check result of run B addressed through run A.
     const { GET: defects } = await import('@/app/api/runs/[runId]/checks/[checkResultId]/defects/route');
     const r3 = await defects(new Request('http://dvt.test/api', { headers: as(owner) }), { params: Promise.resolve({ runId: fx.run.A, checkResultId: fx.checkResult.B }) });
@@ -431,7 +559,7 @@ describe('authorization matrix (P2 §4, §10)', () => {
     // Testing a saved connection of project B.
     const { POST: test } = await import('@/app/api/connections/test/route');
     const r4 = await test(
-      new Request('http://dvt.test/api', { method: 'POST', headers: as(owner, { 'Content-Type': 'application/json' }), body: JSON.stringify({ projectId: fx.project.B, role: 'SOURCE', buId: fx.bu.A.id, connection: unreachable }) }),
+      new Request('http://dvt.test/api', { method: 'POST', headers: as(owner, { 'Content-Type': 'application/json' }), body: JSON.stringify({ connectionId: foreign.sourceConnectionId, buId: fx.bu.A.id, connection: unreachable }) }),
     );
     expect(r4.status).toBe(404);
   });

@@ -26,7 +26,6 @@ export const MONITOR_AUDIT_ACTIONS = [
   'suggestion.accepted',
   'suggestion.dismissed',
   'suggestion.snoozed',
-  'project.migratedToMonitors', // scripts/migrate-to-monitors.ts, actor `system`, one per project
 ] as const;
 
 export type MonitorAuditAction = (typeof MONITOR_AUDIT_ACTIONS)[number];

@@ -24,8 +24,8 @@ export const BARE_TRANSFORMS = [
 export const STRING_ARG_TRANSFORMS = ['strip_leading', 'strip_trailing', 'remove_chars'] as const;
 /** Transforms written `{ name: n }` with n a whole number of decimal places. */
 export const PLACES_TRANSFORMS = ['round', 'truncate'] as const;
-/** Listed in §6.5 but not implemented yet: a validation error for now. */
-export const UNSUPPORTED_TRANSFORMS = ['time_shift_hours'] as const;
+/** `{ time_shift_hours: n }` (§6.5): compares two values, so it is the last step of a chain. */
+export const MAX_SHIFT_HOURS = 14;
 
 export const MAX_PATTERN_LENGTH = 200;
 
@@ -115,7 +115,7 @@ export function applyTransform(value: string | null, t: Transform): string | nul
       // Function replacer: `with` is literal text ($1 etc. are not expanded).
       return value.replace(replaceRegex(t.pattern), () => t.with);
     case 'time_shift_hours':
-      // Rejected by the parser (not supported yet); a no-op if a hand-built RuleSet carries one.
+      // Compares two values (see equalAfter): on one value it changes nothing.
       return value;
   }
 }
@@ -126,7 +126,21 @@ export function applyTransforms(value: string | null, chain: readonly Transform[
   return v;
 }
 
-/** `equal_after`: both values are equal after the chain. One side null and the other not is never equal. */
+/**
+ * `equal_after`: both values are equal after the chain. One side null and the other not is never equal.
+ * A final `{ time_shift_hours: n }` instead holds when, after the earlier steps, both values are timestamps
+ * and the target is exactly n hours after the source (offsets honoured; values without one read as UTC).
+ */
 export function equalAfter(source: string | null, target: string | null, chain: readonly Transform[]): boolean {
+  const last = chain.at(-1);
+  if (last?.op === 'time_shift_hours') {
+    const before = chain.slice(0, -1);
+    const s = applyTransforms(source, before);
+    const t = applyTransforms(target, before);
+    if (s === null || t === null) return false;
+    const a = parseTimestamp(s.trim());
+    const b = parseTimestamp(t.trim());
+    return a !== null && b !== null && Date.parse(b) - Date.parse(a) === last.arg * 3_600_000;
+  }
   return applyTransforms(source, chain) === applyTransforms(target, chain);
 }

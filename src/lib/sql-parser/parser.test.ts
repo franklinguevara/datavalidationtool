@@ -148,6 +148,17 @@ GROUP BY 1;
   it('rejects an empty @key list', () => {
     expect(one('-- @key:\nSELECT 1').errors[0].message).toMatch(/@key/);
   });
+
+  it('@window_tz names the zone this side binds its window in (MR §2.4)', () => {
+    const r = one('-- @window_tz: UTC\nSELECT 1 FROM t WHERE d >= {{window_start}}');
+    expect(r.errors).toEqual([]);
+    expect(r.checks[0]).toMatchObject({ windowTz: 'UTC' });
+    expect(one('-- @window_tz: America/Chicago\nSELECT 1 FROM t WHERE d < {{window_end}}').checks[0].windowTz).toBe('America/Chicago');
+    expect(one('SELECT 1').checks[0].windowTz).toBeNull();
+    expect(one('-- @window_tz: Mars/Olympus\nSELECT 1').errors[0].message).toMatch(/@window_tz must be an IANA time zone/);
+    expect(one('-- @window_tz:\nSELECT 1').errors[0].message).toMatch(/@window_tz must be an IANA time zone/);
+    expect(one('-- @window_tz: UTC\nSELECT 1').warnings.map((w) => w.message)).toContain('@window_tz has no effect: the check uses neither {{window_start}} nor {{window_end}}');
+  });
 });
 
 describe('parseChecksFile — errors', () => {

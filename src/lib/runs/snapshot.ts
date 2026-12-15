@@ -31,6 +31,9 @@ export interface SnapshotCheck {
   /** SHA-256 of each side's SQL as run (D-100); computed from the SQL for older runs. */
   sourceSqlSha256?: string;
   targetSqlSha256?: string;
+  /** `-- @window_tz` of each side (MR §2.4): window values are bound in this zone instead of the monitor's. */
+  sourceWindowTz?: string | null;
+  targetWindowTz?: string | null;
 }
 
 export interface RunSnapshot {
@@ -45,48 +48,64 @@ export interface RunSnapshot {
    * absent in runs from before windows.
    */
   window?: { start: string; end: string } | null;
+  /** Monitor runs (MR §2.2): the monitor's settings when the run started. Absent before monitors. */
+  monitor?: SnapshotMonitor;
+  /** Monitor runs: the query set and rule set versions in use (MR §2.2). */
+  querySet?: { id: string; name: string; version: number; sourceFileSha256: string; targetFileSha256: string | null };
+  ruleSet?: { id: string; name: string; version: number } | null;
 }
 
-interface ProjectForSnapshot {
+export interface SnapshotMonitor {
+  id: string;
   name: string;
-  timezone: string;
-  connections: {
-    role: string;
-    label: string;
-    engine: string;
-    connectionType: string;
-    host: string | null;
-    port: number | null;
-    database: string;
-    username?: string | null;
-    sfAccount: string | null;
-    sfWarehouse: string | null;
-    sfRole: string | null;
-    sshHost: string | null;
-    sqlFileName?: string | null;
-    sqlFileContent?: string | null;
-    sqlUploadedAt?: Date | null;
-  }[];
-  checks: {
-    name: string;
-    description: string | null;
-    sourceSql: string;
-    targetSql: string;
-    keyColumns: string[];
-    ignoreColumns: string[];
-    tolerance: { toString(): string };
-    caseInsensitive: boolean;
-    trim: boolean;
-    disabled: boolean;
-    sortOrder: number;
-  }[];
+  trigger: 'MANUAL' | 'SCHEDULED' | 'CHAINED';
+  windowMode: string;
+  windowConfig: { rollingMinutes?: number; lagMinutes?: number } | null;
+  /** How the window was chosen: from the monitor's settings, a custom range (Run now), or the upstream run. */
+  windowSource: 'monitor' | 'custom' | 'upstream' | 'none';
+  /** The selected checks when this run was asked for a subset (Run now on a check). */
+  checksSubset: string[] | null;
+  freshness: { sourceSql: string | null; targetSql: string | null; retryEveryMinutes: number; maxWaitMinutes: number } | null;
+  upstreamRunId: string | null;
+  /** MR §7.3: the keys of identical rows are kept for this run. */
+  keepMatchedKeys?: boolean;
 }
 
-export function buildSnapshot(p: ProjectForSnapshot, limits: RunSnapshot['limits']): RunSnapshot {
-  const conn = (role: string): SnapshotConnection | null => {
-    const c = p.connections.find((x) => x.role === role);
-    if (!c) return null;
-    return {
+/** What a snapshot needs from a connection, plus the checks file it ran (the query set's file on that side). */
+interface ConnectionForSnapshot {
+  label: string;
+  engine: string;
+  connectionType: string;
+  host: string | null;
+  port: number | null;
+  database: string;
+  username?: string | null;
+  sfAccount: string | null;
+  sfWarehouse: string | null;
+  sfRole: string | null;
+  sshHost: string | null;
+  sqlFileName?: string | null;
+  sqlFileContent?: string | null;
+  sqlUploadedAt?: Date | null;
+}
+
+interface CheckForSnapshot {
+  name: string;
+  description: string | null;
+  sourceSql: string;
+  targetSql: string;
+  keyColumns: string[];
+  ignoreColumns: string[];
+  tolerance: { toString(): string };
+  caseInsensitive: boolean;
+  trim: boolean;
+  sourceWindowTz?: string | null;
+  targetWindowTz?: string | null;
+}
+
+/** A connection as recorded in a snapshot: never secrets. */
+export function snapshotConnection(c: ConnectionForSnapshot): SnapshotConnection {
+  return {
       label: c.label,
       engine: c.engine,
       connectionType: c.connectionType,
@@ -101,28 +120,23 @@ export function buildSnapshot(p: ProjectForSnapshot, limits: RunSnapshot['limits
       checksFile: c.sqlFileContent
         ? { name: c.sqlFileName ?? null, sha256: sha256(c.sqlFileContent), uploadedAt: c.sqlUploadedAt?.toISOString() ?? null }
         : null,
-    };
   };
+}
+
+export function snapshotCheck(c: CheckForSnapshot): SnapshotCheck {
   return {
-    project: { name: p.name, timezone: p.timezone },
-    source: conn('SOURCE'),
-    target: conn('TARGET'),
-    checks: [...p.checks]
-      .filter((c) => !c.disabled)
-      .sort((a, b) => a.sortOrder - b.sortOrder)
-      .map((c) => ({
-        name: c.name,
-        description: c.description,
-        sourceSql: c.sourceSql,
-        targetSql: c.targetSql,
-        keyColumns: c.keyColumns,
-        ignoreColumns: c.ignoreColumns,
-        tolerance: c.tolerance.toString(),
-        caseInsensitive: c.caseInsensitive,
-        trim: c.trim,
-        sourceSqlSha256: sha256(c.sourceSql),
-        targetSqlSha256: sha256(c.targetSql),
-      })),
-    limits,
+    name: c.name,
+    description: c.description,
+    sourceSql: c.sourceSql,
+    targetSql: c.targetSql,
+    keyColumns: c.keyColumns,
+    ignoreColumns: c.ignoreColumns,
+    tolerance: c.tolerance.toString(),
+    caseInsensitive: c.caseInsensitive,
+    trim: c.trim,
+    sourceSqlSha256: sha256(c.sourceSql),
+    targetSqlSha256: sha256(c.targetSql),
+    ...(c.sourceWindowTz ? { sourceWindowTz: c.sourceWindowTz } : {}),
+    ...(c.targetWindowTz ? { targetWindowTz: c.targetWindowTz } : {}),
   };
 }

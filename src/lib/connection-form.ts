@@ -6,7 +6,6 @@ import type { ConnectionDto } from '@/lib/projects/dto';
 import { connectionInputSchema } from '@/lib/validation/connection';
 
 export type Engine = ConnectionDto['engine'];
-export type Role = 'SOURCE' | 'TARGET';
 
 export interface ConnectionFormState {
   label: string;
@@ -66,9 +65,9 @@ export const ENGINE_DEFAULT_PORTS: Record<Engine, number | null> = {
   ORACLE: 1521,
 };
 
-export function emptyConnectionState(role: Role): ConnectionFormState {
+export function emptyConnectionState(): ConnectionFormState {
   return {
-    label: role === 'SOURCE' ? 'Source database' : 'Target database',
+    label: '',
     engine: 'POSTGRES',
     connectionType: 'DIRECT',
     host: '',
@@ -100,7 +99,7 @@ export function emptyConnectionState(role: Role): ConnectionFormState {
 
 export function stateFromDto(c: ConnectionDto): ConnectionFormState {
   return {
-    ...emptyConnectionState(c.role),
+    ...emptyConnectionState(),
     label: c.label,
     engine: c.engine,
     connectionType: c.connectionType,

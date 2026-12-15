@@ -3,7 +3,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { POST as restoreRoute } from '@/app/api/admin/runs/[runId]/restore/route';
 import { GET as listCommentsRoute, POST as commentRoute } from '@/app/api/check-results/[id]/comments/route';
 import { DELETE as deleteCommentRoute, PATCH as editCommentRoute } from '@/app/api/comments/[id]/route';
-import { POST as createProjectRoute } from '@/app/api/projects/route';
 import { GET as rulesRoute } from '@/app/api/projects/[id]/acceptance-rules/route';
 import { DELETE as deleteRuleRoute, PATCH as patchRuleRoute } from '@/app/api/projects/[id]/acceptance-rules/[ruleId]/route';
 import { POST as bulkDeleteRoute } from '@/app/api/runs/bulk-delete/route';
@@ -17,10 +16,11 @@ import { prisma } from '@/lib/db';
 import { stopBoss } from '@/lib/jobs/boss';
 import { purgeDeletedRuns } from '@/lib/jobs/maintenance';
 import { syncProjectSchedules } from '@/lib/jobs/schedules';
-import { createRun } from '@/lib/runs/create-run';
+import { createMonitorRun } from '@/lib/runs/create-monitor-run';
 import { executeRun } from '@/lib/runs/execute-run';
 import { FIXTURES, readFixture } from './helpers';
 import { as, createUser, systemAdminId } from './personas';
+import { buildWorkspace } from './workspace-builder';
 
 /** P2.7 checkpoint: accept/un-accept, rules on new runs, comments, sign-off, delete/restore/purge, exports v2. */
 const tag = randomUUID().slice(0, 8);
@@ -34,6 +34,7 @@ let maintainer = '';
 let reader = '';
 let sysadmin = '';
 let projectId = '';
+let monitorId = '';
 let runId = '';
 
 const ctx = <T extends Record<string, string>>(params: T) => ({ params: Promise.resolve(params) });
@@ -41,7 +42,7 @@ const call = (userId: string, body?: unknown, method = body === undefined ? 'GET
   new Request('http://dvt.test/api', { method, headers: as(userId, body !== undefined ? { 'Content-Type': 'application/json' } : {}), body: body === undefined ? undefined : JSON.stringify(body) });
 
 async function freshRun(): Promise<string> {
-  const created = await createRun(projectId, 'MANUAL', 'reject');
+  const created = await createMonitorRun(monitorId, { trigger: 'MANUAL', onBusy: 'reject' });
   if (created.status !== 'RUNNING') throw new Error(`run not started: ${created.status}`);
   await executeRun(created.runId);
   return created.runId;
@@ -64,18 +65,16 @@ beforeAll(async () => {
       { buId, userId: reader, role: 'READER' },
     ],
   });
-  const res = await createProjectRoute(
-    call(maintainer, {
-      buId,
-      name: `reports-${tag}`,
-      timezone: 'UTC',
-      schedule: { type: 'MANUAL' },
-      source: { connection: { ...FIXTURES.sourcePg, label: 'Src' }, sqlFile: { fileName: 'source.sql', content: SOURCE_SQL } },
-      target: { connection: { ...FIXTURES.targetPg, label: 'Tgt' }, sqlFile: { fileName: 'target.sql', content: TARGET_SQL } },
-    }),
-  );
-  expect(res.status, await res.clone().text()).toBe(201);
-  projectId = (await res.json()).id;
+  const ws = await buildWorkspace(maintainer, {
+    buId,
+    name: `reports-${tag}`,
+    source: { connection: FIXTURES.sourcePg, label: 'Src' },
+    target: { connection: FIXTURES.targetPg, label: 'Tgt' },
+    sourceFile: { fileName: 'source.sql', content: SOURCE_SQL },
+    targetFile: { fileName: 'target.sql', content: TARGET_SQL },
+  });
+  projectId = ws.projectId;
+  monitorId = ws.monitorId!;
   await prisma.projectAccess.create({ data: { projectId, userId: reader } });
   runId = await freshRun();
 }, 120_000);
@@ -91,14 +90,14 @@ afterAll(async () => {
 });
 
 describe('defect acceptance (P2 §5.2)', () => {
-  it('accepting every defect of a check makes it ACCEPTED; the run stays FAILED while others are open', async () => {
+  it('accepting every defect of a check makes it EXPECTED; the run still needs review while others are open (D-122)', async () => {
     const cr = (await results(runId)).find((r) => r.checkName === 'customer_contacts')!;
     const res = await acceptRoute(call(maintainer, { checkResultId: cr.id, type: 'SCHEMA_MISMATCH', reason: 'Contact columns renamed on purpose' }), ctx({ runId }));
     expect(res.status, await res.clone().text()).toBe(200);
     expect(await res.json()).toEqual({ accepted: 2, rules: 0 });
     const after = await prisma.checkResult.findUniqueOrThrow({ where: { id: cr.id } });
-    expect(after).toMatchObject({ status: 'ACCEPTED', rawStatus: 'FAIL', defectsAccepted: 2 });
-    expect(await runRow(runId)).toMatchObject({ status: 'FAILED', rawStatus: 'FAILED' });
+    expect(after).toMatchObject({ status: 'EXPECTED', rawStatus: 'REVIEW', defectsAccepted: 2, tierCounts: { expected: 2, review: 0, extreme: 0, raw: { expected: 0, review: 2, extreme: 0 } } });
+    expect(await runRow(runId)).toMatchObject({ status: 'NEEDS_REVIEW', rawStatus: 'NEEDS_REVIEW' });
     const events = await prisma.auditEvent.findMany({ where: { action: 'defect.accepted', targetId: runId } });
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ actorUserId: maintainer, buId });
@@ -115,11 +114,11 @@ describe('defect acceptance (P2 §5.2)', () => {
     await prisma.run.update({ where: { id: other }, data: { deletedAt: new Date() } });
   });
 
-  it('un-accept reopens defects and restores the FAIL status', async () => {
+  it('un-accept reopens defects and restores the REVIEW status', async () => {
     const cr = (await results(runId)).find((r) => r.checkName === 'customer_contacts')!;
     const res = await unacceptRoute(call(maintainer, { checkResultId: cr.id, type: 'SCHEMA_MISMATCH' }), ctx({ runId }));
     expect(await res.json()).toEqual({ reopened: 2 });
-    expect(await prisma.checkResult.findUniqueOrThrow({ where: { id: cr.id } })).toMatchObject({ status: 'FAIL', defectsAccepted: 0 });
+    expect(await prisma.checkResult.findUniqueOrThrow({ where: { id: cr.id } })).toMatchObject({ status: 'REVIEW', defectsAccepted: 0 });
     expect(await prisma.auditEvent.count({ where: { action: 'defect.unaccepted', targetId: runId } })).toBe(1);
   });
 
@@ -130,16 +129,16 @@ describe('defect acceptance (P2 §5.2)', () => {
         expect(res.status, await res.clone().text()).toBe(200);
       }
     }
-    expect(await runRow(runId)).toMatchObject({ status: 'PASSED_WITH_EXCEPTIONS', rawStatus: 'FAILED' });
+    expect(await runRow(runId)).toMatchObject({ status: 'PASSED_WITH_EXCEPTIONS', rawStatus: 'NEEDS_REVIEW' });
     const report = await (await getRunRoute(call(reader), ctx({ runId }))).json();
-    expect(report).toMatchObject({ status: 'PASSED_WITH_EXCEPTIONS', rawStatus: 'FAILED' });
+    expect(report).toMatchObject({ status: 'PASSED_WITH_EXCEPTIONS', rawStatus: 'NEEDS_REVIEW' });
 
     const rules = (await (await rulesRoute(call(reader), ctx({ id: projectId }))).json()).rules as { id: string }[];
     expect(rules.length).toBeGreaterThanOrEqual(7);
     expect(await prisma.auditEvent.count({ where: { action: 'acceptanceRule.created', buId } })).toBe(rules.length);
 
     const next = await freshRun();
-    expect(await runRow(next)).toMatchObject({ status: 'PASSED_WITH_EXCEPTIONS', rawStatus: 'FAILED' });
+    expect(await runRow(next)).toMatchObject({ status: 'PASSED_WITH_EXCEPTIONS', rawStatus: 'NEEDS_REVIEW' });
     const d = await prisma.defect.findFirstOrThrow({ where: { checkResult: { runId: next } } });
     expect(d.status).toBe('ACCEPTED');
     expect(d.acceptedByRuleId).not.toBeNull();
@@ -148,7 +147,7 @@ describe('defect acceptance (P2 §5.2)', () => {
     const ruleId = d.acceptedByRuleId!;
     expect((await patchRuleRoute(call(maintainer, { enabled: false }, 'PATCH'), ctx({ id: projectId, ruleId }))).status).toBe(200);
     const third = await freshRun();
-    expect((await runRow(third)).status).toBe('FAILED');
+    expect((await runRow(third)).status).toBe('NEEDS_REVIEW');
     expect((await deleteRuleRoute(call(maintainer, undefined, 'DELETE'), ctx({ id: projectId, ruleId }))).status).toBe(204);
     // Defects the rule already accepted stay accepted.
     expect((await prisma.defect.findUniqueOrThrow({ where: { id: d.id } })).status).toBe('ACCEPTED');
@@ -210,8 +209,8 @@ describe('comments (P2 §5.2)', () => {
 });
 
 describe('sign-off (P2 §5.2)', () => {
-  it('a FAILED run needs confirmation; one active sign-off; revoke by signer or BU Owner/Admin', async () => {
-    const failed = await prisma.run.findFirstOrThrow({ where: { projectId, status: 'FAILED', deletedAt: null } });
+  it('a run with open differences needs confirmation; one active sign-off; revoke by signer or BU Owner/Admin', async () => {
+    const failed = await prisma.run.findFirstOrThrow({ where: { projectId, status: 'NEEDS_REVIEW', deletedAt: null } });
     expect((await signOffRoute(call(maintainer, { note: 'ok to go', confirmOpenDefects: false }), ctx({ runId: failed.id }))).status).toBe(400);
     expect((await signOffRoute(call(reader, { note: 'ok to go', confirmOpenDefects: true }), ctx({ runId: failed.id }))).status).toBe(403);
     expect((await signOffRoute(call(maintainer, { note: 'ok to go', confirmOpenDefects: true }), ctx({ runId: failed.id }))).status).toBe(201);

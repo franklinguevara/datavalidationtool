@@ -44,6 +44,27 @@ export interface CompareOptions {
   trim: boolean;
   /** DVT_MAX_DEFECTS_STORED_PER_CHECK: defects returned; all are still counted. */
   maxDefects: number;
+  /** Keyed checks: keep the keys of identical rows, at most this many (MR §7.3 `keepMatchedKeys`). 0/absent = off. */
+  matchedKeysLimit?: number;
+}
+
+/**
+ * Match statistics (MR §7.3). Keyed: a row is compared when its key is on both sides exactly once; it is
+ * identical when every shared value column is equal. Single-row: one row. Keyless: the larger side's row
+ * count, identical = rows found on both sides; no per-column counts (rows are not paired).
+ */
+export interface MatchStats {
+  rowsCompared: number;
+  rowsIdentical: number;
+  /**
+   * Rows with at least one difference, exact before the defect cap. Keyed: distinct keys on either side
+   * that are not identical (missing, duplicated or with a value difference). Keyless: surplus rows on
+   * both sides. Single-row: 1 when any value differs.
+   */
+  rowsDifferent: number;
+  /** Shared, non-key, non-ignored columns in source order. */
+  columns: { column: string; compared: number; identical: number }[];
+  matchedKeys?: { keys: Record<string, string | null>[]; truncated: boolean };
 }
 
 export type CompareMode = 'keyed' | 'keyless' | 'single-row';
@@ -61,6 +82,7 @@ export type CompareOutcome =
       /** First `maxDefects` defects. */
       defects: Defect[];
       defectSummary: DefectSummary;
+      stats: MatchStats;
     }
   | {
       status: 'ERROR';

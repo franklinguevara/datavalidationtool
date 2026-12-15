@@ -19,7 +19,7 @@ test.beforeAll(async ({ request }) => {
   owner = await userIdByOid(PEOPLE.owner.oid);
   ledger = await createProject(request, owner, bu.id, 'Ledger');
   payroll = await createProject(request, owner, bu.id, 'Payroll', ['customers_row_count']);
-  expect((await runAndWait(request, owner, ledger)).status).toBe('FAILED');
+  expect((await runAndWait(request, owner, ledger)).status).toBe('NEEDS_REVIEW');
 });
 
 test('Owner adds a Maintainer and a Reader; the Reader sees only their project, can comment and export, cannot accept or run', async ({ browser, request }) => {
@@ -53,6 +53,7 @@ test('Owner adds a Maintainer and a Reader; the Reader sees only their project, 
 
   await rp.goto(`/bu/${bu.slug}/projects/${ledger}`);
   await expect(rp.getByRole('button', { name: 'Run now' })).toHaveCount(0);
+  await rp.getByRole('tab', { name: /^Runs/ }).click();
   await rp.getByRole('link', { name: /^View report from/ }).first().click();
   // No rule set: every difference is Review, so the classified verdict asks for review.
   await expect(rp.getByRole('heading', { level: 1, name: /differences? needs? review/ })).toBeVisible();
@@ -84,7 +85,7 @@ test('Maintainer accepts all defects with a rule: the run passes with exceptions
   const maintainer = await userIdByOid(PEOPLE.maintainer.oid);
   const revenue = await createProject(request, maintainer, bu.id, 'Revenue', ['revenue_total']);
   const first = await runAndWait(request, maintainer, revenue);
-  expect(first.status).toBe('FAILED');
+  expect(first.status).toBe('NEEDS_REVIEW');
 
   const ctx = await actAs(browser, maintainer);
   const page = await ctx.newPage();
@@ -98,9 +99,10 @@ test('Maintainer accepts all defects with a rule: the run passes with exceptions
   // The rules alone (no rule set) made every difference Review; the acceptance made them Expected.
   await expect(page.getByText('Originally: needs review').first()).toBeVisible();
 
+  expect((await call<{ rules: unknown[] }>(request, maintainer, 'GET', `/api/projects/${revenue}/acceptance-rules`)).rules.length).toBe(1);
+  // Run now from the monitors board (MR §12.2): the project's Default monitor.
   await page.goto(`/bu/${bu.slug}/projects/${revenue}`);
-  await expect(page.getByRole('tab', { name: /Accepted differences\s*1/ })).toBeVisible();
-  await page.getByRole('button', { name: 'Run now' }).click();
+  await page.getByRole('button', { name: 'Run now: Default' }).click();
   await expect.poll(async () => (await call<{ runs: { id: string }[] }>(request, maintainer, 'GET', `/api/projects/${revenue}/runs`)).runs.length).toBe(2);
   const second = await waitForRun(request, maintainer, revenue);
   expect(second.id).not.toBe(first.id);

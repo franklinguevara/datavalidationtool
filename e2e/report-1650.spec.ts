@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { actAs, call, PEOPLE, runAndWait, sql, systemAdmin, userIdByOid } from './support';
+import { actAs, buildWorkspace, call, PEOPLE, runAndWait, sql, systemAdmin, userIdByOid } from './support';
 
 /**
  * The run report for the cross-engine test in docs/Test_reports/DVT-test-feedback_1650.md:
@@ -33,20 +33,17 @@ test.beforeAll(async ({ request }) => {
   const sys = await systemAdmin();
   const bu = await call<{ id: string; slug: string }>(request, sys, 'POST', '/api/bus', { name: `Report 1650 ${Date.now()}`, owner: { entraOid: PEOPLE.owner.oid } });
   owner = await userIdByOid(PEOPLE.owner.oid);
-  const project = await call<{ id: string }>(request, owner, 'POST', '/api/projects', {
+  projectId = await buildWorkspace(request, owner, {
     buId: bu.id,
     name: 'clients-test',
-    timezone: 'UTC',
-    schedule: { type: 'MANUAL' },
     source: { connection: conn('MYSQL', 'Legacy Mysql', 3307, 'dvt_xe_source', 'tgt-Mysql-pw-4b8e', 'REQUIRE'), sqlFile: checks('legacy_mysql_checks.sql') },
     target: { connection: conn('POSTGRES', 'target postgresql', 5435, 'dvt_xe_defects', 'tgt-Reader-pw-91c2', 'DISABLE'), sqlFile: checks('target_postgres_checks.sql') },
   });
-  projectId = project.id;
-  projectUrl = `/bu/${bu.slug}/projects/${project.id}`;
-  const run = await runAndWait(request, owner, project.id);
-  expect(run.status).toBe('FAILED');
+  projectUrl = `/bu/${bu.slug}/projects/${projectId}`;
+  const run = await runAndWait(request, owner, projectId);
+  expect(run.status).toBe('NEEDS_REVIEW'); // no rule set: every difference is Review (D-122)
   const [full] = await sql<{ id: string }>(`SELECT id FROM "CheckResult" WHERE "runId" = $1 AND "checkName" = 'customers_full_compare'`, [run.id]);
-  report = `/bu/${bu.slug}/projects/${project.id}/runs/${run.id}?check=${full.id}`;
+  report = `/bu/${bu.slug}/projects/${projectId}/runs/${run.id}?check=${full.id}`;
 });
 
 async function open(browser: import('@playwright/test').Browser, url: string): Promise<Page> {
@@ -222,27 +219,22 @@ test('a run recorded before the evidence trail and column order still opens (D-0
   await expect(page.getByRole('region', { name: 'Appendix: checks as run' })).toBeVisible();
   await expect(page.getByText(/something went wrong/i)).toHaveCount(0);
 
-  // A run recorded before deviation rules (no tier status) keeps the Phase 1 verdict and counts.
-  await sql(`UPDATE "Run" SET "tierStatus" = NULL WHERE id = $1`, [run.id]);
-  await page.goto(`${projectUrl}/runs/${run.id}?check=${full.id}`, { waitUntil: 'networkidle' });
-  await expect(page.getByRole('heading', { level: 1, name: '2 of 2 checks found differences' })).toBeVisible();
-  await expect(page.getByText('14 defects, 0 accepted')).toBeVisible();
-  await expect(page.getByText('Not classified').first()).toBeVisible();
-  await expect(page.getByRole('group', { name: 'Tier' })).toHaveCount(0);
+  // Runs recorded before deviation rules were classified by the D-122 migration (every difference Review),
+  // so there is no unclassified run left to show.
   expect(errors).toEqual([]);
 });
 
 // Last: it renames the target connection the earlier tests read.
 test('a connection is renamed without re-entering its password (test report 1650: F12)', async ({ browser, request }) => {
-  const page = await open(browser, projectUrl);
-  await page.getByRole('button', { name: 'Edit target database target postgresql' }).click();
+  const page = await open(browser, `${projectUrl}?tab=connections`);
+  await page.getByRole('button', { name: 'Edit target postgresql' }).click();
   const sheet = page.getByRole('dialog');
   await sheet.getByRole('textbox', { name: /^Label/ }).fill('Target PostgreSQL');
-  await sheet.getByRole('button', { name: 'Save changes' }).click();
+  await sheet.getByRole('button', { name: 'Save connection' }).click();
   await expect(sheet).toBeHidden();
   // The saved password was kept: the next run connects and finds the same differences.
   const run = await runAndWait(request, owner, projectId);
-  expect(run.status).toBe('FAILED');
+  expect(run.status).toBe('NEEDS_REVIEW'); // no rule set: every difference is Review (D-122)
   await page.goto(`${projectUrl}/runs/${run.id}`, { waitUntil: 'networkidle' });
   await expect(page.getByText('Target PostgreSQL', { exact: true })).toBeVisible();
   await expect(page.getByText('14 to review across 2 checks.')).toBeVisible();

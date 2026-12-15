@@ -4,11 +4,13 @@ import { can, type Actor } from '@/lib/authz/can';
 import { prisma } from '@/lib/db';
 import { env } from '@/lib/env';
 import { ServiceError } from '@/lib/projects/errors';
-import { canonicalJson, effectiveCheckStatus, effectiveRunStatus } from '@/lib/runs/effective-status';
+import { canonicalJson } from '@/lib/runs/effective-status';
+import { checkStatusFromTiers, OPEN_DIFFERENCE_RUN_STATUSES, runStatusFromChecks, type TierCheckStatus } from '@/lib/runs/status';
 import { currentTierCounts, readTierCounts } from '@/lib/runs/tier-counts';
-import { runTierStatus } from '@/lib/rules/tiers';
 import { COMMENT_EDIT_MINUTES } from '@/lib/validation/reports';
+import { effectiveTier, type RuleTier } from '@/lib/rules/tiers';
 import { audit, type AuditCtx } from './audit';
+import { applyDecisions } from './decisions';
 import type { CheckResultScope, CommentScope, RunScope } from './scope';
 
 /** P2 §5.2–5.3: annotate (accept, comment, sign off) and delete run reports. Every change is audited in its transaction. */
@@ -18,6 +20,7 @@ type Selection = { defectIds: string[] } | { checkResultId: string; type: string
 
 const actorId = (by: AuditCtx) => ('label' in by.actor ? (by.actor.userId ?? null) : (by.actor.user?.id ?? null));
 const MAX_RULES_PER_ACCEPT = 100;
+const tierOrNull = (t: string | null): RuleTier | null => (t === null || t === 'MATCH' ? null : (t as RuleTier));
 
 async function assertFinished(tx: Tx, runId: string) {
   const run = await tx.run.findUniqueOrThrow({ where: { id: runId }, select: { status: true, finishedAt: true } });
@@ -25,35 +28,45 @@ async function assertFinished(tx: Tx, runId: string) {
 }
 
 /**
- * Effective statuses after acceptance changed (P2 §5.2): each touched check, then the run. For a
- * classified run (SPEC_MONITORS_AND_RULES §5) the check's current tier counts and the run's tier
- * status follow too: an accepted defect counts as Expected.
+ * Statuses after tiers changed (Phase 2 acceptance now, analyst decisions in MR6): each touched check's
+ * current tier counts (an accepted defect counts as Expected; D-105) and status, then the run's status
+ * (A3, D-122). Raw statuses never change. A run that failed as a whole (a status reason) stays ERROR.
  */
 export async function recomputeEffective(tx: Tx, runId: string, checkResultIds: readonly string[]): Promise<void> {
   for (const id of new Set(checkResultIds)) {
-    const cr = await tx.checkResult.findUniqueOrThrow({ where: { id }, select: { rawStatus: true, defectCount: true, defectsStored: true, tierCounts: true } });
+    const cr = await tx.checkResult.findUniqueOrThrow({ where: { id }, select: { rawStatus: true, tierCounts: true } });
     const defectsAccepted = await tx.defect.count({ where: { checkResultId: id, status: 'ACCEPTED' } });
     const stored = readTierCounts(cr.tierCounts);
-    let tierCounts: Prisma.InputJsonValue | undefined;
-    if (stored) {
-      const groups = await tx.defect.groupBy({ by: ['tier', 'status'], where: { checkResultId: id }, _count: { _all: true } });
-      tierCounts = currentTierCounts(stored.raw, groups.map((g) => ({ tier: g.tier, status: g.status, n: g._count._all }))) as unknown as Prisma.InputJsonValue;
+    if (!stored || cr.rawStatus === 'ERROR') {
+      await tx.checkResult.update({ where: { id }, data: { defectsAccepted } });
+      continue;
     }
-    await tx.checkResult.update({ where: { id }, data: { defectsAccepted, status: effectiveCheckStatus({ ...cr, defectsAccepted }), ...(tierCounts ? { tierCounts } : {}) } });
+    const groups = await tx.defect.groupBy({ by: ['tier', 'rawTier', 'status'], where: { checkResultId: id }, _count: { _all: true } });
+    const tierCounts = currentTierCounts(stored.raw, groups.map((g) => ({ tier: g.tier, rawTier: g.rawTier, status: g.status, n: g._count._all })));
+    await tx.checkResult.update({
+      where: { id },
+      data: { defectsAccepted, status: checkStatusFromTiers(tierCounts), tierCounts: tierCounts as unknown as Prisma.InputJsonValue },
+    });
   }
-  const run = await tx.run.findUniqueOrThrow({
-    where: { id: runId },
-    select: { rawStatus: true, tierStatus: true, results: { select: { status: true, rawStatus: true, tierCounts: true } } },
-  });
-  const classified = run.results.filter((r) => r.rawStatus !== 'ERROR').map((r) => readTierCounts(r.tierCounts)).filter((c) => c !== null);
-  await tx.run.update({
-    where: { id: runId },
-    data: {
-      status: effectiveRunStatus(run.rawStatus, run.results.map((r) => r.status)),
-      ...(run.tierStatus !== null && classified.length ? { tierStatus: runTierStatus(classified) } : {}),
-    },
-  });
+  const run = await tx.run.findUniqueOrThrow({ where: { id: runId }, select: { status: true, statusReason: true, results: { select: { status: true } } } });
+  if (run.statusReason || run.status === 'ERROR') return;
+  await tx.run.update({ where: { id: runId }, data: { status: runStatusFromChecks(run.results.map((r) => r.status as TierCheckStatus)) } });
 }
+
+const DEFECT_SELECT = {
+  id: true,
+  status: true,
+  type: true,
+  key: true,
+  column: true,
+  sourceValue: true,
+  targetValue: true,
+  tier: true,
+  rawTier: true,
+  patterns: true,
+  checkResultId: true,
+  checkResult: { select: { checkName: true } },
+} as const;
 
 /** The selected defects, all within this run (never trust IDs from the client to belong to it). */
 async function selectDefects(tx: Tx, runId: string, sel: Selection) {
@@ -61,7 +74,7 @@ async function selectDefects(tx: Tx, runId: string, sel: Selection) {
     const ids = [...new Set(sel.defectIds)];
     const defects = await tx.defect.findMany({
       where: { id: { in: ids }, checkResult: { runId } },
-      select: { id: true, status: true, type: true, key: true, column: true, checkResultId: true, checkResult: { select: { checkName: true } } },
+      select: DEFECT_SELECT,
     });
     if (defects.length !== ids.length) throw new ServiceError(404, 'NOT_FOUND', 'Some defects are not part of this run');
     return { defects, byType: null };
@@ -70,7 +83,7 @@ async function selectDefects(tx: Tx, runId: string, sel: Selection) {
   if (!cr) throw new ServiceError(404, 'NOT_FOUND', 'Check result not found');
   const defects = await tx.defect.findMany({
     where: { checkResultId: cr.id, type: sel.type },
-    select: { id: true, status: true, type: true, key: true, column: true, checkResultId: true, checkResult: { select: { checkName: true } } },
+    select: DEFECT_SELECT,
   });
   return { defects, byType: { checkName: cr.checkName, type: sel.type } };
 }
@@ -85,12 +98,16 @@ export async function acceptDefects(
     await assertFinished(tx, scope.runId);
     const { defects, byType } = await selectDefects(tx, scope.runId, sel);
     const open = defects.filter((d) => d.status === 'OPEN');
-    const now = new Date();
     const userId = actorId(by);
-    if (open.length) {
+    // MR §8 / §0.3: accepting is deciding Expected, so it records analyst decisions (D-132). A difference the
+    // rules already made Expected changes no tier: it is only marked accepted.
+    const monitorId = (await tx.run.findUniqueOrThrow({ where: { id: scope.runId }, select: { monitorId: true } })).monitorId;
+    const decided = await applyDecisions(tx, { runId: scope.runId, projectId: scope.projectId, monitorId }, open, 'EXPECTED', input.reason, by);
+    const stillOpen = open.filter((d) => effectiveTier({ tier: tierOrNull(d.tier), status: d.status }) === 'EXPECTED').map((d) => d.id);
+    if (stillOpen.length) {
       await tx.defect.updateMany({
-        where: { id: { in: open.map((d) => d.id) } },
-        data: { status: 'ACCEPTED', acceptedById: userId, acceptedAt: now, acceptanceReason: input.reason, acceptedByRuleId: null },
+        where: { id: { in: stillOpen } },
+        data: { status: 'ACCEPTED', acceptedById: userId, acceptedAt: new Date(), acceptanceReason: input.reason, acceptedByRuleId: null },
       });
     }
     // "Also accept in future runs" (A5): one rule for "all of this type", or one per distinct defect.
@@ -131,7 +148,7 @@ export async function acceptDefects(
       action: 'defect.accepted',
       buId: scope.buId,
       target: { type: 'run', id: scope.runId, label: scope.projectName },
-      details: { count: open.length, selection: byType ? { check: byType.checkName, type: byType.type } : { defects: open.length }, reason: input.reason, rulesCreated: rules },
+      details: { count: open.length, selection: byType ? { check: byType.checkName, type: byType.type } : { defects: open.length }, reason: input.reason, rulesCreated: rules, decisions: decided.changed, from: decided.from },
     });
     return { accepted: open.length, rules };
   });
@@ -142,10 +159,25 @@ export async function unacceptDefects(scope: RunScope, sel: Selection, by: Audit
     await assertFinished(tx, scope.runId);
     const { defects, byType } = await selectDefects(tx, scope.runId, sel);
     const accepted = defects.filter((d) => d.status === 'ACCEPTED');
-    if (accepted.length) {
+    // Reopening withdraws the acceptance: the difference goes back to the rules' tier (D-132). Its decision
+    // stays in the history but is no longer in effect, so it stops counting towards suggestions.
+    const byRaw = new Map<string, string[]>();
+    for (const d of accepted) {
+      const raw = d.rawTier ?? d.tier ?? '';
+      (byRaw.get(raw) ?? byRaw.set(raw, []).get(raw)!).push(d.id);
+    }
+    for (const [raw, ids] of byRaw) {
       await tx.defect.updateMany({
-        where: { id: { in: accepted.map((d) => d.id) } },
-        data: { status: 'OPEN', acceptedById: null, acceptedAt: null, acceptanceReason: null, acceptedByRuleId: null },
+        where: { id: { in: ids } },
+        data: {
+          status: 'OPEN',
+          acceptedById: null,
+          acceptedAt: null,
+          acceptanceReason: null,
+          acceptedByRuleId: null,
+          rawTier: null,
+          ...(raw ? { tier: raw as RuleTier } : {}),
+        },
       });
     }
     await recomputeEffective(tx, scope.runId, defects.map((d) => d.checkResultId));
@@ -311,7 +343,7 @@ export async function deleteComment(scope: CommentScope, by: AuditCtx) {
 
 // ── Sign-off ────────────────────────────────────────────────────────────────
 
-/** One active sign-off per run; a FAILED run needs "I confirm the open defects are understood" (P2 §5.2). */
+/** One active sign-off per run; a run with open differences (FAILED, NEEDS_REVIEW) needs "I confirm the open defects are understood" (P2 §5.2). */
 export async function signOffRun(scope: RunScope, note: string, confirmOpenDefects: boolean, by: AuditCtx) {
   const userId = actorId(by);
   if (!userId) throw new ServiceError(403, 'FORBIDDEN', 'Only people can sign off');
@@ -319,7 +351,7 @@ export async function signOffRun(scope: RunScope, note: string, confirmOpenDefec
     const run = await tx.run.findUniqueOrThrow({ where: { id: scope.runId }, select: { status: true, signOff: true } });
     if (run.status === 'RUNNING') throw new ServiceError(409, 'RUN_IN_PROGRESS', 'Wait for the run to finish');
     if (run.signOff && !run.signOff.revokedAt) throw new ServiceError(409, 'ALREADY_SIGNED_OFF', 'This run is already signed off');
-    if (run.status === 'FAILED' && !confirmOpenDefects) throw new ServiceError(400, 'CONFIRM_REQUIRED', 'Confirm that the open defects are understood');
+    if (OPEN_DIFFERENCE_RUN_STATUSES.includes(run.status) && !confirmOpenDefects) throw new ServiceError(400, 'CONFIRM_REQUIRED', 'Confirm that the open defects are understood');
     const data = { signedById: userId, note, signedAt: new Date(), revokedAt: null, revokedById: null };
     await tx.runSignOff.upsert({ where: { runId: scope.runId }, update: data, create: { runId: scope.runId, ...data } });
     await audit(tx, { ...by, action: 'run.signedOff', buId: scope.buId, target: { type: 'run', id: scope.runId, label: scope.projectName }, details: { status: run.status, note } });
@@ -386,4 +418,16 @@ export async function listDeletedRuns() {
     deletedBy: r.deletedByUserId ? (names.get(r.deletedByUserId) ?? 'Deleted user') : null,
     project: r.project,
   }));
+}
+
+/**
+ * Monitor facts for the run report header (SPEC_MONITORS_AND_RULES §12.5): which monitor ran it, how many
+ * freshness attempts it took, and the rule set version and classification pass. Null for unknown runs.
+ */
+export async function runMonitorFacts(runId: string) {
+  const r = await prisma.run.findUnique({
+    where: { id: runId },
+    select: { freshnessAttempts: true, freshnessReadyAt: true, ruleSetVersion: true, classificationVersion: true, monitor: { select: { id: true, name: true } } },
+  });
+  return r ? { monitor: r.monitor, freshnessAttempts: r.freshnessAttempts, freshnessReadyAt: r.freshnessReadyAt, ruleSetVersion: r.ruleSetVersion, classificationVersion: r.classificationVersion } : null;
 }

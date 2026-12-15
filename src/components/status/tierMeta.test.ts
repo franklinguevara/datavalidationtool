@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { runDisplayStatus, statusMeta } from './statusMeta';
+import { statusMeta } from './statusMeta';
 import { byTier, readTierCounts, tierCountList, tierMeta } from './tierMeta';
 
 describe('tier display meta', () => {
@@ -26,10 +26,10 @@ describe('tier display meta', () => {
     expect(readTierCounts({ expected: 1, review: 2, extreme: 0, raw: { expected: 0, review: 3, extreme: 0 } })).toEqual({ expected: 1, review: 2, extreme: 0, raw: { expected: 0, review: 3, extreme: 0 } });
   });
 
-  it('runs show their tier status once classified', () => {
-    expect(runDisplayStatus({ status: 'FAILED', tierStatus: 'NEEDS_REVIEW' })).toBe('NEEDS_REVIEW');
-    expect(runDisplayStatus({ status: 'FAILED', tierStatus: null })).toBe('FAILED');
-    expect(runDisplayStatus({ status: 'ERROR', tierStatus: 'PASSED' })).toBe('ERROR');
+  it('labels the tier statuses of runs and checks (D-122)', () => {
     expect(statusMeta('NEEDS_REVIEW')).toMatchObject({ label: 'Needs review', tone: 'review' });
+    expect(statusMeta('EXTREME')).toMatchObject({ label: 'Extreme', tone: 'fail' });
+    expect(statusMeta('REVIEW')).toMatchObject({ label: 'Needs review', tone: 'review' });
+    expect(statusMeta('EXPECTED')).toMatchObject({ label: 'Expected only', tone: 'expected' });
   });
 });

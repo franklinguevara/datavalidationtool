@@ -9,9 +9,15 @@ export const STALE_REASON = 'worker interrupted';
 /** Runs stuck in RUNNING longer than DVT_RUN_STALE_MINUTES → ERROR "worker interrupted" (SPEC §7.2). */
 export async function recoverStaleRuns(now = new Date()): Promise<number> {
   const cutoff = new Date(now.getTime() - env().DVT_RUN_STALE_MINUTES * 60_000);
-  const stale = await prisma.run.findMany({
+  const candidates = await prisma.run.findMany({
     where: { status: 'RUNNING', startedAt: { lt: cutoff } },
-    select: { id: true, startedAt: true, trigger: true, project: { select: { buId: true, name: true } } },
+    select: { id: true, startedAt: true, trigger: true, freshnessAttempts: true, snapshot: true, project: { select: { buId: true, name: true } } },
+  });
+  // A run waiting for its data (MR §2.5) may legitimately be RUNNING for its max wait, then run its checks.
+  const staleMs = env().DVT_RUN_STALE_MINUTES * 60_000;
+  const stale = candidates.filter((r) => {
+    const maxWait = (r.snapshot as { monitor?: { freshness?: { maxWaitMinutes?: number } | null } } | null)?.monitor?.freshness?.maxWaitMinutes;
+    return !maxWait || r.startedAt.getTime() + maxWait * 60_000 + staleMs < now.getTime();
   });
   for (const r of stale) {
     await prisma.$transaction(async (tx) => {

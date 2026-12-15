@@ -26,7 +26,15 @@ export function NullPill() {
  * Text with invisible characters drawn (test report 1650, F4): spaces at the ends of the value,
  * tabs, no-break and zero-width characters. Each mark has a hidden name for screen readers.
  */
-export function Visible({ text, atStart = true, atEnd = true }: { text: string; atStart?: boolean; atEnd?: boolean }) {
+export function Visible({
+  text,
+  atStart = true,
+  atEnd = true,
+}: {
+  text: string;
+  atStart?: boolean;
+  atEnd?: boolean;
+}) {
   return (
     <>
       {visibleSegments(text, atStart, atEnd).map((seg, i) =>
@@ -57,16 +65,30 @@ export function RawValue({ v }: { v: string | null }) {
  * One side of a VALUE_MISMATCH with the differing characters highlighted (§6.4). Numbers are not
  * character-diffed: the Difference column shows their delta instead.
  */
-export function DiffValue({ side, source, target }: { side: 'source' | 'target'; source: string | null; target: string | null }) {
+export function DiffValue({
+  side,
+  source,
+  target,
+}: {
+  side: 'source' | 'target';
+  source: string | null;
+  target: string | null;
+}) {
   const v = side === 'source' ? source : target;
-  if (v === null || v === '' || source === null || target === null || numericDelta(source, target)) return <RawValue v={v} />;
+  if (v === null || v === '' || source === null || target === null || numericDelta(source, target))
+    return <RawValue v={v} />;
   const d = charDiff(source, target);
   const mid = side === 'source' ? d.source : d.target;
   return (
     <span className="break-all whitespace-pre-wrap">
       <Visible text={d.prefix} atEnd={!mid && !d.suffix} />
       {mid ? (
-        <mark className={cn('rounded-[2px] px-px text-foreground', side === 'source' ? 'bg-diff-source' : 'bg-diff-target')}>
+        <mark
+          className={cn(
+            'rounded-[2px] px-px text-foreground',
+            side === 'source' ? 'bg-diff-source' : 'bg-diff-target',
+          )}
+        >
           <Visible text={mid} atStart={!d.prefix} atEnd={!d.suffix} />
         </mark>
       ) : null}
@@ -82,14 +104,24 @@ const absent = (text: string) => <span className="font-sans text-muted-foregroun
  * row counts for duplicates and row-count defects, the column name for schema defects, and an
  * absence marker where the side has no row or column. `row` renders the side that holds the row.
  */
-export function SideValue({ d, side, row }: { d: DefectLike; side: 'source' | 'target'; row?: React.ReactNode }) {
+export function SideValue({
+  d,
+  side,
+  row,
+}: {
+  d: DefectLike;
+  side: 'source' | 'target';
+  row?: React.ReactNode;
+}) {
   const cell = sideCell(d, side);
   const s = t.defects.sides;
   switch (cell.kind) {
     case 'value':
       return <DiffValue side={side} source={d.sourceValue} target={d.targetValue} />;
     case 'count':
-      return <span className="tabular-nums">{d.type === 'DUPLICATE_KEY' ? s.rows(cell.value) : cell.value}</span>;
+      return (
+        <span className="tabular-nums">{d.type === 'DUPLICATE_KEY' ? s.rows(cell.value) : cell.value}</span>
+      );
     case 'column':
       return <span>{cell.name}</span>;
     case 'row':
@@ -126,7 +158,8 @@ export function Difference({ d }: { d: DefectLike }) {
 export function KeyValue({ keyValue, fallback }: { keyValue: unknown; fallback?: React.ReactNode }) {
   const parts = keyParts(keyValue);
   if (!parts?.length) return <>{fallback ?? t.common.none}</>;
-  if (parts.length === 1) return parts[0].value === null ? <NullPill /> : <span className="break-all">{parts[0].value}</span>;
+  if (parts.length === 1)
+    return parts[0].value === null ? <NullPill /> : <span className="break-all">{parts[0].value}</span>;
   return (
     <span>
       {parts.map((p, i) => (

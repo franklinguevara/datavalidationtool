@@ -114,7 +114,7 @@ const AXE_PAGES: [keyof Demo | null, (x: Demo) => string][] = [
   [null, () => '/login/admin'],
   ['maintainer', (x) => `/bu/${x.bu.slug}/projects`],
   ['maintainer', (x) => `/bu/${x.bu.slug}/projects/${x.failing}`],
-  ['maintainer', (x) => `/bu/${x.bu.slug}/projects/${x.failing}?tab=checks`],
+  ['maintainer', (x) => `/bu/${x.bu.slug}/projects/${x.failing}?tab=query-sets`],
   ['maintainer', (x) => `/bu/${x.bu.slug}/projects/${x.running}`],
   ['maintainer', (x) => `/bu/${x.bu.slug}/projects/${x.failing}/runs/${x.failingRun}`],
   ['maintainer', (x) => `/bu/${x.bu.slug}/projects/${x.passing}/runs/${x.passingRun}`],
@@ -171,8 +171,8 @@ for (const theme of ['light', 'dark'] as const) {
     await m.waitForTimeout(600); // let the slide-in finish so axe sees final colours
     problems.push(...(await axeIssues(m, 'defect panel')));
     await m.keyboard.press('Escape');
-    await m.goto(proj(d.failing), { waitUntil: 'networkidle' });
-    await m.getByRole('button', { name: /^Edit source database/ }).click();
+    await m.goto(`${proj(d.failing)}?tab=connections`, { waitUntil: 'networkidle' });
+    await m.getByRole('button', { name: /^Edit Source/ }).click();
     await m.getByRole('dialog').waitFor({ timeout: 10_000 });
     await m.waitForTimeout(600);
     problems.push(...(await axeIssues(m, 'database sheet')));

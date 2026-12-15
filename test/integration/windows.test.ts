@@ -1,17 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { POST as createProjectRoute } from '@/app/api/projects/route';
 import { withConnector, type ConnectionConfig } from '@/lib/connectors';
 import { prisma } from '@/lib/db';
 import { stopBoss } from '@/lib/jobs/boss';
 import { syncProjectSchedules } from '@/lib/jobs/schedules';
 import { getRun } from '@/lib/repos/projects';
 import { NO_WINDOW_MESSAGE } from '@/lib/runs/check-runner';
-import { createRun } from '@/lib/runs/create-run';
+import { createMonitorRun } from '@/lib/runs/create-monitor-run';
 import { executeRun } from '@/lib/runs/execute-run';
 import { bindWindow, type Engine } from '@/lib/windows';
 import { FIXTURES, readFixture, reachable } from './helpers';
-import { as, createUser } from './personas';
+import { createUser } from './personas';
+import { buildWorkspace, type Workspace } from './workspace-builder';
 
 /**
  * Time windows (SPEC_MONITORS_AND_RULES §2.4, A6): `{{window_start}}`/`{{window_end}}` bound as real
@@ -100,7 +100,7 @@ describe('connectors bind the window as parameters', () => {
 describe('runs bind the previous interval of the schedule (fixtures/checks/window)', () => {
   let buId = '';
   let user = '';
-  const projects: Record<string, string> = {};
+  const projects: Record<string, Workspace> = {};
   const SOURCE = readFixture('fixtures/checks/window/source_window_checks.sql');
   const targets: [string, ConnectionConfig, string, boolean][] = [
     ['PG → PG', FIXTURES.targetPg, 'fixtures/checks/window/target_window_checks.sql', true],
@@ -108,26 +108,20 @@ describe('runs bind the previous interval of the schedule (fixtures/checks/windo
     ['PG → SQL Server', FIXTURES.targetMssql, 'fixtures/checks/window/target_window_checks.mssql.sql', mssqlUp],
   ];
 
-  const create = async (name: string, target: ConnectionConfig, targetFile: string, schedule: unknown) => {
-    const res = await createProjectRoute(
-      new Request('http://dvt.test/api', {
-        method: 'POST',
-        headers: as(user, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          buId,
-          name: `${name} ${tag}`,
-          timezone: 'UTC',
-          schedule,
-          source: { connection: { ...FIXTURES.sourcePg, label: 'Src' }, sqlFile: { fileName: 'source.sql', content: SOURCE } },
-          target: { connection: { ...target, label: 'Tgt' }, sqlFile: { fileName: 'target.sql', content: readFixture(targetFile) } },
-        }),
-      }),
-    );
-    expect(res.status, await res.clone().text()).toBe(201);
-    return (await res.json()).id as string;
-  };
-  const runAt = async (projectId: string, now: Date) => {
-    const created = await createRun(projectId, 'MANUAL', 'reject', undefined, { windowAt: now });
+  /** A workspace whose Default monitor has this schedule; a scheduled one windows the previous interval (MR §2.4). */
+  const create = (name: string, target: ConnectionConfig, targetFile: string, schedule: { type: string; time?: string }, timezone = 'UTC') =>
+    buildWorkspace(user, {
+      buId,
+      name: `${name} ${tag}`,
+      timezone,
+      source: { connection: FIXTURES.sourcePg, label: 'Src' },
+      target: { connection: target, label: 'Tgt' },
+      sourceFile: { fileName: 'source.sql', content: SOURCE },
+      targetFile: { fileName: 'target.sql', content: readFixture(targetFile) },
+      monitor: { schedule, window: schedule.type === 'MANUAL' ? { mode: 'NONE' } : { mode: 'PREVIOUS_INTERVAL' } },
+    });
+  const runAt = async (ws: Workspace, now: Date) => {
+    const created = await createMonitorRun(ws.monitorId!, { trigger: 'MANUAL', onBusy: 'reject', at: now });
     if (created.status !== 'RUNNING') throw new Error(`run not started: ${created.status}`);
     await executeRun(created.runId);
     return created.runId;
@@ -143,7 +137,7 @@ describe('runs bind the previous interval of the schedule (fixtures/checks/windo
   }, 120_000);
 
   afterAll(async () => {
-    const ids = Object.values(projects);
+    const ids = Object.values(projects).map((w) => w.projectId);
     await prisma.project.deleteMany({ where: { id: { in: ids } } });
     for (const id of ids) await syncProjectSchedules(id).catch(() => undefined);
     await prisma.auditEvent.deleteMany({ where: { buId } });
@@ -165,31 +159,30 @@ describe('runs bind the previous interval of the schedule (fixtures/checks/windo
     const mar = await runAt(projects[name], new Date('2026-03-29T00:45:00Z'));
     expect((await getRun(mar))?.window).toEqual({ start: '2026-03-28T00:00:00.000Z', end: '2026-03-29T00:00:00.000Z' });
     const r = await result(mar, 'orders_in_window');
-    expect(r).toMatchObject({ status: 'FAIL', defectCount: 2 });
+    expect(r).toMatchObject({ status: 'REVIEW', defectCount: 2 });
     const byColumn = Object.fromEntries(r.defects.map((d) => [d.column, [d.sourceValue, d.targetValue]]));
     expect(byColumn.orders).toEqual(['1', '0']);
     expect(Number(byColumn.revenue![0])).toBe(33.33);
     expect(Number(byColumn.revenue![1])).toBe(0);
     // The check without placeholders runs exactly as before (10 vs 9 customers).
-    expect(await result(mar, 'customers_row_count')).toMatchObject({ status: 'FAIL', defectCount: 1 });
+    expect(await result(mar, 'customers_row_count')).toMatchObject({ status: 'REVIEW', defectCount: 1 });
   }, 120_000);
 
   it('a Chicago DAILY schedule: PG and MySQL both bind the Chicago calendar day and see the same orders', async () => {
-    const id = await create('chicago', FIXTURES.targetMysql, 'fixtures/checks/window/target_window_checks.mysql.sql', { type: 'DAILY', time: '00:30' });
-    projects.chicago = id;
-    await prisma.project.update({ where: { id }, data: { timezone: 'America/Chicago' } });
+    const ws = await create('chicago', FIXTURES.targetMysql, 'fixtures/checks/window/target_window_checks.mysql.sql', { type: 'DAILY', time: '00:30' }, 'America/Chicago');
+    projects.chicago = ws;
     // 2026-02-19 01:45 CST → window = 2026-02-18 00:00–24:00 Chicago (06:00Z–06:00Z): order 6 (08:00) on both sides.
-    const runId = await runAt(id, new Date('2026-02-19T07:45:00Z'));
+    const runId = await runAt(ws, new Date('2026-02-19T07:45:00Z'));
     expect((await getRun(runId))?.window).toEqual({ start: '2026-02-18T06:00:00.000Z', end: '2026-02-19T06:00:00.000Z' });
     expect(await result(runId, 'orders_in_window')).toMatchObject({ status: 'PASS', errorMessage: null, defectCount: 0 });
   }, 120_000);
 
-    it('a MANUAL project has no window: placeholder checks are ERROR with a clear message, others run', async () => {
+  it('a monitor without a window: placeholder checks are ERROR with a clear message, others run', async () => {
     const runId = await runAt(projects.manual, new Date('2026-03-29T00:45:00Z'));
     expect((await getRun(runId))?.window).toBeNull();
     expect(await result(runId, 'orders_in_window')).toMatchObject({ status: 'ERROR', errorMessage: NO_WINDOW_MESSAGE });
-    expect(NO_WINDOW_MESSAGE).toBe('This check uses {{window_start}}/{{window_end}}, but the project has no schedule to take a window from');
-    expect(await result(runId, 'customers_row_count')).toMatchObject({ status: 'FAIL', defectCount: 1 });
+    expect(NO_WINDOW_MESSAGE).toBe('This check uses {{window_start}}/{{window_end}}, but this run has no window (give the monitor a window or run it with a custom window)');
+    expect(await result(runId, 'customers_row_count')).toMatchObject({ status: 'REVIEW', defectCount: 1 });
     expect(await prisma.run.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({ status: 'ERROR', checksErrored: 1 });
   }, 120_000);
 });
