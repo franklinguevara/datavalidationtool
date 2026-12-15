@@ -19,6 +19,13 @@ monitor and worker. A **rule set** (YAML) gives every difference a tier, **Expec
 the run status follows the worst tier. Analysts set tiers with a reason; consistent decisions become **rule
 suggestions** that a person accepts into the rule set. Guides: `docs/monitors.md`, `docs/rules.md`.
 
+**Flow health in short** (`SPEC_FLOW_HEALTH.md`): a project is either **Migration validation** (the monitors above)
+or **Parallel environment**, chosen when it is created. A parallel environment project also follows business
+processes, such as fuel orders, through the system of record (Ascend) and the parallel system (Vertrax). A **flow**
+(YAML) names the stages, their time limits and the key map that links each order's IDs across systems. A flow monitor
+gives every order a status (Healthy, Delayed, Diverged, Broken, Completed, Cancelled), shown on the **Flow board** and
+on each order's timeline. The Flow board and Flows tabs appear **only on parallel environment projects**.
+
 ## Quick start (local)
 
 Prerequisites: Node.js ≥ 22, Docker with Compose v2.
@@ -82,6 +89,58 @@ Good to know:
   see *No access yet* until a BU Owner/Admin adds them (**Members → Add member**, `docs/roles-and-permissions.md`).
 - Full details of the emergency account: `docs/break-glass.md`.
 
+## Try flow health locally
+
+Uses three synthetic databases that stand in for Ascend, SmartDrops (the key map) and the Vertrax parallel tenant. **Their
+table and column names are invented**; they are not the real systems' schemas. Allow about 10 minutes, after
+[Quick start](#quick-start-local) and [First sign-in](#first-sign-in).
+
+1. **Start the fixture databases** (already running if you did `docker compose up -d`):
+   ```bash
+   docker compose up -d fixture-source-pg fixture-target-pg
+   ```
+2. **Check that the flow data are there.** You should get `16`:
+   ```bash
+   docker exec -e PGPASSWORD=src-Reader-pw-7f3a dvt-fixture-source-pg-1 \
+     psql -h localhost -U dvt_reader dvt_source -Atc "SELECT count(*) FROM flow_smartdrops.orders"
+   ```
+   If you get *relation does not exist* or a smaller number, your fixture volumes are older than the flow data
+   (Postgres loads `fixtures/*/` only when a volume is created). Reload just the flow schemas:
+   ```bash
+   docker exec -i dvt-fixture-source-pg-1 psql -q -U fixture_admin dvt_source -c 'DROP SCHEMA IF EXISTS flow_ascend, flow_smartdrops CASCADE; DROP FUNCTION IF EXISTS public.flow_h(numeric);'
+   docker exec -i dvt-fixture-source-pg-1 psql -q -U fixture_admin dvt_source < fixtures/source/02_flows_ascend_smartdrops.sql
+   docker exec -i dvt-fixture-target-pg-1 psql -q -U fixture_admin dvt_target -c 'DROP SCHEMA IF EXISTS flow_vertrax CASCADE; DROP FUNCTION IF EXISTS public.flow_h(numeric);'
+   docker exec -i dvt-fixture-target-pg-1 psql -q -U fixture_admin dvt_target < fixtures/target/04_flows_vertrax.sql
+   ```
+   (Container names are `dvt-…-1` when the repository folder is called `DVT`; check yours with `docker ps`.)
+3. **Bring your app DB up to date** after pulling: `npx prisma migrate dev`, then restart `npm run dev`.
+4. **Create the demo project and replay the test clock:**
+   ```bash
+   npm run dvt:seed-flow-demo
+   ```
+   It prints one line per run and ends with `orders: HEALTHY 3, DIVERGED 1, BROKEN 5, COMPLETED 7`. The runs say
+   FAILED because some scenarios are broken on purpose.
+5. **Look at it:** open **Projects → Demo: parallel environment (fuel orders, synthetic)**. It opens on the **Flow board**:
+   - KPIs: Healthy 3, Diverged 1, Broken 3 open. Choose a KPI to filter the list.
+   - **Stages**: Ascend vs Vertrax per stage. Choose a red (missing) bar to list those orders.
+   - **Orders**: set *Show* to *All orders* to see the completed ones too. Open **K5** (totals differ), **K9** (placeholder
+     driver, value difference), **K2** (never created in Vertrax) and **K10** (clean, completed in both).
+   - **Flows** tab: the flow YAML, its stage diagram and versions.
+6. **Start over** whenever you like: `npm run dvt:seed-flow-demo -- --fresh` (deletes the demo project, audited, and
+   rebuilds it). `-- --all` also runs the last test hour (80 h), where every order ends or times out.
+
+The data sit on a test clock (1–4 Dec 2026), so the monitor is manual. To run it yourself, use **Run now → custom
+window** with the window **ending** at the hour to test, for example `2026-12-02 02:00 UTC` for hour 26. Building the same
+project by hand in the UI, what each order K1–K16 tests, the connection details and how to add scenarios:
+**`fixtures/flows/README.md`**.
+
+Automated checks over the same data: `npx vitest run --project integration test/integration/flows.test.ts` and
+`npx playwright test e2e/flows.spec.ts` (after `npm run build`; see `npm run test:e2e`).
+
+**No Flow board or Flows tab on a project?** It is a *Migration validation* project (every project made before flow
+health, including the `dvt:seed-demo` ones). A System Admin can switch it in **Settings → Project type** (audited).
+Teammates who are not System Admins create a new project and choose **Parallel environment**.
+
 ## Commands
 
 | Command | Purpose |
@@ -92,6 +151,7 @@ Good to know:
 | `npm run test:e2e` | Playwright end-to-end journeys (test auth bypass; needs `docker compose up -d`) |
 | `npm run lint` | ESLint + `tsc --noEmit` |
 | `npm run build` | Production build |
+| `npm run dvt:seed-flow-demo` | Create the flow health demo (parallel environment, synthetic fuel orders) and replay the test clock; `--fresh`, `--all` |
 | `npm run dvt:seed-demo` | Create/refresh demo workspaces pointing at the fixtures (PG→PG, PG→MySQL, PG via SSH→PG, MySQL→PG, and a three-monitor workspace), each with the example rule set |
 | `npm run dvt:run -- "<project name or id>" ["<monitor>"]` | Run a monitor headless (no queue; the project's first monitor by default) and print the result |
 
@@ -100,8 +160,8 @@ Good to know:
 | Service | Port | Notes |
 |---------|------|-------|
 | app-db (DVT's own DB) | 5433 | `dvt` / `dvt_app_pw` |
-| fixture-source-pg | 5434 | db `dvt_source`, read-only user `dvt_reader` |
-| fixture-target-pg | 5435 | db `dvt_target`, read-only user `dvt_reader` |
+| fixture-source-pg | 5434 | db `dvt_source`, read-only user `dvt_reader`; flow schemas `flow_ascend`, `flow_smartdrops` |
+| fixture-target-pg | 5435 | db `dvt_target`, read-only user `dvt_reader`; flow schema `flow_vertrax` |
 | fixture-target-mysql | 3307 | db `dvt_target`, read-only user `dvt_reader` |
 | fixture-mssql (profile `mssql`) | 14330 | db `dvt_target`, login `dvt_reader` |
 | fixture-ssh | 2222 | user `dvt`, key `fixtures/ssh/id_ed25519`; reaches `fixture-source-pg:5432` |
