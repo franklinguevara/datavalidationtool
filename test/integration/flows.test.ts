@@ -167,7 +167,7 @@ describe('fake clock, hour by hour (fixtures/flows/expected.json)', () => {
   it('a monitor that tracks instances cannot be deleted (instances never disappear)', async () => {
     const { deleteMonitor } = await import('@/lib/repos/monitors');
     const scope = { ...(await projectScope(ws.projectId))!, monitorId, monitorName: 'Fuel orders' };
-    await expect(deleteMonitor(scope as never, by())).rejects.toThrow(/tracks 9 flow instances/);
+    await expect(deleteMonitor(scope as never, by())).rejects.toThrow(/tracks 16 flow instances/);
   });
 });
 
@@ -178,19 +178,19 @@ describe('flow board and order page data (FH §7, §9)', () => {
   it('KPIs, funnel from the latest run, trend from the run summaries, work list worst first', async () => {
     const b = await getFlowBoard(ws.projectId, q(), now(), 'UTC');
     expect(b.flow).toMatchObject({ name: 'fuel_order', attributes: ['worked_in_vertrax'] });
-    // At 80h everything has ended or timed out.
-    expect(b.kpis).toMatchObject({ open: 0, broken: 0, completed24h: 0, overdueTriage: 0 });
-    // The funnel counts the orders the latest run evaluated: at 80h (the rerun) none changed, so all zero.
+    // At 80h everything has ended or timed out, except K12 (clean, delivery not due until 99h).
+    expect(b.kpis).toMatchObject({ open: 1, healthy: 1, broken: 0, completed24h: 2, overdueTriage: 0 }); // K11, K13 completed in the 80h run
+    // The funnel counts the orders the latest run evaluated: at 80h (the rerun) only K12 is still open.
     const created = b.funnel!.stages.find((s) => s.stageId === 'created_in_vertrax')!;
     expect(created.source).toBeNull();
-    expect(created.target).toEqual({ done: 0, pending: 0, missing: 0, waiting: 0, na: 0 });
+    expect(created.target).toEqual({ done: 1, pending: 0, missing: 0, waiting: 0, na: 0 });
     expect(b.funnel!.asOf).toBe(at(80).toISOString());
     const earlier = await getFlowBoard(ws.projectId, q(), at(54), 'UTC');
-    expect(earlier.kpis).toMatchObject({ open: 0 }); // KPIs are the stored state, not a replay
+    expect(earlier.kpis).toMatchObject({ open: 1 }); // KPIs are the stored state, not a replay
     const dec1 = b.trend!.find((d) => d.day === '2026-12-01')!;
     expect(dec1.hasData).toBe(true);
     expect(dec1.counts.BROKEN).toBe(2); // the 12h run: K2 and K7
-    expect(b.list!.total).toBe(9);
+    expect(b.list!.total).toBe(16);
     // Closed newest first; every row carries its first problem from the stored, worst-first problems.
     const k2 = b.list!.rows.find((r) => r.flowKey === 'K2')!;
     expect(k2.firstProblem).toMatchObject({ tier: 'EXTREME' });
@@ -200,14 +200,15 @@ describe('flow board and order page data (FH §7, §9)', () => {
 
   it('filters: status, tier, stage state, rule, search, attributes, dates; open view', async () => {
     const keys = async (over: Record<string, unknown>, at = now()) => (await getFlowBoard(ws.projectId, q(over), at, 'UTC')).list!.rows.map((r) => r.flowKey).sort();
-    expect(await keys({ status: 'COMPLETED' })).toEqual(['K1', 'K4', 'K6']);
+    expect(await keys({ status: 'COMPLETED' })).toEqual(['K1', 'K10', 'K11', 'K13', 'K14', 'K15', 'K16', 'K4', 'K6']);
     expect(await keys({ tier: 'EXPECTED' })).toEqual(['K1']);
     expect(await keys({ stage: 'created_in_vertrax', system: 'target', state: 'MISSING' })).toEqual(['K2']);
     expect(await keys({ rule: 'Delivered totals differ' })).toEqual(['K5', 'K8']);
     expect(await keys({ q: 'k9' })).toEqual(['K9']);
-    expect(await keys({ view: 'open' })).toEqual([]);
+    expect(await keys({ view: 'open' })).toEqual(['K12']);
     expect(await keys({ from: '2026-12-05' })).toEqual([]);
-    expect((await keys({ to: '2026-12-01' })).length).toBe(9);
+    expect((await keys({ to: '2026-12-01' })).length).toBe(10); // K1–K9 and K14
+    expect(await keys({ attrs: { worked_in_vertrax: 'true' } })).toEqual(['K15']);
     expect(await keys({ attrs: { worked_in_vertrax: 'nope' } })).toEqual([]);
   });
 

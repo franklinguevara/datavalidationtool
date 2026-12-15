@@ -23,5 +23,18 @@ INSERT INTO flow_vertrax.deliveries VALUES
 INSERT INTO flow_vertrax.completions VALUES ('V1', flow_h(11)), ('V4', flow_h(23)), ('V5', flow_h(23)), ('V6', flow_h(53.5)), ('V8', flow_h(11));
 INSERT INTO flow_vertrax.corrections VALUES ('V8', flow_h(30));
 
+-- Clean orders (K10–K16): the same values and stage times as Ascend; created 5 minutes later (fixtures/flows/README.md).
+INSERT INTO flow_vertrax.orders VALUES
+  ('V10', flow_h(30 + 5/60.0), 'C10', 'DRV-10'), ('V11', flow_h(40 + 5/60.0), 'C11', 'DRV-11'), ('V12', flow_h(50 + 5/60.0), 'C12', 'DRV-12'),
+  ('V13', flow_h(53 + 5/60.0), 'C13', 'DRV-13'), ('V14', flow_h(20 + 5/60.0), 'C14', 'DRV-14'), ('V15', flow_h(25 + 5/60.0), 'C15', 'DRV-15'),
+  ('V16', flow_h(45 + 5/60.0), 'C16', 'DRV-16');
+INSERT INTO flow_vertrax.dispatch_assignments VALUES
+  ('V10', flow_h(31)), ('V11', flow_h(42)), ('V12', flow_h(51)), ('V13', flow_h(60)), ('V14', flow_h(21)), ('V15', flow_h(26)), ('V16', flow_h(46));
+INSERT INTO flow_vertrax.deliveries VALUES
+  ('V10', 'T101', flow_h(40), 1200), ('V11', 'T111', flow_h(53), 900), ('V13', 'T131', flow_h(75), 650),
+  ('V14', 'T141', flow_h(30), 500), ('V14', 'T142', flow_h(31), 300), ('V15', 'T151', flow_h(39), 450), ('V16', 'T161', flow_h(50), 700);
+INSERT INTO flow_vertrax.completions VALUES
+  ('V10', flow_h(41)), ('V11', flow_h(54.8)), ('V13', flow_h(76)), ('V14', flow_h(32)), ('V15', flow_h(40)), ('V16', flow_h(51));
+
 GRANT USAGE ON SCHEMA flow_vertrax TO dvt_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA flow_vertrax TO dvt_reader;

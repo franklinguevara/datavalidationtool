@@ -26,6 +26,13 @@ monitor at hours 1, 12, 26, 52, 54 and 80 and compares every instance with `expe
 | K7 | Cancelled in one system only | Ascend cancels at 5h; Vertrax never → missing ending after 1h → Broken; timed out at 80h. |
 | K8 | Correction after completion | Completed at 11h; Vertrax return line (−50) and correction at 30h → reopened at 52h, totals 800 vs 750 → closed Broken. |
 | K9 | Placeholder driver id | Vertrax driver `UNKNOWN` → rule set Extreme → Diverged; delivery missing in both at 54h (Review, Diverged stays); timed out at 80h. |
+| K10 | Clean: single delivery | Created at 30h; same values and on time in both → Completed at 52h. |
+| K11 | Clean: completes late in the run | Delivered at 53h, completed at 54.8h → Healthy at 52h and 54h, Completed at 80h. |
+| K12 | Clean: in progress | Created 50h, dispatched 51h, delivery due by 99h → Healthy through 80h (the one open order at 80h). |
+| K13 | Clean: dispatched after a run | Created 53h, dispatched 60h, delivered 75h → Healthy at 54h, Completed at 80h. |
+| K14 | Clean: split delivery, matching | Two tickets (500 + 300) in both → Healthy at 26h, Completed at 52h. |
+| K15 | Clean: `worked_in_vertrax = true` | Same as K10 but with the attribute set (for the attribute filter) → Completed at 52h. |
+| K16 | Clean: single delivery | Created 45h → Completed at 52h. |
 | `V-ORPHAN` | Unmapped Vertrax row | A delivery whose VE id has no key map entry: one unmapped row while it is in the look-back window (12h–54h). |
 
 ## Using these databases
@@ -103,7 +110,7 @@ It creates **Demo: parallel environment (fuel orders, synthetic)** in the defaul
 connections above, the query set (`ascend_checks.sql` / `vertrax_checks.sql`), the rule set (`rules.yaml`), the
 `fuel_order` flow (`flow.yaml`) and a manual monitor **Fuel orders (flow)**. Then open the project: the
 **Flow board** shows the KPIs, stage funnel, 30-day trend and the work list; choose an order (K2, K5, K9…) for its
-timeline and history. At 54 h, K2, K3 and K7 are open and Broken, K9 is Diverged, and the rest are closed.
+timeline and history. At 54 h, K2, K3 and K7 are open and Broken, K9 is Diverged, K11–K13 are open and Healthy, and the rest are closed (K10, K14–K16 Completed with matching values).
 
 The monitor is manual because the data sit on a fake clock (1–4 Dec 2026): a normal Run now looks back 72 h from
 the real time and finds nothing. To run it by hand at a fake time, use **Run now → custom window** with the

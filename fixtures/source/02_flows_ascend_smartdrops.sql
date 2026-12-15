@@ -37,5 +37,23 @@ INSERT INTO flow_smartdrops.orders VALUES
   ('K9', 'A9', 'V9', flow_h(4 + 5/60.0), flow_h(4), false);
 INSERT INTO flow_smartdrops.id_translation VALUES ('driver', 'DRV-7', 'D0007');
 
+-- Clean orders (K10–K16): both systems agree on every value and every stage is on time (fixtures/flows/README.md).
+INSERT INTO flow_ascend.orders VALUES
+  ('A10', flow_h(30), 'C10', 'DRV-10'), ('A11', flow_h(40), 'C11', 'DRV-11'), ('A12', flow_h(50), 'C12', 'DRV-12'),
+  ('A13', flow_h(53), 'C13', 'DRV-13'), ('A14', flow_h(20), 'C14', 'DRV-14'), ('A15', flow_h(25), 'C15', 'DRV-15'),
+  ('A16', flow_h(45), 'C16', 'DRV-16');
+INSERT INTO flow_ascend.dispatch_assignments VALUES
+  ('A10', flow_h(31)), ('A11', flow_h(42)), ('A12', flow_h(51)), ('A13', flow_h(60)), ('A14', flow_h(21)), ('A15', flow_h(26)), ('A16', flow_h(46));
+INSERT INTO flow_ascend.deliveries VALUES
+  ('A10', 'T101', flow_h(40), 1200), ('A11', 'T111', flow_h(53), 900), ('A13', 'T131', flow_h(75), 650),
+  ('A14', 'T141', flow_h(30), 500), ('A14', 'T142', flow_h(31), 300), ('A15', 'T151', flow_h(39), 450), ('A16', 'T161', flow_h(50), 700);
+INSERT INTO flow_ascend.completions VALUES
+  ('A10', flow_h(41)), ('A11', flow_h(54.8)), ('A13', flow_h(76)), ('A14', flow_h(32)), ('A15', flow_h(40)), ('A16', flow_h(51));
+INSERT INTO flow_smartdrops.orders VALUES
+  ('K10', 'A10', 'V10', flow_h(30 + 5/60.0), flow_h(30), false), ('K11', 'A11', 'V11', flow_h(40 + 5/60.0), flow_h(40), false),
+  ('K12', 'A12', 'V12', flow_h(50 + 5/60.0), flow_h(50), false), ('K13', 'A13', 'V13', flow_h(53 + 5/60.0), flow_h(53), false),
+  ('K14', 'A14', 'V14', flow_h(20 + 5/60.0), flow_h(20), false), ('K15', 'A15', 'V15', flow_h(25 + 5/60.0), flow_h(25), true),
+  ('K16', 'A16', 'V16', flow_h(45 + 5/60.0), flow_h(45), false);
+
 GRANT USAGE ON SCHEMA flow_ascend, flow_smartdrops TO dvt_reader;
 GRANT SELECT ON ALL TABLES IN SCHEMA flow_ascend, flow_smartdrops TO dvt_reader;

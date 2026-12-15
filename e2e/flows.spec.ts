@@ -137,6 +137,7 @@ test('the board shows KPIs, the funnel, the trend and the work list; a funnel ba
   const kpis = page.getByRole('region', { name: 'Flow health' });
   await expect(kpis.getByRole('button', { name: /Broken\s*3/ })).toBeVisible();
   await expect(kpis.getByRole('button', { name: /Diverged\s*1/ })).toBeVisible();
+  await expect(kpis.getByRole('button', { name: /Healthy\s*3/ })).toBeVisible(); // K11–K13: clean and on time
   // Broken first, then Diverged; K2 (not created in Vertrax) is on the list with its first problem.
   const rows = page.getByRole('row');
   await expect(rows.filter({ hasText: 'K2' })).toContainText('Not created in Vertrax');
@@ -179,6 +180,17 @@ test('an order page shows the two-lane timeline, stages, value differences and h
   const diffs = page.getByRole('region', { name: 'Value differences' });
   await expect(diffs.getByText('Extreme').first()).toBeVisible();
   await expect(diffs.getByRole('link', { name: 'Open in run report' }).first()).toBeVisible();
+
+  // K10: a clean order, completed in both systems with matching values and no problems.
+  await page.goto(base, { waitUntil: 'networkidle' });
+  await page.getByRole('searchbox', { name: /Search by any ID/ }).fill('K10');
+  await page.getByRole('combobox', { name: 'Show' }).selectOption('all');
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await page.getByRole('link', { name: 'Open order K10' }).click();
+  await page.waitForURL(/\/orders\//);
+  await expect(page.getByRole('heading', { level: 1, name: /K10/ })).toBeVisible();
+  await expect(page.getByRole('main').getByText('Completed', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('No open problems.')).toBeVisible();
 });
 
 test('a Report Reader sees the board, order pages and flows read-only', async ({ browser }, info) => {
