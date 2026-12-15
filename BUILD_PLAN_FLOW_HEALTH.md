@@ -22,11 +22,11 @@ Rough total: 8–10 working days with a single Claude Code session, about 5 with
 **Checkpoint:** schema notes reviewed by the user; open questions listed. *(Open questions listed; waiting for the user's review and answers.)*
 
 ## FH1 — Model and YAML (spec §2, §5)
-- [ ] `Project.type`, `Monitor.bridgeConnectionId`, `Monitor.flowDefinitionId`; FlowDefinition (+versions), FlowInstance, FlowStageEvent, FlowTransition, FlowTriage, FlowRunStat, BusinessCalendar. Additive migration.
-- [ ] Permissions and audit events (spec §8) added to the Phase 2 matrix.
-- [ ] `src/lib/flows/schema.ts` (zod) + `parse.ts` + `validate.ts` with every error/warning in spec §2.6; unit tests.
+- [x] `Project.type`, `Monitor.bridgeConnectionId`, `Monitor.flowDefinitionId`; FlowDefinition (+versions), FlowInstance, FlowStageEvent, FlowTransition, FlowTriage, FlowRunStat, BusinessCalendar. Additive migration.
+- [x] Permissions and audit events (spec §8) added to the Phase 2 matrix (plus `project:changeType`, System Admin).
+- [x] `src/lib/flows/schema.ts` (zod) + `parse.ts` + `validate.ts` with every error/warning in spec §2.6; unit tests.
 
-**Checkpoint:** example flow parses; validation tests green; route authorization test green.
+**Checkpoint:** example flow parses; validation tests green; route authorization test green. ✅ `src/lib/flows/parse.test.ts` (D-137); FH1 adds no routes.
 
 ## FH2 — Flow engine (spec §4), pure, test-first
 - [ ] Key mapping (incl. unmapped rows), stage state per system, overdue/out-of-order/lag at an injected clock time.

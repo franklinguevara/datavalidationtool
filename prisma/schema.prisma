@@ -93,6 +93,37 @@ enum SuggestionStatus {
   SNOOZED
 }
 
+/// Flow health (SPEC_FLOW_HEALTH §5).
+enum ProjectType {
+  MIGRATION_VALIDATION
+  PARALLEL_ENVIRONMENT
+}
+
+enum FlowStatus {
+  HEALTHY
+  DELAYED
+  DIVERGED
+  BROKEN
+  COMPLETED
+  CANCELLED
+}
+
+enum StageState {
+  DONE
+  PENDING
+  MISSING
+  WAITING
+  NA
+}
+
+enum TriageStatus {
+  OPEN
+  INVESTIGATING
+  FIX_IN_PROGRESS
+  RESOLVED
+  ACCEPTED
+}
+
 enum Tier {
   MATCH
   EXPECTED
@@ -375,26 +406,31 @@ model AuditEvent {
 }
 
 model Project {
-  id                 String            @id @default(cuid())
-  buId               String
-  bu                 BusinessUnit      @relation(fields: [buId], references: [id], onDelete: Restrict)
-  name               String // unique per BU (gap analysis C-1)
-  description        String?
+  id               String            @id @default(cuid())
+  buId             String
+  bu               BusinessUnit      @relation(fields: [buId], references: [id], onDelete: Restrict)
+  name             String // unique per BU (gap analysis C-1)
+  description      String?
   /// Display default and the starting zone for new monitors (D-130).
-  timezone           String            @default("UTC")
-  connections        Connection[]
-  checks             Check[]
-  runs               Run[]
-  readers            ProjectAccess[]
-  acceptanceRules    AcceptanceRule[]
+  timezone         String            @default("UTC")
+  /// FH C1: set at creation; a System Admin can change it.
+  type             ProjectType       @default(MIGRATION_VALIDATION)
+  flowDefinitions  FlowDefinition[]
+  flowInstances    FlowInstance[]
+  businessCalendar BusinessCalendar?
+  connections      Connection[]
+  checks           Check[]
+  runs             Run[]
+  readers          ProjectAccess[]
+  acceptanceRules  AcceptanceRule[]
   /// Monitors & rules (MR §1): the workspace's assets.
-  querySets          QuerySet[]
-  ruleSets           RuleSet[]
-  monitors           Monitor[]
-  analystDecisions   AnalystDecision[]
-  ruleSuggestions    RuleSuggestion[]
-  createdAt          DateTime          @default(now())
-  updatedAt          DateTime          @updatedAt
+  querySets        QuerySet[]
+  ruleSets         RuleSet[]
+  monitors         Monitor[]
+  analystDecisions AnalystDecision[]
+  ruleSuggestions  RuleSuggestion[]
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
 
   @@unique([buId, name])
   @@index([buId])
@@ -441,6 +477,7 @@ model Connection {
   maxConcurrentQueries    Int                   @default(3)
   sourceOfMonitors        Monitor[]             @relation("monitorSource")
   targetOfMonitors        Monitor[]             @relation("monitorTarget")
+  bridgeOfMonitors        Monitor[]             @relation("monitorBridge")
   slotLeases              ConnectionSlotLease[]
   slotWaits               ConnectionSlotWait[]
   createdAt               DateTime              @default(now())
@@ -450,26 +487,26 @@ model Connection {
 }
 
 model Check {
-  id              String    @id @default(cuid())
+  id              String   @id @default(cuid())
   projectId       String
-  project         Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project         Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
   name            String
   description     String?
   sourceSql       String
   targetSql       String
   keyColumns      String[]
   ignoreColumns   String[]
-  tolerance       Decimal   @default(0)
-  caseInsensitive Boolean   @default(false)
-  trim            Boolean   @default(false)
-  disabled        Boolean   @default(false)
+  tolerance       Decimal  @default(0)
+  caseInsensitive Boolean  @default(false)
+  trim            Boolean  @default(false)
+  disabled        Boolean  @default(false)
   /// `-- @window_tz` of each side (MR §2.4): window values bound in this zone; null = the monitor's.
   sourceWindowTz  String?
   targetWindowTz  String?
   sortOrder       Int
   /// Monitors & rules (MR §4.1): the query set the check belongs to.
   querySetId      String
-  querySet        QuerySet  @relation(fields: [querySetId], references: [id], onDelete: Cascade)
+  querySet        QuerySet @relation(fields: [querySetId], references: [id], onDelete: Cascade)
 
   @@unique([querySetId, name])
   @@index([projectId])
@@ -477,6 +514,7 @@ model Check {
 
 model Run {
   id                    String        @id @default(cuid())
+  flowRunStats          FlowRunStat[]
   projectId             String
   project               Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
   trigger               RunTrigger
@@ -667,34 +705,41 @@ model RuleSetVersion {
 
 /// MR §2.1: one scheduled comparison of two of the project's connections.
 model Monitor {
-  id                 String        @id @default(cuid())
+  id                 String          @id @default(cuid())
   projectId          String
-  project            Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project            Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
   name               String
   description        String?
   sourceConnectionId String
-  sourceConnection   Connection    @relation("monitorSource", fields: [sourceConnectionId], references: [id], onDelete: NoAction)
+  sourceConnection   Connection      @relation("monitorSource", fields: [sourceConnectionId], references: [id], onDelete: NoAction)
   targetConnectionId String
-  targetConnection   Connection    @relation("monitorTarget", fields: [targetConnectionId], references: [id], onDelete: NoAction)
+  targetConnection   Connection      @relation("monitorTarget", fields: [targetConnectionId], references: [id], onDelete: NoAction)
   querySetId         String
-  querySet           QuerySet      @relation(fields: [querySetId], references: [id], onDelete: NoAction)
+  querySet           QuerySet        @relation(fields: [querySetId], references: [id], onDelete: NoAction)
   checkSelection     Json // "ALL" | string[] (check names)
   ruleSetId          String?
-  ruleSet            RuleSet?      @relation(fields: [ruleSetId], references: [id], onDelete: NoAction)
-  enabled            Boolean       @default(true)
-  scheduleType       ScheduleType  @default(MANUAL)
+  ruleSet            RuleSet?        @relation(fields: [ruleSetId], references: [id], onDelete: NoAction)
+  /// FH §1: the third connection of a flow monitor (SmartDrops), where the key map runs.
+  bridgeConnectionId String?
+  bridgeConnection   Connection?     @relation("monitorBridge", fields: [bridgeConnectionId], references: [id], onDelete: NoAction)
+  /// FH §1: a flow monitor runs this flow definition's key map and stage checks.
+  flowDefinitionId   String?
+  flowDefinition     FlowDefinition? @relation(fields: [flowDefinitionId], references: [id], onDelete: NoAction)
+  flowInstances      FlowInstance[]
+  enabled            Boolean         @default(true)
+  scheduleType       ScheduleType    @default(MANUAL)
   scheduleConfig     Json?
   cronExpressions    String[]
-  timezone           String        @default("UTC")
-  windowMode         WindowMode    @default(NONE)
+  timezone           String          @default("UTC")
+  windowMode         WindowMode      @default(NONE)
   windowConfig       Json? // { rollingMinutes?, lagMinutes? }
   freshnessConfig    Json? // { sourceSql?, targetSql?, retryEveryMinutes, maxWaitMinutes }
-  keepMatchedKeys    Boolean       @default(false)
-  upstream           MonitorLink[] @relation("downstream")
-  downstream         MonitorLink[] @relation("upstream")
+  keepMatchedKeys    Boolean         @default(false)
+  upstream           MonitorLink[]   @relation("downstream")
+  downstream         MonitorLink[]   @relation("upstream")
   runs               Run[]
-  createdAt          DateTime      @default(now())
-  updatedAt          DateTime      @updatedAt
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
 
   @@unique([projectId, name])
 }
@@ -800,4 +845,147 @@ model RuleSuggestion {
 
   @@unique([projectId, checkName, column, pattern, proposedTier])
   @@index([projectId, status])
+}
+
+// ── Flow health (SPEC_FLOW_HEALTH §5) ─────────────────────────────────────────
+
+/// A project asset like a rule set: the flow YAML, parsed, versioned.
+model FlowDefinition {
+  id        String                  @id @default(cuid())
+  projectId String
+  project   Project                 @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name      String
+  yaml      String
+  parsed    Json
+  version   Int                     @default(1)
+  versions  FlowDefinitionVersion[]
+  monitors  Monitor[]
+  createdAt DateTime                @default(now())
+  updatedAt DateTime                @updatedAt
+
+  @@unique([projectId, name])
+}
+
+model FlowDefinitionVersion {
+  id               String         @id @default(cuid())
+  flowDefinitionId String
+  flowDefinition   FlowDefinition @relation(fields: [flowDefinitionId], references: [id], onDelete: Cascade)
+  version          Int
+  yaml             String
+  changeNote       String?
+  authorUserId     String? // null = system (seed)
+  createdAt        DateTime       @default(now())
+
+  @@unique([flowDefinitionId, version])
+}
+
+/// One tracked entity (e.g. one order) across runs, until it ends or times out. Never deleted without a
+/// recorded reason (CLAUDE.md): the monitor cannot be removed from under it (NoAction).
+model FlowInstance {
+  id                 String           @id @default(cuid())
+  projectId          String
+  project            Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  monitorId          String
+  monitor            Monitor          @relation(fields: [monitorId], references: [id], onDelete: NoAction)
+  flowName           String
+  flowVersion        Int
+  flowKey            String
+  sourceId           String?
+  targetId           String?
+  attributes         Json?
+  startedAt          DateTime
+  status             FlowStatus       @default(HEALTHY)
+  tier               Tier             @default(MATCH)
+  endingSource       String?
+  endingTarget       String?
+  closedAt           DateTime?
+  reopenedAt         DateTime?
+  lastEvaluatedRunId String?
+  triage             FlowTriage?
+  stages             FlowStageEvent[]
+  transitions        FlowTransition[]
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  @@unique([monitorId, flowName, flowKey])
+  @@index([projectId, status, startedAt])
+}
+
+/// What one system shows for one stage of one instance.
+model FlowStageEvent {
+  id                String       @id @default(cuid())
+  instanceId        String
+  instance          FlowInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+  stageId           String
+  system            String // "source" | "target"
+  state             StageState
+  firstAt           DateTime?
+  latestAt          DateTime?
+  occurrences       Int          @default(0)
+  totals            Json?
+  valuesFingerprint String?
+  worstValueTier    Tier?
+  problems          Json? // [{ rule, tier, detail }]
+  updatedRunId      String
+
+  @@unique([instanceId, stageId, system])
+}
+
+/// Every status or tier change of an instance, with its reason (CLAUDE.md flow health rules).
+model FlowTransition {
+  id         String       @id @default(cuid())
+  instanceId String
+  instance   FlowInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+  runId      String?
+  fromStatus FlowStatus?
+  toStatus   FlowStatus
+  fromTier   Tier?
+  toTier     Tier
+  reason     String
+  at         DateTime     @default(now())
+
+  @@index([instanceId, at])
+}
+
+model FlowTriage {
+  id               String       @id @default(cuid())
+  instanceId       String       @unique
+  instance         FlowInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+  ownerUserId      String?
+  status           TriageStatus @default(OPEN)
+  causeCategory    String? // mapping, configuration, integration, reference-data timing, source data, other
+  notes            String?
+  dueAt            DateTime? // one business day after the problem opened
+  resolvedAt       DateTime?
+  resolvedByUserId String?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+}
+
+/// Per run aggregates for the funnel and trends.
+model FlowRunStat {
+  id       String @id @default(cuid())
+  runId    String
+  run      Run    @relation(fields: [runId], references: [id], onDelete: Cascade)
+  flowName String
+  stageId  String
+  system   String
+  done     Int
+  pending  Int
+  missing  Int
+  waiting  Int    @default(0)
+  na       Int
+
+  @@unique([runId, flowName, stageId, system])
+}
+
+/// For "one business day" due dates (FH §6.1).
+model BusinessCalendar {
+  id        String   @id @default(cuid())
+  projectId String   @unique
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  holidays  Json // ["2026-12-25", …]
+  workdays  Json // [1,2,3,4,5] (ISO weekday)
+  timezone  String
+  updatedAt DateTime @updatedAt
 }

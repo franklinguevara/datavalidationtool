@@ -62,6 +62,13 @@ const SPEC_MATRIX: Record<Permission, string> = {
   'view:delete': 'YYYY-',
   'audit:read': 'YYY--',
   'audit:export': 'YYY--',
+  // Flow health (SPEC_FLOW_HEALTH §8): flow:read = monitor:read, flow:edit = ruleSet:*, triage:update =
+  // defect:setTier, readiness:export = report:export; project type changes by a System Admin (§1).
+  'flow:read': 'YYYYa',
+  'flow:edit': 'YYYY-',
+  'triage:update': 'YYYY-',
+  'readiness:export': 'YYYYa',
+  'project:changeType': 'Y----',
 };
 
 const BU_A = 'bu-a';

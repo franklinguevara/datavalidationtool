@@ -29,3 +29,19 @@ export const MONITOR_AUDIT_ACTIONS = [
 ] as const;
 
 export type MonitorAuditAction = (typeof MONITOR_AUDIT_ACTIONS)[number];
+
+/** Audit action names added by flow health (SPEC_FLOW_HEALTH §8). Same rules: same transaction, no secrets or SQL. */
+export const FLOW_AUDIT_ACTIONS = [
+  'flowDefinition.created',
+  'flowDefinition.updated', // details: version, change note
+  'flowDefinition.deleted',
+  'flowInstance.statusChanged', // actor `system`
+  'triage.assigned',
+  'triage.updated',
+  'triage.resolved',
+  'triage.accepted',
+  'readiness.exported',
+  'projectType.changed',
+] as const;
+
+export type FlowAuditAction = (typeof FLOW_AUDIT_ACTIONS)[number];

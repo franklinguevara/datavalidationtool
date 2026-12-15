@@ -54,6 +54,31 @@ const eslintConfig = defineConfig([
       ],
     },
   },
+  // Flow health hard rule (CLAUDE.md): the flow engine is pure and clock-injected.
+  {
+    files: ["src/lib/flows/**/*.ts"],
+    ignores: ["src/lib/flows/**/*.test.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            { group: ["node:*", "fs", "path", "child_process", "net", "http", "https"], message: "src/lib/flows is pure: no I/O (CLAUDE.md flow health rules)." },
+            { group: ["@/lib/*", "@/generated/*", "next", "next/*", "react", "server-only", "pg-boss", "@prisma/*"], message: "src/lib/flows is pure: no framework, Prisma or app imports (CLAUDE.md flow health rules)." },
+          ],
+        },
+      ],
+      "no-restricted-syntax": [
+        "error",
+        { selector: "CallExpression[callee.object.name='Date'][callee.property.name='now']", message: "src/lib/flows is clock-injected: take `now` from the caller." },
+        { selector: "NewExpression[callee.name='Date'][arguments.length=0]", message: "src/lib/flows is clock-injected: take `now` from the caller." },
+        {
+          selector: "Literal[value=/#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![0-9a-zA-Z_-])/]",
+          message: "Raw hex colour: use a design token (src/styles/tokens.css, DESIGN_SPEC §3).",
+        },
+      ],
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

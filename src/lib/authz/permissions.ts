@@ -104,6 +104,13 @@ export const PERMISSIONS = {
   'view:create': { scope: 'bu', grants: g(true, true, true, false) },
   'view:update': { scope: 'bu', grants: g(true, true, true, false) },
   'view:delete': { scope: 'bu', grants: g(true, true, true, false) },
+  // Flow health (SPEC_FLOW_HEALTH §8). Readers see the board, order pages and readiness of assigned
+  // projects; they cannot edit flows or triage.
+  'flow:read': { scope: 'project', archivedOk: true, grants: g(true, true, true, 'assigned') },
+  'flow:edit': { scope: 'project', grants: g(true, true, true, false) },
+  'triage:update': { scope: 'project', grants: g(true, true, true, false) },
+  'readiness:export': { scope: 'project', archivedOk: true, grants: g(true, true, true, 'assigned') },
+  'project:changeType': { scope: 'project', grants: SYS() },
   'audit:read': { scope: 'buOrGlobal', archivedOk: true, grants: g(true, true, false, false) },
   'audit:export': { scope: 'buOrGlobal', archivedOk: true, grants: g(true, true, false, false) },
 } as const satisfies Record<string, PermissionDef>;

@@ -114,8 +114,10 @@ Maintainer, Admin and Owner (System Admins hold everything).
 | `monitor:create`, `monitor:update`, `monitor:delete`, `monitor:run`, `report:run` | Maintainer+ |
 | `defect:setTier`, `defect:accept`, `suggestion:review`, `report:signOff`, `report:delete` | Maintainer+ |
 | `view:create`, `view:update`, `view:delete` | Maintainer+ |
+| `flow:read`, `readiness:export` (parallel environment projects) | Maintainer+; Readers on assigned projects |
+| `flow:edit`, `triage:update` (flow definitions, readiness settings, business calendar, triage) | Maintainer+ |
 | `member:read`, `member:add`, `member:updateRole`, `member:remove`, `member:assignProjects`, `user:readDirectory`, `audit:read`, `audit:export` | Admin, Owner |
-| `bu:create`, `bu:update`, `bu:delete`, `bu:assignOwner`, `project:move`, `report:restore`, `user:manageGlobal` | System Admin |
+| `bu:create`, `bu:update`, `bu:delete`, `bu:assignOwner`, `project:move`, `project:changeType`, `report:restore`, `user:manageGlobal` | System Admin |
 | `system:manageAdmins` | the break-glass account only |
 
 ## Audit
