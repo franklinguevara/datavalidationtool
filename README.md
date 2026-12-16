@@ -136,8 +136,12 @@ table and column names are invented**; they are not the real systems' schemas. A
      **Darwin** fails only on overdue review. Open K17, set its triage status to *Resolved* and save: Darwin passes,
      while the project stays *Not ready*. Export the result as CSV or PDF (audited). Edit the criteria at the bottom.
    - **Settings → Triage settings**: workdays, holidays and whether Delayed orders also open triage.
-6. **Start over** whenever you like: `npm run dvt:seed-flow-demo -- --fresh` (deletes the demo project, audited, and
-   rebuilds it). `-- --all` also runs the last test hour (80 h), where every order ends or times out.
+6. **New orders, live:** `npm run dvt:demo-live` moves the test clock 2 h on, adds 4 new orders (one with a problem) and
+   runs the monitor; refresh the board to see them arrive and, over the next ticks, move through the stages.
+   `-- --every 60` keeps doing it every minute until Ctrl+C. Options and scenarios: `fixtures/flows/README.md` §4b.
+7. **Start over** whenever you like: `npm run dvt:seed-flow-demo -- --fresh` (deletes the demo project, audited,
+   removes live orders and rebuilds it). `-- --all` also runs the last test hour (80 h), where every order ends or
+   times out.
 
 The data sit on a test clock (1–4 Dec 2026), so the monitor is manual. To run it yourself, use **Run now → custom
 window** with the window **ending** at the hour to test, for example `2026-12-02 02:00 UTC` for hour 26. Building the same
@@ -162,6 +166,7 @@ Teammates who are not System Admins create a new project and choose **Parallel e
 | `npm run lint` | ESLint + `tsc --noEmit` |
 | `npm run build` | Production build |
 | `npm run dvt:seed-flow-demo` | Create the flow health demo (parallel environment, synthetic fuel orders) and replay the test clock; `--fresh`, `--all` |
+| `npm run dvt:demo-live` | Flow demo, live: advance the test clock, add new synthetic orders and run the flow monitor; `--every <s>`, `--orders`, `--problems`, `--hours`, `--scenario`, `--no-run`, `--reset` |
 | `npm run dvt:seed-demo` | Create/refresh demo workspaces pointing at the fixtures (PG→PG, PG→MySQL, PG via SSH→PG, MySQL→PG, and a three-monitor workspace), each with the example rule set |
 | `npm run dvt:run -- "<project name or id>" ["<monitor>"]` | Run a monitor headless (no queue; the project's first monitor by default) and print the result |
 

@@ -120,6 +120,31 @@ the real time and finds nothing. To run it by hand at a fake time, use **Run now
 window **ending** at the hour you want (e.g. end `2026-12-02 02:00 UTC` = hour 26); a flow monitor always looks
 back `track_for` (72 h) from that end.
 
+### 4b. Live demo: new orders arriving
+
+```bash
+npm run dvt:demo-live                                  # one tick: clock +2 h, 4 new orders (3 clean, 1 problem), run the monitor
+npm run dvt:demo-live -- --every 60                    # a tick every 60 s until Ctrl+C (stops after the current tick)
+npm run dvt:demo-live -- --orders 6 --problems 2 --hours 1
+npm run dvt:demo-live -- --scenario notInVertrax --orders 1   # clean, notInVertrax, totalsDiffer, placeholderDriver, vertraxSlow
+npm run dvt:demo-live -- --no-run                      # add orders only; then Run now → custom window ending at the printed time
+npm run dvt:demo-live -- --reset                       # remove every live order from the fixtures
+```
+
+Each tick moves the demo clock on from the monitor's last run (54 h after the seed), writes new orders `L1001`,
+`L1002`… into the three fixture databases with the **fixture admin** user (`AL…` in `flow_ascend`, `L…` in
+`flow_smartdrops`, `VL…` in `flow_vertrax`; the fixture's own K/A/V rows are never touched) and runs the flow monitor
+at the new time. Refresh the flow board to see them. Each order is written with its whole life ahead (dispatch +1 h,
+delivery +4 h, completion +4.5 h); because every check filters on the run window, later ticks show it moving through
+the stages, and a clean order is Completed about two ticks later. Problem orders take turns: never created in Vertrax
+(Broken after 45 min), 100 gal less delivered in Vertrax (Broken at delivery), Vertrax driver `UNKNOWN` (Diverged),
+Vertrax dispatch 90 min late (Delayed). The original orders also move on as the clock passes their later rows.
+
+The script writes only to these local synthetic containers; DVT itself still reads them as `dvt_reader`. Live orders
+change what the fixture tests see, so afterwards run `npm run dvt:seed-flow-demo -- --fresh` (it also removes live
+orders and rebuilds the demo at 54 h) or `npm run dvt:demo-live -- --reset`. `flows.test.ts` refuses to run while
+live orders are present. Other databases: `DVT_FIXTURE_SOURCE_ADMIN_URL`, `DVT_FIXTURE_TARGET_ADMIN_URL`.
+
 ### 5. Build it yourself in the UI (what a user would do)
 
 1. **New project** → *Parallel environment*.

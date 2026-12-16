@@ -7,6 +7,7 @@ import { deleteProject } from '@/lib/repos/projects';
 import { stopBoss } from '@/lib/jobs/boss';
 import { createMonitorRun } from '@/lib/runs/create-monitor-run';
 import { executeRun } from '@/lib/runs/execute-run';
+import { resetLiveOrders } from './demo-live-fixtures.mjs';
 
 /**
  * Flow health demo (SPEC_FLOW_HEALTH §12): seeds the parallel environment project on the synthetic fixtures,
@@ -16,13 +17,20 @@ import { executeRun } from '@/lib/runs/execute-run';
  *
  *   npm run dvt:seed-flow-demo                  seed; replay to 54 h only if no order is tracked yet
  *   npm run dvt:seed-flow-demo -- --all         replay every hour, to 80 h (every order ends or times out)
- *   npm run dvt:seed-flow-demo -- --fresh       delete the demo project first (audited), then seed and replay
+ *   npm run dvt:seed-flow-demo -- --fresh       delete the demo project first (audited), remove live demo orders
+ *                                               (npm run dvt:demo-live) from the fixtures, then seed and replay
  */
 if (process.argv.includes('--fresh')) {
   const old = await prisma.project.findUnique({ where: { buId_name: { buId: DEFAULT_BU_ID, name: FLOW_DEMO } }, select: { id: true } });
   if (old) {
     await deleteProject(old.id, { ...SYSTEM_AUDIT, actor: { label: 'dvt:seed-flow-demo --fresh', userId: null } });
     console.log(`✓ deleted the old ${FLOW_DEMO}`);
+  }
+  try {
+    const n = await resetLiveOrders();
+    if (n) console.log(`✓ removed ${n} live demo order${n === 1 ? '' : 's'} from the fixtures`);
+  } catch (e) {
+    console.warn(`! could not remove live demo orders (${e instanceof Error ? e.message : String(e)}): npm run dvt:demo-live -- --reset`);
   }
 }
 const hours = process.argv.includes('--all') ? FLOW_DEMO_HOURS : FLOW_DEMO_HOURS.filter((h) => h <= 54);

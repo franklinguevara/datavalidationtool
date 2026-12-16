@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { prisma } from '@/lib/db';
 import { stopBoss } from '@/lib/jobs/boss';
@@ -52,6 +53,15 @@ async function states(): Promise<Record<string, string>> {
 }
 
 beforeAll(async () => {
+  // `npm run dvt:demo-live` adds orders to these fixtures; the expectations here are for the fixtures alone.
+  const fx = new pg.Client({ host: FIXTURES.sourcePg.host, port: FIXTURES.sourcePg.port, database: FIXTURES.sourcePg.database, user: FIXTURES.sourcePg.username, password: FIXTURES.sourcePg.password });
+  await fx.connect();
+  try {
+    const live = Number((await fx.query("SELECT count(*) FROM flow_smartdrops.orders WHERE smartdrops_order_id LIKE 'L%'")).rows[0].count);
+    if (live) throw new Error(`The flow fixtures hold ${live} live demo orders: run npm run dvt:demo-live -- --reset first`);
+  } finally {
+    await fx.end();
+  }
   buId = (await prisma.businessUnit.create({ data: { name: `Flows ${tag}`, slug: `flows-${tag}` } })).id;
   user = await createUser(`Flows Maintainer ${tag}`);
   await prisma.buMembership.create({ data: { buId, userId: user, role: 'MAINTAINER' } });
