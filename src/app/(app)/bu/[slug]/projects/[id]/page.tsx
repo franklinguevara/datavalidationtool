@@ -228,6 +228,7 @@ export default async function ProjectPage({ params, searchParams }: PageProps<'/
         runCount={facts.runCount}
         newMonitorHref={can(actor, 'monitor:create', scope) ? `${projectPath}/monitors/new` : null}
         canDelete={can(actor, 'project:delete', scope)}
+        canDuplicate={can(actor, 'project:create', scope)}
       />
       {!querySets && connections ? <p className="text-sm text-muted-foreground">{W.readerNote}</p> : null}
       <ProjectTabs initial={typeof sp.tab === 'string' ? sp.tab : undefined} tabs={tabs} />

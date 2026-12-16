@@ -27,6 +27,9 @@ personal columns, and limit Reader access to the projects people actually need.
 
 - Never returned by the API, shown in the UI, written to logs, run snapshots, exports or audit events. Audit details
   show a changed secret only as `"changed"` (tested: `test/integration/no-secrets.test.ts`).
+- Duplicating a project copies its connections' encrypted secrets as stored, without decrypting them, into a
+  project in the same BU; the people who can duplicate are the ones who can already edit and use those
+  connections (D-143).
 - Server secrets come from AWS Secrets Manager: `DATABASE_URL`, `DVT_ENCRYPTION_KEY`, `BETTER_AUTH_SECRET`,
   `ENTRA_CLIENT_SECRET`, `DVT_BREAKGLASS_INITIAL_PASSWORD`.
 - DVT does not keep users' Microsoft access or refresh tokens.

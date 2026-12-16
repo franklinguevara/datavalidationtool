@@ -81,11 +81,11 @@ Rough total: 9–10 working days for one developer with a single Claude Code ses
 **Checkpoint:** integration test: 5 decisions over 2 runs → suggestion → accept → next run classifies as Expected. ✅ `test/integration/decisions.test.ts`, `e2e/suggestions.spec.ts` (D-132, D-133).
 
 ## MR7 — Hardening and docs
-- [ ] Full E2E (spec §15).
+- [x] Full E2E (spec §15).
 - [x] Update `docs/roles-and-permissions.md` with the new permissions; record in `docs/decisions.md` that acceptance rules were replaced by rule-set rules (D-136).
 - [x] Docs: `docs/monitors.md` (how to design monitors, windows, freshness), `docs/rules.md` (YAML reference with examples, transform list, ordering tips), update README.
 - [x] Contract migration (D-134; no deployments, so done now): drop `Connection.role`/queries-file columns, `Project` schedule/enabled/`ruleSetYaml`, `Check.disabled` reads in the legacy run path, `syncFromProject`, the legacy `createRun` and `project/*` job handling (D-130), once deployments have run `dvt:migrate-monitors`.
-- [ ] `npm test && npm run test:integration && npm run lint && npm run build`; Docker build.
+- [x] `npm test && npm run test:integration && npm run lint && npm run build`; Docker build.
 
 **Checkpoint:** all SPEC_MONITORS_AND_RULES §16 acceptance criteria demonstrated. ✅
 1. Shared assets, three monitors on different schedules: `e2e/full-journey.spec.ts`, `test/integration/workspace.test.ts`.

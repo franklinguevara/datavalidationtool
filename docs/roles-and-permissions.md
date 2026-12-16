@@ -120,6 +120,9 @@ Maintainer, Admin and Owner (System Admins hold everything).
 | `bu:create`, `bu:update`, `bu:delete`, `bu:assignOwner`, `project:move`, `project:changeType`, `report:restore`, `user:manageGlobal` | System Admin |
 | `system:manageAdmins` | the break-glass account only |
 
+Duplicating a project (`POST /api/projects/:id/duplicate`, D-143) needs `project:read` on the original (404
+otherwise) and `project:create` in its BU (403 otherwise), so Maintainer+. The copy stays in the same BU.
+
 ## Audit
 
 Every change above is recorded in the audit log with who, when, from which IP, and before/after values (secrets

@@ -53,6 +53,9 @@ export const projectCreateSchema = z
   .strict();
 export type ProjectCreateInput = z.infer<typeof projectCreateSchema>;
 
+/** `POST /api/projects/:id/duplicate` (D-143): the copy's name; it lands in the source project's BU. */
+export const projectDuplicateSchema = z.object({ name: projectNameSchema }).strict();
+
 export const projectPatchSchema = z
   .object({
     name: projectNameSchema.optional(),

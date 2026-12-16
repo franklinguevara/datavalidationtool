@@ -201,8 +201,26 @@ test('a Report Reader sees the board, connection summaries and runs, but no quer
   await expect(page.getByRole('tab', { name: /^Query sets/ })).toHaveCount(0);
   await expect(page.getByRole('tab', { name: /^Rule sets/ })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'New monitor' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'More actions' })).toHaveCount(0); // no Duplicate or Delete
   await page.goto(`${base}?tab=connections`, { waitUntil: 'networkidle' });
   await expect(page.getByRole('button', { name: 'Add connection' })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('reader-workspace.png'), fullPage: true });
   await axe(page, 'reader workspace');
+});
+
+test('a project is duplicated from its menu: the copy opens with the same connections (D-143)', async ({ browser }, info) => {
+  const page = await (await actAs(browser, owner)).newPage();
+  await page.goto(base, { waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: 'More actions' }).click();
+  await page.getByRole('menuitem', { name: 'Duplicate project' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('textbox', { name: 'Name of the copy' })).toHaveValue('Copy of Workspace walkthrough');
+  await axe(page, 'duplicate dialog');
+  await dialog.getByRole('button', { name: 'Duplicate project' }).click();
+  await expect(page.getByRole('heading', { name: 'Copy of Workspace walkthrough' })).toBeVisible();
+  await expect(page).not.toHaveURL(new RegExp(projectId));
+  await page.goto(`${page.url().split('?')[0]}?tab=connections`, { waitUntil: 'networkidle' });
+  await expect(page.getByRole('cell', { name: 'PostgreSQL Target copy' })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('workspace-duplicate.png'), fullPage: true });
+  await axe(page, 'duplicated workspace');
 });

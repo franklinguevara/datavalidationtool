@@ -152,6 +152,7 @@ const CASES: Case[] = [
   { method: 'DELETE', route: 'admin/users/[id]', kind: 'globalSys', build: async (_fx, _t, h) => ({ params: { id: await h.user() } }) },
   { method: 'POST', route: 'admin/system-admins/transfer', kind: 'breakGlass', build: async (fx) => ({ body: { userId: fx.candidate } }) },
   // Moving to the project's own BU ends in 400 NO_CHANGE once authorized.
+  { method: 'POST', route: 'projects/[id]/duplicate', kind: 'projectWrite', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: { name: `Copy ${randomUUID()}` } }) },
   { method: 'POST', route: 'projects/[id]/move', kind: 'sysAdminProject', build: async (fx, t) => ({ params: { id: fx.project[t] }, body: { buId: fx.bu[t].id } }) },
   { method: 'GET', route: 'projects', kind: 'buList', build: async (fx, t) => ({ url: `/api/projects?bu=${fx.bu[t].slug}` }) },
   {

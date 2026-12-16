@@ -88,4 +88,4 @@ Time boxes assume ~21 hours of build time with ~3 hours of buffer before Wednesd
 
 ## Phase 7 — Stretch (only if time remains)
 - [x] Oracle connector (thin mode) + test.
-- [ ] Duplicate project action.
+- [x] Duplicate project action (D-143): `POST /api/projects/:id/duplicate`, "Duplicate project" in the project menu; `test/integration/project-duplicate.test.ts`, `e2e/workspace.spec.ts`.
