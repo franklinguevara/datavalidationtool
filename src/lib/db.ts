@@ -3,14 +3,21 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@/generated/prisma/client';
 import { env } from './env';
 
-const globalForPrisma = globalThis as unknown as { __dvtPrisma?: PrismaClient };
+const globalForPrisma = globalThis as unknown as { __dvtPrismaClients?: Map<typeof PrismaClient, PrismaClient> };
 
+/**
+ * One client per generated PrismaClient class. After `prisma generate` the dev server hot-reloads a new
+ * class, and a client cached from the old one rejects new fields ("Unknown field … for select"), so the new
+ * class gets its own client. In production there is one class, so one client per process.
+ */
 function client(): PrismaClient {
-  if (!globalForPrisma.__dvtPrisma) {
-    const adapter = new PrismaPg({ connectionString: env().DATABASE_URL });
-    globalForPrisma.__dvtPrisma = new PrismaClient({ adapter });
+  const clients = (globalForPrisma.__dvtPrismaClients ??= new Map());
+  let c = clients.get(PrismaClient);
+  if (!c) {
+    c = new PrismaClient({ adapter: new PrismaPg({ connectionString: env().DATABASE_URL }) });
+    clients.set(PrismaClient, c);
   }
-  return globalForPrisma.__dvtPrisma;
+  return c;
 }
 
 /**
